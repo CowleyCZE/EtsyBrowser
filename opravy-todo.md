@@ -163,6 +163,23 @@ Zkontrolováno čtením kódu (`gui/tasks.py`, `automation/super_robot.py`, `gui
 
 ---
 
+## REVIZE 23. 11. 2026 (2): Průzkum trhu a „Nový Bundle“ podle průzkumu
+
+Kód zkontrolován čtením (`automation/market_research.py`, `automation/super_robot.py`, `gui/tasks.py`, `gui/app.py`, `gui/templates/generate.html`, `tests/test_market_research.py`, `tests/test_bundle_from_research.py`). Nic z toho nebylo spuštěno.
+
+- [ ] **R-1 Automatický průzkum se skutečnými daty z Etsy** - NAPSÁNO, neověřeno proti živému API. `market_research.discover`: změří kandidátní niky na reálných inzerátech (`listings/active`: počet konkurentů, ceny, velikosti sad z titulků, oblíbení, tagy) a vybere nejlepší. Bez `ETSY_API_KEY` je výsledek výslovně označen jako odhad AI (`data_source = llm_estimate`). Ověřit: v GUI → Generovat → „Jen průzkum“ s nastaveným `ETSY_API_KEY` (a `ETSY_SHARED_SECRET` v `oauth/.env`).
+  - *Ověřeno testy (23. 11. 2026):* `tests/test_market_research.py` ověřil `analyze_listings`, `recommend_from_stats`, mockovaného Etsy klienta (odesílání klíče, retry, chybné klíče), discovery s reálnými daty i fallback při absenci/chybě klíče (`data_source = llm_estimate`).
+- [ ] **R-2 Bundle podle průzkumu** - NAPSÁNO, neověřeno: `build_bundle` použije `recommended_image_count`, `recommended_price` (EUR), prompty, SEO a klíčová slova z průzkumu; Groq dogeneruje jen to, co chybí; průzkum se uloží do `03_Metadata/market_research.json` a `listing_data.json → research`.
+  - *Ověřeno testy (23. 11. 2026):* `tests/test_bundle_from_research.py` ověřil předání počtu obrazů (2–12), cenotvorby, SEO a promptů z průzkumu do `build_bundle`, uložení metadat (`market_research.json` a `listing_data.json`), generování přehledové koláže pro různé počty obrázků i běh bez Groq API při kompletním průzkumu.
+- [ ] **R-3 Prompt pro libovolnou AI + import JSON** - NAPSÁNO, neověřeno: stránka Generovat obsahuje prompt (kopírování, stažení `.txt`, volitelné téma), pole pro vložení odpovědi AI, validaci s českými chybami, náhled průzkumu a tlačítko „Vytvořit bundle podle tohoto průzkumu“. Import toleruje ```json bloky, obalení do `research`/`result`, čísla typu `8,90 €` a cizí měny (převod na EUR).
+  - *Ověřeno testy (23. 11. 2026):* `tests/test_market_research.py` a `tests/test_bundle_from_research.py` ověřily generování AI promptu (`build_ai_prompt`), parsing volného textu / markdown bloků, normalizaci, převody měn a čísel s čárkou, validaci a integraci do GUI (`/generate` endpoint, formulář importu a náhled).
+- [ ] **R-4 Volitelný AI upscale (Real-ESRGAN)** - NAPSÁNO, neověřeno živým během pipeline: integrace `realesrgan-ncnn-vulkan` do `process_high_quality_print` v `super_robot.py`. Konfigurace v `config.json` (`image.upscaler`, `image.upscaler_model`, `image.upscaler_path`). Výchozí hodnota `none` (stávající Lanczos + DETAIL). Při chybě binárky, chybě GPU nebo timeoutu bezpečný návrat na stávající metodu. Jednotkové testy v `tests/test_upscaler.py` otestovaly úspěch, chybějící binárku, selhání i timeout.
+- [x] Detekce `ETSY_API_KEY` v GUI počítá i s `oauth/.env` (`tasks.etsy_data_available`), dřív se klíč uložený jen tam tvářil jako chybějící.
+- [x] `config.example.json`: sekce `image` a `research` (min/max cena, počet testovaných nik, kurzy); `data/research/` v `.gitignore`.
+- Ověřit: `python -m pytest tests` (hlavně `test_market_research.py`, `test_bundle_from_research.py`, `test_gui_smoke.py`), potom ruční běh: Generovat → „Jen průzkum“ → import JSON z AI → „Vytvořit bundle podle tohoto průzkumu“ (počet obrazů, cena a SEO v detailu produktu musí odpovídat průzkumu).
+
+---
+
 ## POKYNY PRO AI
 
 1. **Priorita:** P0 > P1 > P2 > P3 > P4

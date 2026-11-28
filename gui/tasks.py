@@ -17,6 +17,7 @@ from . import core
 MAX_UPLOAD_BYTES = 80 * 1024 * 1024
 UPLOAD_EXTS = (".png", ".jpg", ".jpeg")
 PROMPTS_PATH = core.PROJECT_ROOT / "data" / "prompts.json"
+RESEARCH_DIR = core.PROJECT_ROOT / "data" / "research"
 
 
 # ---------------------------------------------------------------------------
@@ -29,13 +30,46 @@ def _robot():
     return sr
 
 
-def generate_bundle(theme: str = ""):
-    """Vygeneruje Bundle. Vrací cestu ke složce, nebo False při selhání."""
+def _market():
+    from automation import market_research  # lehký modul (bez Pillow/numpy)
+
+    return market_research
+
+
+def research_settings():
+    """Nastavení průzkumu z config.json (výchozí cena, rozsah cen, kurzy)."""
+    config = core.read_config()
+    prices = config.get("prices") if isinstance(config.get("prices"), dict) else {}
+    try:
+        default_price = float(prices.get("bundle", 9.90))
+    except (TypeError, ValueError):
+        default_price = 9.90
+    return _market().settings_from_config(config, default_price=default_price)
+
+
+def generate_bundle(theme: str = "", research_id: str = ""):
+    """Vygeneruje Bundle (automatický průzkum, nebo hotový uložený/importovaný průzkum). Vrací cestu, nebo vyhodí výjimku."""
     sr = _robot()
-    result = sr.run_generation_mode(theme=(theme or "").strip() or None, interactive=False)
+    research = None
+    if research_id:
+        try:
+            research = _market().load_research(research_id, RESEARCH_DIR, research_settings())
+        except _market().ResearchError as exc:
+            raise RuntimeError(f"Průzkum nelze načíst: {exc}") from exc
+    result = sr.run_generation_mode(theme=(theme or "").strip() or None, interactive=False, research=research)
     if not result:
         raise RuntimeError("Generování bundlu selhalo (chybějící klíče nebo se nevygeneroval žádný obrázek). Podrobnosti jsou v logu úlohy.")
     return result
+
+
+def run_market_research(theme: str = ""):
+    """Samotný průzkum trhu (bez generování obrazů): uloží ho do data/research a ukazuje se na stránce Generovat."""
+    sr = _robot()
+    client = sr.make_groq_client() if sr.GROQ_API_KEY else None
+    research = sr.market_research(client, theme=(theme or "").strip() or None)
+    if not research.get("research_id"):
+        raise RuntimeError("Průzkum proběhl, ale nepodařilo se ho uložit. Podrobnosti jsou v logu úlohy.")
+    return f"Průzkum je uložen (id {research['research_id']}): {_market().summary_line(research)}"
 
 
 def process_queue():
@@ -122,6 +156,45 @@ def missing_keys(keys: List[str]) -> List[str]:
     """Vrátí, které z klíčů nejsou nastavené (ani v .env, ani v prostředí)."""
     env = core.read_env(core.ENV_PATH)
     return [k for k in keys if not (env.get(k) or os.getenv(k))]
+
+
+def etsy_data_available() -> bool:
+    """Je k dispozici ETSY_API_KEY pro měření skutečných dat (kořenový .env, prostředí i oauth/.env jako EtsyMarketClient)?"""
+    return bool(core.read_env(core.ENV_PATH).get("ETSY_API_KEY") or os.getenv("ETSY_API_KEY")
+                or core.read_env(core.OAUTH_ENV_PATH).get("ETSY_API_KEY"))
+
+
+def list_researches(limit: int = 8) -> List[Dict[str, Any]]:
+    """Poslední uložené průzkumy trhu (pro stránku Generovat)."""
+    return _market().list_researches(RESEARCH_DIR, limit)
+
+
+def get_research(research_id: str) -> Optional[Dict[str, Any]]:
+    """Uložený průzkum, nebo None (neexistuje / neplatné id)."""
+    try:
+        return _market().load_research(research_id, RESEARCH_DIR, research_settings())
+    except _market().ResearchError:
+        return None
+
+
+def import_research(text: str) -> str:
+    """Zvaliduje JSON vložený z AI a uloží ho jako průzkum. Vrací id; při chybě vyhodí ResearchError s česky psaným důvodem."""
+    market = _market()
+    research = market.parse_research_text(text, research_settings())
+    return market.save_research(research, RESEARCH_DIR)
+
+
+def ai_prompt(theme: str = "") -> str:
+    """Prompt pro libovolnou AI, jejíž JSON výstup se importuje do aplikace."""
+    return _market().build_ai_prompt(theme)
+
+
+def build_required_keys(research: Dict[str, Any]) -> List[str]:
+    """Které klíče jsou potřeba k vytvoření bundlu z průzkumu (Groq jen když průzkum nemá všechny prompty a SEO)."""
+    seo = research.get("seo") or {}
+    complete = (len(research.get("prompts") or []) >= research["recommended_image_count"]
+                and seo.get("title") and seo.get("description") and len(seo.get("tags") or []) >= 10)
+    return ["POLLINATIONS_API_KEY"] if complete else ["GROQ_API_KEY", "POLLINATIONS_API_KEY"]
 
 
 def topics_path() -> Path:

@@ -24,7 +24,7 @@ def _redirect_dirs(monkeypatch, root):
         "INPUT_QUEUE_DIR": root / "in", "TO_EDIT_DIR": queue, "SOLO_INPUT_DIR": queue,
         "WAREHOUSE_DIR": root / "w", "SINGLES_DIR": root / "w" / "Singles", "BUNDLES_DIR": root / "w" / "Bundles",
         "ARCHIVE_ROOT_DIR": root / "arch", "TOPICS_PATH": root / "in" / "topics.json",
-        "DATA_DIR": root / "d", "SKU_REGISTRY_PATH": root / "d" / "sku.json",
+        "DATA_DIR": root / "d", "SKU_REGISTRY_PATH": root / "d" / "sku.json", "RESEARCH_DIR": root / "r",
     }
     for name, value in paths.items():
         monkeypatch.setattr(sr, name, str(value))

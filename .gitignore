@@ -90,7 +90,14 @@ data/.sku_registry.lock
 # Dočasný obrázek pro náhledy mockupů v GUI
 data/mockup_preview/
 
+# Uložené průzkumy trhu (lokální data)
+data/research/
+
 # Lokální pipeline fronty a vygenerovaný sklad (velké soubory)
 automation/00_Input_Queue/
 automation/02_Warehouse/
 automation/03_Archive/
+
+# Externí AI upscaler nástroje
+tools/realesrgan/
+

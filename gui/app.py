@@ -133,11 +133,64 @@ def _start_job(name: str, func, args: tuple = ()):
     return jobs.get_manager().submit(name, func, args=args)
 
 
+def _generate_page(request: Request, research_id: str = "", import_text: str = "", import_errors=None,
+                   prompt_theme: str = "", status_code: int = 200):
+    preview = tasks.get_research(research_id) if research_id else None
+    ctx = dict(queue=tasks.queue_files(), active=jobs.get_manager().active_count(),
+               missing_bundle=tasks.missing_keys(GENERATE_KEYS), list_info=tasks.prompts_summary(),
+               researches=tasks.list_researches(), preview=preview, preview_id=research_id if preview else "",
+               preview_missing=tasks.missing_keys(tasks.build_required_keys(preview)) if preview else [],
+               import_text=import_text, import_errors=import_errors or [],
+               ai_prompt=tasks.ai_prompt(prompt_theme), prompt_theme=prompt_theme,
+               etsy_data=tasks.etsy_data_available(), status_code=status_code)
+    return render(request, "generate.html", **ctx)
+
+
 @app.get("/generate", response_class=HTMLResponse)
-def generate_page(request: Request):
-    return render(request, "generate.html", queue=tasks.queue_files(),
-                  active=jobs.get_manager().active_count(),
-                  missing_bundle=tasks.missing_keys(GENERATE_KEYS), list_info=tasks.prompts_summary())
+def generate_page(request: Request, research: str = "", prompt_theme: str = ""):
+    return _generate_page(request, research_id=research, prompt_theme=" ".join(prompt_theme.split())[:100])
+
+
+@app.get("/generate/research-prompt")
+def research_prompt_download(theme: str = ""):
+    text = tasks.ai_prompt(" ".join(theme.split())[:100])
+    return PlainTextResponse(text, headers={"Content-Disposition": 'attachment; filename="etsy_market_research_prompt.txt"'})
+
+
+@app.post("/generate/research")
+async def generate_research(request: Request):
+    """Jen průzkum trhu (bez generování obrazů); výsledek se objeví na stránce Generovat k nahlédnutí."""
+    form = await request.form()
+    theme = " ".join(str(form.get("theme", "")).split())[:100]
+    if not tasks.etsy_data_available() and tasks.missing_keys(["GROQ_API_KEY"]):
+        return redirect("/generate", "Pro průzkum doplň v Nastavení ETSY_API_KEY (skutečná data) nebo GROQ_API_KEY (odhad AI).", "bad")
+    job = _start_job("Průzkum trhu: " + theme if theme else "Průzkum trhu (výběr nejlepší niky)", tasks.run_market_research, (theme,))
+    return redirect(f"/jobs/{job.id}")
+
+
+@app.post("/generate/research/import", response_class=HTMLResponse)
+async def generate_research_import(request: Request):
+    """Uloží JSON vložený z libovolné AI jako průzkum a ukáže jeho náhled (bundle se vytvoří až po potvrzení)."""
+    form = await request.form()
+    text = str(form.get("research_json", ""))
+    try:
+        rid = tasks.import_research(text)
+    except tasks._market().ResearchError as exc:
+        return _generate_page(request, import_text=text[:200_000], import_errors=[str(exc)], status_code=400)
+    return redirect(f"/generate?research={quote(rid)}", "Průzkum byl načten. Zkontroluj ho níže a potvrď vytvoření bundlu.")
+
+
+@app.post("/generate/research/{research_id}/build")
+async def generate_research_build(request: Request, research_id: str):
+    research = tasks.get_research(research_id)
+    if research is None:
+        return redirect("/generate", "Průzkum nebyl nalezen.", "bad")
+    missing = tasks.missing_keys(tasks.build_required_keys(research))
+    if missing:
+        return redirect(f"/generate?research={quote(research_id)}", "Chybí v Nastavení: " + ", ".join(missing), "bad")
+    job = _start_job(f"Bundle z průzkumu: {research['bundle_theme']} ({research['recommended_image_count']} obrazů, "
+                     f"{research['recommended_price']:.2f} EUR)", tasks.generate_bundle, ("", research_id))
+    return redirect(f"/jobs/{job.id}")
 
 
 @app.post("/generate/bundle")

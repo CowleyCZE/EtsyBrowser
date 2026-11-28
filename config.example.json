@@ -16,5 +16,21 @@
   "prices": {
     "single": 5.90,
     "bundle": 9.90
+  },
+  "image": {
+    "width": 1536,
+    "height": 2048,
+    "upscaler": "none",
+    "upscaler_model": "realesrgan-x4plus",
+    "upscaler_path": "tools/realesrgan/realesrgan-ncnn-vulkan",
+    "upscaler_timeout": 900,
+    "upscaler_gpu": null
+  },
+  "research": {
+    "_comment": "Pruzkum trhu pro Novy Bundle: min/max doporucene ceny v EUR, pocet testovanych nik, kurzy do EUR pro ceny z inzeratu.",
+    "min_price": 3.90,
+    "max_price": 29.90,
+    "candidates": 6,
+    "fx_to_eur": {"USD": 0.86, "GBP": 1.15, "CAD": 0.63, "AUD": 0.56, "CHF": 1.06}
   }
 }

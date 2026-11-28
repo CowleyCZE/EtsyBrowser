@@ -19,6 +19,7 @@ import socketserver
 import webbrowser
 import zipfile
 import contextlib
+import tempfile
 
 # Načtení environment proměnných (očekává POLLINATIONS_API_KEY, GROQ_API_KEY, ...)
 load_dotenv()
@@ -36,6 +37,11 @@ except ImportError:
         from automation.etsy_api import EtsyClient
     except ImportError:
         EtsyClient = None
+
+try:
+    import market_research as mr
+except ImportError:
+    from automation import market_research as mr
 
 from src.etsy_enums import WhoMade, WhenMade, ListingType, ListingState, AI_DISCLOSURE_TEXT
 from src.progress import Cancelled, check_cancel, report  # průběh/rušení úloh (mimo GUI fronta nic nedělají)
@@ -121,6 +127,7 @@ CONFIGS_DIR = DATA_DIR  # Přesměrováno na data
 TEMPLATES_JSON_PATH = os.path.join(DATA_DIR, "mockup_templates.json")
 PROMPTS_JSON_PATH = os.path.join(DATA_DIR, "prompts.json")
 SKU_REGISTRY_PATH = os.path.join(DATA_DIR, "sku_registry.json")  # perzistentní SKU čítač
+RESEARCH_DIR = os.path.join(DATA_DIR, "research")  # uložené průzkumy trhu (data/research/<id>.json)
 
 # 00_Input_Queue - Vstupní fronta
 INPUT_QUEUE_DIR = os.path.join(PROJECT_ROOT, "automation", "00_Input_Queue") # Cesta uvnitř automation pro bot-specific data
@@ -487,26 +494,171 @@ def find_coeffs(pa, pb):
     res, *_ = np.linalg.lstsq(A, B, rcond=None)
     return np.asarray(res).reshape(8)
 
+def _run_realesrgan_upscale(source_img, upscaler_path: str, model_name: str, timeout: float = 300.0, gpu_id=None) -> Image.Image:
+    """Provede 4× AI upscale přes externí binárku realesrgan-ncnn-vulkan.
+
+    Argumenty se předávají jako seznam bez shellu. Pravidelně se kontroluje check_cancel().
+    Při chybě binárky, timeoutu nebo zrušení vyvolá výjimku.
+    """
+    check_cancel()
+    # Relativní cesty řešíme vůči PROJECT_ROOT
+    if not os.path.isabs(upscaler_path):
+        resolved_bin = os.path.join(PROJECT_ROOT, upscaler_path)
+    else:
+        resolved_bin = upscaler_path
+
+    if not os.path.isfile(resolved_bin):
+        raise FileNotFoundError(f"Binárka upscaleru nenalezena: {resolved_bin}")
+    if not os.access(resolved_bin, os.X_OK):
+        raise PermissionError(f"Binárka upscaleru nemá práva ke spuštění (+x): {resolved_bin}")
+
+    bin_dir = os.path.dirname(os.path.abspath(resolved_bin))
+    models_dir = os.path.join(bin_dir, "models")
+    if not os.path.isdir(models_dir):
+        models_dir = "models"
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        in_path = os.path.join(tmp_dir, "input.png")
+        out_path = os.path.join(tmp_dir, "output.png")
+        source_img.save(in_path, "PNG")
+
+        cmd = [
+            resolved_bin,
+            "-i", in_path,
+            "-o", out_path,
+            "-n", model_name,
+            "-m", models_dir,
+            "-s", "4",
+        ]
+        if gpu_id not in (None, ""):
+            cmd += ["-g", str(gpu_id)]  # u iGPU + llvmpipe (CPU) vynutí skutečné GPU, "auto" může vybrat CPU
+
+        # stderr do souboru (ne do PIPE): plný buffer roury by jinak mohl proces zablokovat až do timeoutu
+        err_path = os.path.join(tmp_dir, "stderr.txt")
+        err_file = open(err_path, "w", encoding="utf-8")
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=err_file,
+            text=True,
+            cwd=bin_dir if os.path.isdir(bin_dir) else None,
+        )
+
+        start_time = time.time()
+        while True:
+            # Kontrola rušení z GUI
+            try:
+                check_cancel()
+            except Exception:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                raise
+
+            ret = proc.poll()
+            if ret is not None:
+                break
+
+            if time.time() - start_time > timeout:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+
+            time.sleep(0.5)
+
+        err_file.close()
+        try:
+            with open(err_path, "r", encoding="utf-8", errors="replace") as f:
+                stderr = f.read()
+        except OSError:
+            stderr = ""
+        if ret != 0:
+            err_msg = (stderr or "").strip()[-500:]
+            raise RuntimeError(f"realesrgan-ncnn-vulkan skončil s kódem {ret}: {err_msg}")
+
+        if not os.path.isfile(out_path):
+            raise FileNotFoundError("realesrgan nevygeneroval výstupní soubor.")
+
+        with Image.open(out_path) as res_img:
+            upscaled = res_img.convert("RGB")
+            upscaled.load()
+            return upscaled
+
+
 def process_high_quality_print(source_img, output_folder, base_name):
-    """Vytvoří tiskové varianty (sada podle poměru stran zdroje) ze zdroje z Pollinations (výchozí 1536x2048)."""
+    """Vytvoří tiskové varianty (sada podle poměru stran zdroje) ze zdroje z Pollinations (výchozí 1536x2048).
+    
+    Podporuje volitelný AI upscale (Real-ESRGAN) nastavitelný v config.json:
+    "image": {
+        "upscaler": "none|realesrgan",
+        "upscaler_model": "realesrgan-x4plus",
+        "upscaler_path": "tools/realesrgan/realesrgan-ncnn-vulkan"
+    }
+    Při chybě binárky, GPU nebo timeoutu se bezpečně vrátí na stávající metodu (Lanczos + DETAIL).
+    """
     print(f"   ⚙️  Extrémní upscaling a vylepšení detailů: {base_name}")
     
     if source_img.mode != "RGB":
         source_img = source_img.convert("RGB")
 
-    # 1. Před-zpracování: Mírné zvýraznění detailů v původním malém rozlišení
-    source_img = source_img.filter(ImageFilter.DETAIL)
-    
-    # Mírné zvýšení kontrastu a sytosti (vhodné pro tisk)
-    source_img = ImageEnhance.Contrast(source_img).enhance(1.05)
-    source_img = ImageEnhance.Color(source_img).enhance(1.05)
+    image_cfg = _PROJECT_CONFIG.get("image", {}) if isinstance(_PROJECT_CONFIG, dict) else {}
+    upscaler_mode = image_cfg.get("upscaler", "none")
+    upscaler_model = image_cfg.get("upscaler_model", "realesrgan-x4plus")
+    upscaler_path = image_cfg.get("upscaler_path", "tools/realesrgan/realesrgan-ncnn-vulkan")
 
-    for size in print_sizes_for(source_img.size):
+    use_ai_upscale = False
+    ai_upscaled_img = None
+
+    if upscaler_mode == "realesrgan":
+        try:
+            print(f"   🤖 Spouštím AI upscale ({upscaler_model})...")
+            ai_upscaled_img = _run_realesrgan_upscale(
+                source_img,
+                upscaler_path=upscaler_path,
+                model_name=upscaler_model,
+                timeout=float(image_cfg.get("upscaler_timeout", 900)),
+                gpu_id=image_cfg.get("upscaler_gpu"),
+            )
+            use_ai_upscale = True
+            print("   ✅ AI upscale dokončen.")
+        except Cancelled:
+            raise
+        except Exception as e:
+            print(f"   ⚠️ AI upscale selhal ({e}), vracím se ke standardní metodě (Lanczos + DETAIL).")
+            use_ai_upscale = False
+            ai_upscaled_img = None
+
+    if use_ai_upscale and ai_upscaled_img is not None:
+        # Režim AI upscale:
+        # bez filtru DETAIL, jen mírné zvýšení kontrastu a sytosti
+        proc_img = ImageEnhance.Contrast(ai_upscaled_img).enhance(1.05)
+        proc_img = ImageEnhance.Color(proc_img).enhance(1.05)
+        unsharp_radius = 1.0
+        unsharp_percent = 70
+        unsharp_threshold = 3
+    else:
+        # Stávající metoda:
+        # 1. Před-zpracování: Mírné zvýraznění detailů v původním malém rozlišení
+        proc_img = source_img.filter(ImageFilter.DETAIL)
+        # Mírné zvýšení kontrastu a sytosti (vhodné pro tisk)
+        proc_img = ImageEnhance.Contrast(proc_img).enhance(1.05)
+        proc_img = ImageEnhance.Color(proc_img).enhance(1.05)
+        unsharp_radius = 2.0
+        unsharp_percent = 150
+        unsharp_threshold = 1
+
+    for size in print_sizes_for(proc_img.size):
+        check_cancel()
         target_w = size["w"]
         target_h = size["h"]
         size_label = size["name"]
         
-        src_w, src_h = source_img.size
+        src_w, src_h = proc_img.size
         src_aspect = src_w / src_h
         target_aspect = target_w / target_h
         
@@ -517,8 +669,8 @@ def process_high_quality_print(source_img, output_folder, base_name):
             new_w = target_w
             new_h = int(new_w / src_aspect)
             
-        # 2. Resampling: LANCZOS je nejlepší dostupný filtr pro upscaling v Pillow
-        img_resized = source_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        # 2. Resampling: LANCZOS na cílovou velikost
+        img_resized = proc_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
         
         # 3. Ořez na střed
         left = (new_w - target_w) / 2
@@ -527,15 +679,50 @@ def process_high_quality_print(source_img, output_folder, base_name):
         bottom = (new_h + target_h) / 2
         img_cropped = img_resized.crop((left, top, right, bottom))
         
-        # 4. Finální zostření: Agresivnější nastavení pro kompenzaci 10x zvětšení
-        img_final = img_cropped.filter(ImageFilter.UnsharpMask(radius=2.0, percent=150, threshold=1))
+        # 4. Finální zostření dle režimu
+        img_final = img_cropped.filter(
+            ImageFilter.UnsharpMask(radius=unsharp_radius, percent=unsharp_percent, threshold=unsharp_threshold)
+        )
         
         out_path = os.path.join(output_folder, f"{base_name}-{size_label}.jpg")
         img_final.save(out_path, "JPEG", quality=95, dpi=(300, 300), subsampling=0)
 
 # --- 3. LOGIKA AGENTA ---
 
-def market_research(client):
+def _market_search():
+    """Klient pro čtení reálných dat z Etsy (None bez ETSY_API_KEY). Samostatná funkce kvůli testování."""
+    return mr.EtsyMarketClient.from_env()
+
+
+def research_settings():
+    return mr.settings_from_config(_PROJECT_CONFIG, default_price=DEFAULT_PRICE_BUNDLE)
+
+
+def market_research(client, theme=None, save=True):
+    """Průzkum trhu: se skutečnými daty z Etsy API (když je ETSY_API_KEY), jinak jen odhad AI (označen).
+
+    Vrací normalizovaný průzkum (viz market_research.normalize_research): téma, styl, doporučený počet obrazů,
+    doporučená cena, data o trhu, klíčová slova. Se zadaným `theme` měří jen toto téma.
+    """
+    print("\n🕵️  Průzkum trhu...")
+    llm = (lambda prompt: groq_complete(client, prompt)) if client else None
+
+    def step(message):
+        check_cancel()
+        report(None, message)
+
+    research = mr.discover(llm, _market_search(), research_settings(), theme=theme, log=print, step=step)
+    if save:
+        try:
+            rid = mr.save_research(research, RESEARCH_DIR)
+            research["research_id"] = rid
+            print(f"   💾 Průzkum uložen: data/research/{rid}.json")
+        except OSError as e:
+            print(f"   ⚠️ Průzkum se nepodařilo uložit: {e}")
+    return research
+
+
+def _market_research_legacy(client):
     print("\n🕵️  Průzkum trhu...")
     prompt = """Act as a professional Art Market Trend Analyst for Etsy 2026.\nIdentify ONE specific, high-demand, low-competition art niche.\nFocus on styles like: Dark Academia, Moody Landscapes, Witchy Cottagecore, Japandi, or Abstract Organic.\n    
 Output ONLY a raw JSON:\n{ \"bundle_theme\": \"Name of the theme\", \"visual_style\": \"Detailed visual description, colors, mood\", \"target_audience\": \"Who buys this\" }\n"""
@@ -551,21 +738,47 @@ Output ONLY a raw JSON:\n{ \"bundle_theme\": \"Name of the theme\", \"visual_sty
         print(f"   ⚠️ Průzkum trhu selhal ({e}), používám záložní téma.")
         return {"bundle_theme": "Dark Academia Botanical", "visual_style": "Vintage, moody, herbs", "target_audience": "Nature lovers"}
 
-def get_prompts(client, trend):
-    """Vrátí přesně 5 neprázdných promptů (LLM někdy vrátí jiný počet nebo položky, které nejsou text)."""
-    raw = _get_prompts_raw(client, trend)
+def get_prompts(client, trend, count=5):
+    """Vrátí přesně `count` (výchozí 5) neprázdných promptů (LLM někdy vrátí jiný počet nebo položky, které nejsou text)."""
+    raw = _get_prompts_raw(client, trend, count)
     prompts = [str(p).strip() for p in (raw if isinstance(raw, list) else []) if isinstance(p, (str, int, float)) and str(p).strip()]
-    prompts = prompts[:5]
-    while len(prompts) < 5:  # doplň variantami, aby bundle měl vždy 5 různých obrazů
+    prompts = prompts[:count]
+    while len(prompts) < count:  # doplň variantami, aby bundle měl vždy požadovaný počet různých obrazů
         base = prompts[len(prompts) % len(prompts)] if prompts else f"{trend['bundle_theme']} masterpiece"
         prompts.append(f"{base}, variation {len(prompts) + 1}")
     return prompts
 
 
-def _get_prompts_raw(client, trend):
+def resolve_prompts(client, research):
+    """Prompty pro bundle podle průzkumu: použije ty z průzkumu, chybějící dogeneruje Groq.
+
+    Počet obrazů = `recommended_image_count`. Bez Groq se použijí jen dodané prompty (počet se sníží); bez promptu
+    i bez Groq vyhodí RuntimeError (neplýtvat kredity na obrazy bez zadání).
+    """
+    count = int(research.get("recommended_image_count") or 5)
+    given = [p for p in (research.get("prompts") or []) if str(p).strip()][:count]
+    if len(given) >= count:
+        return given
+    if client:
+        missing = count - len(given)
+        extra = get_prompts(client, research, count=missing)
+        if given:
+            print(f"   ℹ️ Průzkum obsahuje {len(given)} promptů, dogenerovávám dalších {missing}.")
+        return given + extra
+    if given:
+        print(f"   ⚠️ Bez Groq klíče můžu použít jen {len(given)} dodaných promptů (doporučeno {count}).")
+        return given
+    raise RuntimeError("Průzkum neobsahuje prompty a chybí GROQ_API_KEY pro jejich vytvoření.")
+
+
+def _get_prompts_raw(client, trend, count=5):
     print("🎨 Návrh kolekce...")
-    # Používáme zdvojené závorky {{ }} pro JSON v f-stringu
-    prompt = f"Create 5 prompts for '{trend['bundle_theme']}'. Style: {trend['visual_style']}. Composition MUST be a vertical 3:4 portrait, main subject centered with generous empty margins (nothing important near the edges). Return ONLY raw JSON: {{'prompts': ['p1', 'p2', 'p3', 'p4', 'p5']}}"
+    existing = [str(p) for p in (trend.get("prompts") or [])][:12]
+    avoid = (" The collection already contains these prompts, create DIFFERENT complementary ones: " + " | ".join(existing) + ".") if existing else ""
+    placeholders = ", ".join(f"'p{i}'" for i in range(1, count + 1))
+    prompt = (f"Create {count} prompts for '{trend['bundle_theme']}'. Style: {trend['visual_style']}. "
+              "Composition MUST be a vertical 3:4 portrait, main subject centered with generous empty margins (nothing important near the edges). "
+              f"No text, letters or logos in the image.{avoid} Return ONLY raw JSON: {{'prompts': [{placeholders}]}}")
     try:
         content = groq_complete(client, prompt).strip()
         # Odstranění Markdown kódování
@@ -689,17 +902,35 @@ def _load_font(size: int):
         return ImageFont.load_default()
 
 
+def _overview_layout(images, canvas_w, canvas_h, gap):
+    """Rozložení koláže pro libovolný počet obrazů (2-12): ([řádky obrazů], šířka a výška rámu 3:4)."""
+    n = len(images)
+    cols = n if n <= 3 else (3 if n <= 6 else 4)
+    row_count = -(-n // cols)
+    base, extra = divmod(n, row_count)
+    rows, start = [], 0
+    for r in range(row_count):
+        size = base + (1 if r < extra else 0)
+        rows.append(images[start:start + size])
+        start += size
+    widest = max(len(r) for r in rows)
+    max_w = (canvas_w - 200 - gap * (widest - 1)) / widest
+    max_h = (canvas_h - 340 - gap * (row_count - 1)) / row_count  # místo pro popisek dole
+    frame_h = int(min(max_h, max_w * 4 / 3))
+    return rows, int(frame_h * 3 / 4), frame_h
+
+
 def create_bundle_overview(images, output_path, caption="Set of 5 Printable Wall Art"):
-    """Přehledový obrázek bundlu: všech (až 5) obrazů pohromadě ve dvou řádcích (hlavní obrázek listingu)."""
+    """Přehledový obrázek bundlu: všech obrazů (2-12) pohromadě v řádcích (hlavní obrázek listingu)."""
     from PIL import ImageDraw
     if not images:
         return False
     try:
         canvas_w, canvas_h = 3000, 2250  # 4:3 doporučený pro Etsy
         canvas = Image.new("RGB", (canvas_w, canvas_h), (236, 232, 226))
-        frame_w, frame_h, gap = 660, 880, 70
-        rows = [images[:3], images[3:5]]
-        total_h = frame_h * len([r for r in rows if r]) + gap * (len([r for r in rows if r]) - 1)
+        gap = 70
+        rows, frame_w, frame_h = _overview_layout(images, canvas_w, canvas_h, gap)
+        total_h = frame_h * len(rows) + gap * (len(rows) - 1)
         y = (canvas_h - total_h) // 2 - 60
         for row in rows:
             if not row:
@@ -765,7 +996,16 @@ def generate_seo_text(client, trend_data, output_folder):
         Dict {"title", "description", "tags"} (viz parse_seo_text) nebo None při selhání.
     """
     print("📝 Generování SEO textů...")
-    prompt = f"""Write Etsy Listing Info for: {trend_data['bundle_theme']} (visual style: {trend_data.get('visual_style', '')})\nOutput Structure:\nTITLE: (SEO friendly, plain text, max 140 characters, no emojis)\nDESCRIPTION: (Sales copy, plain text, 150-300 words, mention instant digital download and the included print sizes; do NOT mention AI)\nTAGS: (13 tags comma separated)\n"""
+    count = trend_data.get("recommended_image_count")
+    keywords = ", ".join(trend_data.get("keywords") or [])[:400]
+    extra = ""
+    if count:
+        extra += f"The listing is a SET of {count} different printable prints sold together; say so in the title (e.g. 'Set of {count}') and in the description.\n"
+    if trend_data.get("target_audience"):
+        extra += f"Target audience: {trend_data['target_audience']}\n"
+    if keywords:
+        extra += f"Real high-performing keywords from competing Etsy listings (use the relevant ones in title and tags): {keywords}\n"
+    prompt = f"""Write Etsy Listing Info for: {trend_data['bundle_theme']} (visual style: {trend_data.get('visual_style', '')})\n{extra}Output Structure:\nTITLE: (SEO friendly, plain text, max 140 characters, no emojis)\nDESCRIPTION: (Sales copy, plain text, 150-300 words, mention instant digital download and the included print sizes; do NOT mention AI)\nTAGS: (13 tags comma separated, each max 20 characters)\n"""
     try:
         content = groq_complete(client, prompt)
         with open(os.path.join(output_folder, "BUNDLE_INFO.txt"), "w", encoding="utf-8") as f:
@@ -1167,6 +1407,35 @@ def make_mockups(images, names, marketing_dir, overview_caption=None):
     return done, failed
 
 
+def _bundle_price(trend):
+    """Cena bundlu: doporučená z průzkumu (EUR), jinak výchozí z config.json."""
+    price = mr.to_number(trend.get("recommended_price"))
+    return round(price, 2) if price and price > 0 else DEFAULT_PRICE_BUNDLE
+
+
+def _bundle_seo(client, trend, image_count, metadata_dir):
+    """SEO bundlu: texty dodané průzkumem se použijí; chybějící části doplní Groq (s počtem obrazů a reálnými klíčovými slovy).
+
+    Když průzkum obsahuje kompletní titulek, popis i tagy, Groq se vůbec nevolá (bundle lze vytvořit i bez GROQ_API_KEY).
+    """
+    given = trend.get("seo") or {}
+    title, description, tags = given.get("title", ""), given.get("description", ""), list(given.get("tags") or [])
+    generated = {}
+    if client and not (title and description and len(tags) >= 10):
+        generated = generate_seo_text(client, dict(trend, recommended_image_count=image_count), metadata_dir) or {}
+    tags = mr.merge_tags(tags or generated.get("tags") or [], trend.get("keywords") or [])
+    return {"title": title or generated.get("title", ""), "description": description or generated.get("description", ""), "tags": tags}
+
+
+def _research_summary(trend):
+    """Stručná stopa průzkumu v listing_data.json (zobrazí se u produktu, odkud sada a cena pochází)."""
+    if not trend.get("data_source"):
+        return None
+    keys = ("data_source", "confidence", "researched_at", "research_id", "recommended_image_count", "recommended_price",
+            "price_range", "market", "rationale", "sources", "warnings", "notes")
+    return {k: trend[k] for k in keys if k in trend}
+
+
 def build_bundle(client, trend, prompts, progress=(10, 100)):
     """Jediná implementace sestavení bundlu (generování, tisky, mockupy, SEO, metadata).
 
@@ -1237,14 +1506,19 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
         check_cancel()
         step(0.9, "SEO texty a metadata")
         metadata_dir = os.path.join(bundle_dir, "03_Metadata")
-        seo = (generate_seo_text(client, trend, metadata_dir) if client else None) or {}
+        seo = _bundle_seo(client, trend, len(images), metadata_dir)
         listing_data = create_listing_data(
             sku=sku,
             title=seo.get("title") or f"{theme} Wall Art Bundle - Set of {len(images)} Printable Art"[:ETSY_TITLE_MAX],
             tags=seo.get("tags") or ["wall art", "printable", "digital download"],
-            price=DEFAULT_PRICE_BUNDLE,
+            price=_bundle_price(trend),
             description=seo.get("description", ""),
         )
+        summary = _research_summary(trend)
+        if summary:
+            listing_data["research"] = summary
+            with open(os.path.join(metadata_dir, "market_research.json"), "w", encoding="utf-8") as f:
+                json.dump({k: v for k, v in trend.items() if k != "prompts"}, f, indent=2, ensure_ascii=False)
         listing_data["images_generated"] = len(images)
         listing_data["images_planned"] = total
         if incomplete:
@@ -1718,25 +1992,34 @@ def publish_to_etsy(product_dir):
     print(f"✅ Produkt {data.get('sku')} byl úspěšně nahrán na Etsy jako draft (listing_id {listing_id}).")
     return True
 
-def run_generation_mode(theme=None, interactive=True):
-    """Automaticky generuje Bundle s 5 obrazy dle pravidla.md struktury"""
+def run_generation_mode(theme=None, interactive=True, research=None):
+    """Vygeneruje Bundle podle průzkumu trhu (počet obrazů, cena, styl, SEO).
+
+    Args:
+        theme: vlastní téma (průzkum změří jen ho); bez něj se vybere nejlepší nika.
+        research: hotový normalizovaný průzkum (uložený nebo importovaný z AI) - průzkum se pak nespouští.
+    """
     print(f"\n🚀 SPUŠTĚNÍ AUTOMATICKÉHO GENERÁTORU {datetime.now().strftime('%H:%M')}")
-    if not GROQ_API_KEY:
+    if not GROQ_API_KEY and research is None:
         print("❌ Chybí GROQ_API_KEY v .env souboru - generátor nelze spustit.")
         return False
-    client = make_groq_client()
+    client = make_groq_client() if GROQ_API_KEY else None
 
     ensure_dirs()
     report(3, "Průzkum trhu")
-    if theme:
-        trend = {"bundle_theme": theme, "visual_style": "cohesive collection, centered composition, rich detail, harmonious colors", "target_audience": ""}
+    if research is not None:
+        trend = research
+        print(f"📋 Používám hotový průzkum: {mr.summary_line(trend)}")
     else:
-        trend = market_research(client)
+        trend = market_research(client, theme=theme)
+        print(f"📊 Výsledek průzkumu: {mr.summary_line(trend)}")
+    for warning in trend.get("warnings") or []:
+        print(f"   ⚠️ {warning}")
     check_cancel()
 
     report(8, "Návrh promptů")
     try:
-        prompts = get_prompts(client, trend)
+        prompts = resolve_prompts(client, trend)
     except Exception as e:  # noqa: BLE001 - bez promptů by se plýtvalo kredity na 5 stejných obrazů
         print(f"❌ Generování zastaveno: nelze získat prompty od Groq ({e}).")
         return False
