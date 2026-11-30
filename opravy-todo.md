@@ -2,7 +2,7 @@
 
 **Poslední aktualizace:** 30. listopadu 2026
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
-**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (30. 11. 2026: 129/129), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
+**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (30. 11. 2026: 140/140 včetně nových testů tokenu, fill_csv a dry-run), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
 
 ---
 
@@ -106,7 +106,7 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 ## P4 - DLOUHODOBÉ
 
 - [ ] **Přejít ze Selenium na oficiální Etsy API v3 všude** - `automation/etsy_api.py` umí draft, obrázky a automatickou obnovu tokenu. Selenium upload podléhá banům a změnám Etsy UI; udržovat jen jako fallback.
-- [x] **Testy a CI** - DOKONČENO (ověřit běh CI na GitHubu): 129/129 testů prošlo 30. 11. 2026 včetně `test_gui_smoke.py`. Doplněny `tests/test_token_refresh.py` (mock HTTP: uložení nových tokenů, čerstvý token, obnova jiným procesem, chybějící refresh token, HTTP i síťová chyba) a `tests/test_fill_csv.py` (read/generate/validate + `generate_sku`: formát, pořadí, perzistence registru). CI workflow `.github/workflows/ci.yml` (ruff + pytest) na push/PR.
+- [x] **Testy a CI** - DOKONČENO a ověřeno spuštěním (30. 11. 2026: 140/140 testů včetně `test_gui_smoke.py`); běh CI workflow na GitHubu ověřit na záložce Actions. Doplněny `tests/test_token_refresh.py` (mock HTTP: uložení nových tokenů, čerstvý token, obnova jiným procesem, chybějící refresh token, HTTP i síťová chyba) a `tests/test_fill_csv.py` (read/generate/validate + `generate_sku`: formát, pořadí, perzistence registru). CI workflow `.github/workflows/ci.yml` (ruff + pytest) na push/PR.
   - Následná oprava (30. 11. 2026): test odhalil, že `refresh_access_token` volal API i pro čerstvý token (podmínka pohlídala jen změnu refresh tokenu jiným procesem); opraveno — čerstvý token v souboru = bez operace.
 - [ ] **Vyplnit src/selectors.json reálnými selektory** - šablona je prázdná (všechny `primary: ""`), takže Selenium běží jen na `DEFAULT_SELECTORS`. Spustit Selector Recorder a commitnout výsledek.
 - [ ] **Persistní evidence nasazených listingů** - SQLite/JSON log SKU -> listing_id, aby opakované běhy neduplikovaly produkty (základ pro stav ve skladu v GUI-4).
