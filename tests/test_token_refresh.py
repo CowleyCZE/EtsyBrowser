@@ -74,7 +74,10 @@ def test_another_process_refresh_is_respected(tmp_path, monkeypatch):
 
 
 def test_missing_refresh_token_raises(tmp_path):
-    client, _ = _client(tmp_path, {"access_token": "only-access"})
+    # Prošlá expirace a žádný refresh token → nelze obnovit
+    # (token bez expires_at je považován za čerstvý neznámou expiraci a obnovuje se až při 401)
+    expired_no_refresh = {"access_token": "only-access", "expires_at_unix": int(time.time()) - 10}
+    client, _ = _client(tmp_path, expired_no_refresh)
     with pytest.raises(EtsyAuthError):
         client.refresh_access_token()
 
