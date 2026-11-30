@@ -1094,11 +1094,52 @@ class EtsyUploader:
             logger.warning(f"Error adding tags: {e}")
             return False
     
-    def run_bulk_upload(self, csv_file: str = None) -> dict:
+    def validate_products(self, products: list[dict]) -> dict:
+        """Ověří produkty z CSV bez publikování (titulek, cena, tagy, obrázky).
+
+        Returns:
+            {"valid": bool, "issues": [popis chyby, ...]}
+        """
+        issues = []
+        for i, product in enumerate(products, 1):
+            title = (product.get('title') or '').strip()
+            if not title:
+                issues.append(f"Řádek {i}: chybí titulek")
+            elif len(title) > 140:
+                issues.append(f"Řádek {i}: titulek má {len(title)} znaků (limit Etsy je 140)")
+
+            price = (product.get('price') or '').strip()
+            if not price:
+                issues.append(f"Řádek {i}: chybí cena")
+            else:
+                try:
+                    if float(price.replace(',', '.')) <= 0:
+                        raise ValueError
+                except ValueError:
+                    issues.append(f"Řádek {i}: cena '{price}' není kladné číslo")
+
+            tags = (product.get('tags') or '').strip()
+            tag_list = [t.strip() for t in tags.split(',') if t.strip()] if tags else []
+            if len(tag_list) > 13:
+                issues.append(f"Řádek {i}: {len(tag_list)} tagů (limit Etsy je 13)")
+            if any(len(t) > 20 for t in tag_list):
+                issues.append(f"Řádek {i}: některý tag má více než 20 znaků")
+
+            images = [p for p in (product.get('image_paths') or product.get('image_urls') or '').split(';') if p.strip()]
+            if not images:
+                issues.append(f"Řádek {i}: chybí obrázky")
+            for img in images:
+                if self._resolve_path(img) is None:
+                    issues.append(f"Řádek {i}: obrázek nenalezen: {img}")
+
+        return {"valid": not issues, "issues": issues}
+
+    def run_bulk_upload(self, csv_file: str = None, dry_run: bool = False) -> dict:
         """Run bulk upload from CSV file.
         
         Args:
             csv_file: Path to products CSV file
+            dry_run: Jen validace CSV (titulky, ceny, tagy, obrázky), bez prohlížeče a publikování
             
         Returns:
             Dictionary with upload results
@@ -1117,6 +1158,21 @@ class EtsyUploader:
         
         total = len(products)
         logger.info(f"Found {total} products to upload")
+
+        # Dry-run: jen validace, bez spuštění prohlížeče a bez publikování
+        if dry_run:
+            check = self.validate_products(products)
+            for issue in check["issues"]:
+                logger.warning(f"Dry-run: {issue}")
+            logger.info(f"Dry-run hotový: {total} produktů, {len(check['issues'])} problémů"
+                        + ("" if check["valid"] else " (upload by neproběhl)"))
+            return {
+                "dry_run": True,
+                "success": 0,
+                "failed": len(check["issues"]),
+                "total": total,
+                "issues": check["issues"],
+            }
         
         # Vytvořit driver
         headless = self.config.get("headless", False)
@@ -1226,6 +1282,11 @@ def main():
         action='store_true',
         help='Run browser in headless mode'
     )
+    parser.add_argument(
+        '--dry-run',
+        action='store_true',
+        help='Validate the CSV (titles, prices, tags, images) without uploading'
+    )
     
     args = parser.parse_args()
     
@@ -1272,7 +1333,7 @@ def main():
             return 1
     
     else:  # bulk mode
-        results = uploader.run_bulk_upload(args.csv)
+        results = uploader.run_bulk_upload(args.csv, dry_run=args.dry_run)
         
         print("\n" + "="*50)
         print("UPLOAD RESULTS")
