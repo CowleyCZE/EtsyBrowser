@@ -2,7 +2,7 @@
 
 **Poslední aktualizace:** 30. listopadu 2026
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
-**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (30. 11. 2026: 140/140 včetně nových testů tokenu, fill_csv a dry-run), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
+**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (30. 11. 2026: 147/147 včetně nových testů tokenu, fill_csv, dry-run, TEST_ART fallback a oddělení mockup logiky od CLI), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
 
 ---
 
@@ -36,9 +36,9 @@ Pozn.: následující změny jsou napsané, ale NEOTESTOVANÉ proti živému Ets
 ## P2 - STŘEDNÍ PRIORITA
 
 ### Příprava na GUI (refaktory)
-- [ ] **Oddělit logiku od příkazové řádky** - ČÁSTEČNĚ HOTOVO #nová-chyba
+- [x] **Oddělit logiku od příkazové řádky** - DOKONČENO a ověřeno testy (30. 11. 2026) #nová-chyba
   - Hotovo: `run_generation_mode(theme, interactive)`, `run_solo_mode(interactive)` a publikační funkce se dají volat bez `input()`; vrací výsledek a hlásí průběh přes `src/progress.py`. GUI i CLI volají totéž.
-  - Zbývá: `automate_folder_processing` a `browse_and_create_mockup` jsou dál čistě CLI.
+  - Doplněno (30. 11. 2026): `automate_folder_processing` vrací `{"processed", "total"}` a nevolá `input()`; vytvoření mockupu je vyjmuto do `create_mockup_for_image(image_path, output_path=None)` (volatelné z GUI i CLI, `browse_and_create_mockup` ho jen používá). Testy `test_automate_folder_processing_returns_counts`, `test_create_mockup_for_image_*` v `tests/test_delivery_and_seo.py`.
 - [ ] **Odstranit vedlejší efekty při importu** - ČÁSTEČNĚ HOTOVO #nová-chyba
   - Hotovo: import už nevytváří složky (`ensure_dirs()`), `reload_config()` znovu načte `.env`, ceny, Groq a šablony (GUI ji volá před každou úlohou).
   - Zbývá: při importu se stále čte `.env`, `config.json` a `mockup_templates.json` (neškodné); sjednotit do třídy `Config`.
@@ -51,7 +51,7 @@ Pozn.: následující změny jsou napsané, ale NEOTESTOVANÉ proti živému Ets
   - Hotovo: `upload_listing_file`, `update_listing_state`, `get_listing`, taxonomie, `get_shop_listings` (stav, limit, offset) a `delete_draft_listing` (30. 11. 2026).
 
 ### Chyby a úklid kódu
-- [ ] **Zpracované obrázky se po SOLO nearchivují** - OPRAVENO (viz S-6), ověřit #nová-chyba
+- [x] **Zpracované obrázky se po SOLO nearchivují** - OPRAVENO (viz S-6) a ověřeno testy (30. 11. 2026: `test_solo_uses_topic_for_seo_and_archives_source`, `test_solo_failure_keeps_source_and_removes_product`, `test_archive_queue_file_flattens_subfolders`; 147/147 testů) #nová-chyba
   - `run_solo_mode` nechává zdrojové obrázky v `_To_Edit`; druhé spuštění vytvoří duplicitní produkty. `archive_old_files` navíc přesouvá jen soubory v kořeni `_To_Edit`, ne podsložky `Batch_*`. Po úspěšném zpracování zdroj přesunout do `03_Archive/`.
 - [x] **`run_list_mode` duplikuje sestavení bundlu** - OPRAVENO a ověřeno statickou kontrolou kódu (30. 11. 2026): obě cesty volají `build_bundle(client, trend, prompts, progress)` #nová-chyba
   - Kroky (SKU, složky, obrázky, tiskové soubory, mockupy, SEO, metadata) jsou zkopírované z `run_generation_mode`. Vytáhnout do jedné funkce `build_bundle(theme, style, prompts)`.
@@ -64,7 +64,7 @@ Pozn.: následující změny jsou napsané, ale NEOTESTOVANÉ proti živému Ets
 - [x] **`automate_folder_processing` vypisuje předstíraný průběh menu** - OPRAVENO (ověřit) #nová-chyba
   - Funkce už netiskne falešné „AUTOMATICKá volba“ a volby menu; vypisuje skutečný průběh (kolik složek zpracováno, zdrojový obrázek, přeskakování prázdných složek).
   - Funkce tiskne texty, jako by uživatel zadával volby ("AUTOMATICKá volba"). Zjednodušit na skutečný průběh se smysluplným logem.
-- [ ] **Singles mají generický titulek a tagy** - OPRAVENO (viz S-5), ověřit #nová-chyba
+- [x] **Singles mají generický titulek a tagy** - OPRAVENO (viz S-5) a ověřeno testy (30. 11. 2026: `test_solo_uses_topic_for_seo_and_archives_source`, `test_solo_without_groq_falls_back_to_generic_seo`; 147/147 testů) #nová-chyba
   - `run_solo_mode` vždy používá "wall art, printable, digital download". Generovat SEO přes LLM i pro singly (po vyřešení bodu o titulcích v P1).
 
 ---
@@ -97,7 +97,7 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 
 - [ ] **Sjednotit jazyk kódové báze** - mix CZ/EN v log zprávách, docstringách a README. Zvolit jednu konvenci (např. CZ pro logy a UI, EN pro docstrings).
 - [x] **logger.py: nový log soubor na každý běh** - OPRAVENO (ověřit): `TimedRotatingFileHandler` (rotace o půlnoci, backupCount 14), jediný `logs/etsy_uploader.log`.
-- [ ] **`TEST_ART_PATH` v `super_robot.py`** - výchozí je Windows cesta; na Linuxu nastavit přes `.env` (GUI: Nastavení). `migrate_products.py` už má parametr `--source` a rozumný default.
+- [x] **`TEST_ART_PATH` v `super_robot.py`** - OPRAVENO a ověřeno testy (30. 11. 2026): Windows cesta už není default; `ensure_test_art()` použije `TEST_ART_PATH` z `.env` (GUI: Nastavení), jinak vygeneruje placeholder `images/test_art.png` (1536×2048). `run_mockup_test_mode` vytvoří obrázek automaticky. Testy `test_ensure_test_art_*` v `tests/test_delivery_and_seo.py`. `migrate_products.py` už má parametr `--source` a rozumný default.
 - [x] **dry-run mód pro uploader** (`--dry-run`) - OPRAVENO (ověřit): `EtsyUploader.validate_products` (titulek ≤140, cena, max 13 tagů ≤20 znaků, existence obrázků) + `run_bulk_upload(csv, dry_run)` vrací seznam problémů bez spuštění prohlížeče; CLI `python -m src.uploader --dry-run`.
 - [ ] **User-agent (OPRAVENO v `src/browser_utils.py`, neověřeno spuštěním; po reálném uploadu bod odstranit) nesedí s versí prohlížeče** - UA se sestavuje ze skutečné hlavní verze Chrome (`build_user_agent`). Dodatečně opraveno: `selenium_stealth.stealth()` bez parametru `user_agent` UA znovu přepisoval původním (Linux) UA, takže předchozí přepis nepůsobil; nyní se UA předává i do `stealth()`. Ověřit: `driver.execute_script('return navigator.userAgent')` musí vrátit Chrome/<skutečná verze> s Windows NT a `navigator.platform` = Win32.
 

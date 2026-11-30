@@ -326,3 +326,81 @@ def test_bundle_download_url_is_validated_and_saved(client, tmp_path, monkeypatc
                         data={"title": "t", "description": "", "tags": "a", "price": "9,90"})
     assert saved.status_code == 303
     assert json.loads(meta_file.read_text(encoding="utf-8"))["pricing"] == {"currency": "EUR", "amount": 9.9}  # X-1
+
+
+# --- P3: TEST_ART_PATH fallback (placeholder v images/) ---
+
+def test_ensure_test_art_generates_placeholder(tmp_path, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.delenv("TEST_ART_PATH", raising=False)
+    target = tmp_path / "images" / "test_art.png"
+    monkeypatch.setattr(sr, "TEST_ART_PATH", str(target))
+
+    path = sr.ensure_test_art()
+    assert path == str(target) and os.path.isfile(path)
+    with Image.open(path) as img:
+        assert img.size == (1536, 2048)
+    assert sr.ensure_test_art() == path  # druhé volání nic negeneruje
+
+
+def test_ensure_test_art_prefers_existing_env_path(tmp_path, monkeypatch):
+    env_art = tmp_path / "muj_art.png"
+    env_art.write_bytes(b"x")
+    monkeypatch.setenv("TEST_ART_PATH", str(env_art))
+    monkeypatch.setattr(sr, "TEST_ART_PATH", str(tmp_path / "images" / "test_art.png"))
+
+    assert sr.ensure_test_art() == str(env_art)
+    assert not (tmp_path / "images" / "test_art.png").exists()
+
+
+# --- P2: oddělení logiky od CLI (automate_folder_processing, create_mockup_for_image) ---
+
+def test_automate_folder_processing_returns_counts(tmp_path, monkeypatch):
+    from PIL import Image
+
+    queue = _redirect_dirs(monkeypatch, tmp_path)
+    batch = queue / "Batch_1"
+    batch.mkdir()
+    Image.new("RGB", (100, 100), "red").save(batch / "Art.png")
+    empty = queue / "Batch_2"
+    empty.mkdir()
+    monkeypatch.setattr(sr, "process_folder_automatically", lambda folder: True)
+
+    assert sr.automate_folder_processing(str(queue)) == {"processed": 1, "total": 2}
+
+
+def test_automate_folder_processing_empty_queue(tmp_path):
+    assert sr.automate_folder_processing(str(tmp_path / "nic")) == {"processed": 0, "total": 0}
+
+
+def test_create_mockup_for_image_uses_templates_dir(tmp_path, monkeypatch):
+    from PIL import Image
+
+    src = tmp_path / "Art.png"
+    Image.new("RGB", (100, 100), "red").save(src)
+    calls = []
+    monkeypatch.setattr(sr, "create_mockup_from_templates_dir", lambda img, out: calls.append(out) or True)
+
+    out = sr.create_mockup_for_image(str(src))
+    assert out == str(tmp_path / "Art_mockup.jpg") and calls == [str(tmp_path / "Art_mockup.jpg")]
+
+    explicit = sr.create_mockup_for_image(str(src), str(tmp_path / "vlastni.jpg"))
+    assert explicit == str(tmp_path / "vlastni.jpg")
+
+
+def test_create_mockup_for_image_returns_none_on_failure(tmp_path, monkeypatch):
+    from PIL import Image
+
+    src = tmp_path / "Art.png"
+    Image.new("RGB", (100, 100), "red").save(src)
+    monkeypatch.setattr(sr, "create_mockup_from_templates_dir", lambda img, out: False)
+
+    assert sr.create_mockup_for_image(str(src)) is None
+
+
+def test_create_mockup_for_image_handles_bad_file(tmp_path):
+    bad = tmp_path / "neobrazek.png"
+    bad.write_bytes(b"tohle neni obrazek")
+
+    assert sr.create_mockup_for_image(str(bad)) is None

@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 from groq import Groq
-from PIL import Image, ImageOps, ImageFilter, ImageEnhance
+from PIL import Image, ImageDraw, ImageOps, ImageFilter, ImageEnhance
 from datetime import datetime
 import io
 import numpy as np
@@ -438,10 +438,23 @@ def _all_size_tokens():
                   | {"15x20", "16x20", "16x9", "20x11", "24x13"})
 
 # Cesta k testovacímu artu (lze přepsat přes TEST_ART_PATH v .env)
-TEST_ART_PATH = os.environ.get(
-    "TEST_ART_PATH",
-    r"c:\Users\cowle\Pictures\Etsy\01_Hotove_Produkty\SeFStandalone\Art.png",
-)
+TEST_ART_PATH = os.environ.get("TEST_ART_PATH", "").strip() or os.path.join(PROJECT_ROOT, "images", "test_art.png")
+
+
+def ensure_test_art() -> str:
+    """Vrátí existující testovací obrázek: TEST_ART_PATH z .env, jinak vygenerovaný placeholder v images/."""
+    env_value = os.environ.get("TEST_ART_PATH", "").strip()
+    if env_value and os.path.isfile(env_value):
+        return env_value
+    if not os.path.isfile(TEST_ART_PATH):
+        os.makedirs(os.path.dirname(TEST_ART_PATH), exist_ok=True)
+        img = Image.new("RGB", (1536, 2048), "#8899aa")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([100, 100, 1436, 1948], outline="#334455", width=8)
+        draw.text((130, 130), "TEST ART", fill="#334455")
+        img.save(TEST_ART_PATH)
+        print(f"   🖼️ Vygenerován testovací obrázek: {TEST_ART_PATH}")
+    return TEST_ART_PATH
 
 def load_templates():
     if os.path.exists(TEMPLATES_JSON_PATH):
@@ -989,6 +1002,21 @@ def create_mockup_from_templates_dir(art, output_path):
         print(f"   ❌ Chyba při vytváření mockupu: {e}")
         return False
 
+def create_mockup_for_image(image_path, output_path=None):
+    """Vytvoří mockup ze zdrojového obrázku přes šablony z MOCKUP_TEMPLATES_DIR (bez interakce s uživatelem).
+
+    Vrací cestu k vytvořenému mockupu, nebo None při selhání. Volatelné z GUI i CLI.
+    """
+    if not output_path:
+        output_path = os.path.splitext(image_path)[0] + "_mockup.jpg"
+    try:
+        with Image.open(image_path) as img:
+            if create_mockup_from_templates_dir(img, output_path):
+                return output_path
+    except Exception as e:
+        print(f"   ❌ Chyba při zpracování obrázku: {e}")
+    return None
+
 def generate_seo_text(client, trend_data, output_folder):
     """Vygeneruje SEO texty (title/description/tags) a uloží BUNDLE_INFO.txt.
 
@@ -1140,6 +1168,8 @@ def automate_folder_processing(base_path):
 
     Skutečný průběh zpracování, žádné simulované menu.
     """
+    total = 0
+    processed = 0
     try:
         items = os.listdir(base_path)
         # Exclude Archive folder
@@ -1147,12 +1177,12 @@ def automate_folder_processing(base_path):
 
         if not folders:
             print("  ⚠️  Žádné podsložky k zpracování")
-            return
+            return {"processed": 0, "total": 0}
 
         print(f"\n📂 Automatizace složky: {base_path}")
         print(f"   Nalezeno {len(folders)} podsložek k zpracování.")
 
-        processed = 0
+        total = len(folders)
         for i, folder in enumerate(folders, 1):
             folder_path = os.path.join(base_path, folder)
             print(f"\n[{i}/{len(folders)}] 📂 Zpracovávám složku: {folder}")
@@ -1176,8 +1206,11 @@ def automate_folder_processing(base_path):
 
         print(f"\n✨ Automatizace dokončena: zpracováno {processed}/{len(folders)} složek.")
 
+        return {"processed": processed, "total": total}
+
     except Exception as e:
         print(f"❌ Chyba při automatizaci: {e}")
+        return {"processed": processed, "total": total}
 
 def browse_and_create_mockup():
     """Procházení složek a vytváření mockupu z vybraného obrázku"""
@@ -1269,23 +1302,12 @@ def browse_and_create_mockup():
                     
                     # Vytvoř mockup
                     print("\n🎨 Vytvářím mockup...")
-                    try:
-                        with Image.open(image_path) as img:
-                            # Vytvoř název pro mockup
-                            base_name = os.path.splitext(selected_image)[0]
-                            mockup_filename = f"{base_name}_mockup.jpg"
-                            mockup_path = os.path.join(current_path, mockup_filename)
-                            
-                            success = create_mockup_from_templates_dir(img, mockup_path)
-                            
-                            if success:
-                                print(f"\n✨ Mockup úspěšně vytvořen!")
-                                print(f"💾 Uložen do: {mockup_path}")
-                            else:
-                                print(f"\n❌ Nepodařilo se vytvořit mockup")
-                    
-                    except Exception as e:
-                        print(f"❌ Chyba při zpracování obrázku: {e}")
+                    mockup_path = create_mockup_for_image(image_path)
+                    if mockup_path:
+                        print(f"\n✨ Mockup úspěšně vytvořen!")
+                        print(f"💾 Uložen do: {mockup_path}")
+                    else:
+                        print(f"\n❌ Nepodařilo se vytvořit mockup")
                     
                     # Zeptej se, zda pokračovat
                     cont = input("\nChceš vybrat další obrázek? (a/n): ").strip().lower()
@@ -2122,10 +2144,11 @@ def _open_file_crossplatform(path: str) -> None:
 def run_mockup_test_mode():
     print(f"\n🧪 SPUŠTĚNÍ TESTOVÁNÍ MOCKUPŮ")
     
-    # 1. Kontrola testovacího obrázku
-    if not os.path.exists(TEST_ART_PATH):
-        print(f"❌ Testovací obrázek neexistuje: {TEST_ART_PATH}")
-        print("   Nastav cestu přes TEST_ART_PATH v .env souboru.")
+    # 1. Testovací obrázek (TEST_ART_PATH z .env, jinak vygenerovaný placeholder)
+    try:
+        test_art_path = ensure_test_art()
+    except Exception as e:
+        print(f"❌ Testovací obrázek nelze připravit ({e}). Nastav cestu přes TEST_ART_PATH v .env souboru.")
         return
 
     # 2. Načtení šablon
@@ -2172,7 +2195,7 @@ def run_mockup_test_mode():
         template_config = DEFAULT_MOCKUP_CONFIG
     
     try:
-        with Image.open(TEST_ART_PATH) as art:
+        with Image.open(test_art_path) as art:
             render_mockup(art, template_path, template_config).save(output_path, quality=95)
         print(f"✅ Hotovo! Uloženo jako: {output_path}")
         
