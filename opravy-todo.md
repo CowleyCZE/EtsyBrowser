@@ -2,7 +2,7 @@
 
 **Poslední aktualizace:** 30. listopadu 2026
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
-**Stav ověření:** automatické testy (`python -m pytest tests`) prošly, GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
+**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (30. 11. 2026: 129/129), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
 
 ---
 
@@ -98,7 +98,7 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 - [ ] **Sjednotit jazyk kódové báze** - mix CZ/EN v log zprávách, docstringách a README. Zvolit jednu konvenci (např. CZ pro logy a UI, EN pro docstrings).
 - [x] **logger.py: nový log soubor na každý běh** - OPRAVENO (ověřit): `TimedRotatingFileHandler` (rotace o půlnoci, backupCount 14), jediný `logs/etsy_uploader.log`.
 - [ ] **`TEST_ART_PATH` v `super_robot.py`** - výchozí je Windows cesta; na Linuxu nastavit přes `.env` (GUI: Nastavení). `migrate_products.py` už má parametr `--source` a rozumný default.
-- [ ] **dry-run mód pro uploader** (`--dry-run`) - projít CSV, validovat formát a obrázky bez publikování.
+- [x] **dry-run mód pro uploader** (`--dry-run`) - OPRAVENO (ověřit): `EtsyUploader.validate_products` (titulek ≤140, cena, max 13 tagů ≤20 znaků, existence obrázků) + `run_bulk_upload(csv, dry_run)` vrací seznam problémů bez spuštění prohlížeče; CLI `python -m src.uploader --dry-run`.
 - [ ] **User-agent (OPRAVENO v `src/browser_utils.py`, neověřeno spuštěním; po reálném uploadu bod odstranit) nesedí s versí prohlížeče** - UA se sestavuje ze skutečné hlavní verze Chrome (`build_user_agent`). Dodatečně opraveno: `selenium_stealth.stealth()` bez parametru `user_agent` UA znovu přepisoval původním (Linux) UA, takže předchozí přepis nepůsobil; nyní se UA předává i do `stealth()`. Ověřit: `driver.execute_script('return navigator.userAgent')` musí vrátit Chrome/<skutečná verze> s Windows NT a `navigator.platform` = Win32.
 
 ---
@@ -106,7 +106,7 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 ## P4 - DLOUHODOBÉ
 
 - [ ] **Přejít ze Selenium na oficiální Etsy API v3 všude** - `automation/etsy_api.py` umí draft, obrázky a automatickou obnovu tokenu. Selenium upload podléhá banům a změnám Etsy UI; udržovat jen jako fallback.
-- [ ] **Testy a CI** - ČÁSTEČNĚ HOTOVO: `tests/test_seo.py` (parsování SEO, payload), `tests/test_jobs.py` (fronta úloh), `tests/test_gui_smoke.py` (stránky, ochrana localhostu, nahrávání; vyžaduje `httpx`). Zbývají unit testy pro `fill_csv.py`, `generate_sku`, obnovu tokenu (mock HTTP) a GitHub Actions pro lint a testy. Testy GUI zatím nikdy neběžely.
+- [x] **Testy a CI** - DOKONČENO (ověřit běh CI na GitHubu): 129/129 testů prošlo 30. 11. 2026 včetně `test_gui_smoke.py`. Doplněny `tests/test_token_refresh.py` (mock HTTP: uložení nových tokenů, čerstvý token, obnova jiným procesem, chybějící refresh token, HTTP i síťová chyba) a `tests/test_fill_csv.py` (read/generate/validate + `generate_sku`: formát, pořadí, perzistence registru). CI workflow `.github/workflows/ci.yml` (ruff + pytest) na push/PR.
 - [ ] **Vyplnit src/selectors.json reálnými selektory** - šablona je prázdná (všechny `primary: ""`), takže Selenium běží jen na `DEFAULT_SELECTORS`. Spustit Selector Recorder a commitnout výsledek.
 - [ ] **Persistní evidence nasazených listingů** - SQLite/JSON log SKU -> listing_id, aby opakované běhy neduplikovaly produkty (základ pro stav ve skladu v GUI-4).
 - [ ] **Jednoduché spuštění pro nováčka** - ČÁSTEČNĚ HOTOVO: `start.sh` existuje; zbývá krátký návod v README.
@@ -118,9 +118,9 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 - P0 (Kritické): 2
 - P1 (Důležité): 2
 - P2 (Střední): 9 (příprava a úklid) + 15 (GUI) = 24
-- P3 (Nízké): 4
-- P4 (Dlouhodobé): 5
-- **Celkem otevřeno: 37**
+- P3 (Nízké): 3
+- P4 (Dlouhodobé): 4
+- **Celkem otevřeno: 35**
 
 ---
 
