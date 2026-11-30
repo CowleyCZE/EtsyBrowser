@@ -433,6 +433,39 @@ class EtsyClient:
             print(f"❌ Chyba při načtení listingu: {e}")
             return None
 
+    def get_shop_listings(self, state: str = "active", limit: int = 50, offset: int = 0) -> Optional[list]:
+        """Vrátí seznam listingů obchodu daného stavu ('active', 'draft', ...) (None při chybě).
+
+        Args:
+            state: Stav listingů ('active', 'draft', 'inactive', 'sold_out')
+            limit: Počet listingů na stránku (max 100 dle Etsy API)
+            offset: Posun stránkování
+        """
+        url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings"
+        try:
+            response = self._request("GET", url, params={"state": state, "limit": limit, "offset": offset})
+            if response.status_code == 200:
+                return response.json().get("results", [])
+            print(f"❌ Chyba při načtení seznamu listingů: {response.status_code} - {response.text}")
+            return None
+        except (EtsyAuthError, requests.RequestException) as e:
+            print(f"❌ Chyba při načtení seznamu listingů: {e}")
+            return None
+
+    def delete_draft_listing(self, listing_id: str) -> bool:
+        """Smaže draft listing (aktivní listingy smazat nelze, ty lze jen převést na draft)."""
+        url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings/{listing_id}"
+        try:
+            response = self._request("DELETE", url)
+            if response.status_code == 204:
+                print(f"✅ Draft listing {listing_id} smazán.")
+                return True
+            print(f"❌ Chyba při mazání draftu: {response.status_code} - {response.text}")
+            return False
+        except (EtsyAuthError, requests.RequestException) as e:
+            print(f"❌ Chyba při mazání draftu: {e}")
+            return False
+
     def get_taxonomy_nodes(self) -> list:
         """Vrátí strom kategorií prodejce (seller taxonomy); výsledek se cachuje."""
         if self._taxonomy_cache is not None:

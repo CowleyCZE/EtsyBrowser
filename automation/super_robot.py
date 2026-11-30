@@ -1136,96 +1136,46 @@ def process_folder_automatically(folder_path):
         return False
 
 def automate_folder_processing(base_path):
-    """Automaticky projde všechny podsložky a vytvoří mockupy"""
+    """Automaticky projde všechny podsložky a vytvoří mockupy.
+
+    Skutečný průběh zpracování, žádné simulované menu.
+    """
     try:
         items = os.listdir(base_path)
         # Exclude Archive folder
         folders = sorted([item for item in items if os.path.isdir(os.path.join(base_path, item)) and item != "Archive"])
-        
+
         if not folders:
             print("  ⚠️  Žádné podsložky k zpracování")
             return
-        
-        print(f"\n📂 Aktuální cesta: {base_path}")
-        print("="*60)
-        print(f"\n  Složka vybrána, spouštím automatizaci\n")
-        print("📁 SLOŽKY PRO AUTOMATIZACI:")
-        for i, folder in enumerate(folders, 1):
-            print(f"  {i}. 📁 {folder}")
-        print("\n" + "="*60)
-        
-        # Projdi všechny složky
+
+        print(f"\n📂 Automatizace složky: {base_path}")
+        print(f"   Nalezeno {len(folders)} podsložek k zpracování.")
+
+        processed = 0
         for i, folder in enumerate(folders, 1):
             folder_path = os.path.join(base_path, folder)
-            
-            print(f"\n{'='*60}")
-            print(f"AUTOMATICKá volba: '{i}'")
-            print(f"📂 Zpracovávám složku: {folder}")
-            print("="*60)
-            
-            # Zkontroluj, zda složka obsahuje obrázky
+            print(f"\n[{i}/{len(folders)}] 📂 Zpracovávám složku: {folder}")
+
             items = os.listdir(folder_path)
-            image_files = sorted([item for item in items if os.path.isfile(os.path.join(folder_path, item)) 
+            image_files = sorted([item for item in items if os.path.isfile(os.path.join(folder_path, item))
                                  and item.lower().endswith(IMAGE_EXTENSIONS)])
-            
-            if image_files:
-                # Zobraz obrázky
-                print("\n🖼️  OBRÁZKY:")
-                for j, img in enumerate(image_files, 1):
-                    file_size = os.path.getsize(os.path.join(folder_path, img))
-                    size_mb = file_size / (1024 * 1024)
-                    print(f"  {j}. 🖼️  {img} ({size_mb:.2f} MB)")
-                
-                print("\n" + "="*60)
-                print("Volby:")
-                print("  Zadej číslo pro výběr složky nebo obrázku")
-                print("  '..' pro návrat o úroveň výš")
-                print("  'g' pro výběr složky (nová volba)")
-                print("  'q' pro ukončení")
-                
-                # Najdi zdrojový obrázek
-                source_images = [img for img in image_files if is_source_image(img)]
-                
-                if source_images:
-                    source_index = image_files.index(source_images[0]) + 1
-                    print(f"\nAUTOMATICKá volba: '{source_index}'")
-                    
-                    # Zpracuj obrázek
-                    process_folder_automatically(folder_path)
-                    
-                    # Zobraz aktualizovaný seznam
-                    print(f"\nChceš vybrat další obrázek? (automatická volba) (a/n): a")
-                    
-                    # Zobraz aktualizované obrázky
-                    updated_items = os.listdir(folder_path)
-                    updated_images = sorted([item for item in updated_items if os.path.isfile(os.path.join(folder_path, item)) 
-                                           and item.lower().endswith(IMAGE_EXTENSIONS)])
-                    
-                    print(f"\n📂 Aktuální cesta: {folder_path}")
-                    print("="*60)
-                    print("\n🖼️  OBRÁZKY:")
-                    for j, img in enumerate(updated_images, 1):
-                        file_size = os.path.getsize(os.path.join(folder_path, img))
-                        size_mb = file_size / (1024 * 1024)
-                        print(f"  {j}. 🖼️  {img} ({size_mb:.2f} MB)")
-                    
-                    print("\n" + "="*60)
-                    print("Volby:")
-                    print("  Zadej číslo pro výběr složky nebo obrázku")
-                    print("  '..' pro návrat o úroveň výš")
-                    print("  'g' pro výběr složky (nová volba)")
-                    print("  'q' pro ukončení")
-                    print("\nAUTOMATICKá volba: '..'")
-                else:
-                    print("  ⚠️  Žádný zdrojový obrázek nenalezen")
-            
-            else:
-                print("  ⚠️  Složka neobsahuje žádné obrázky")
-        
-        print(f"\n{'='*60}")
-        print("✨ Automatizace dokončena!")
-        print("="*60)
-        
+
+            if not image_files:
+                print("  ⚠️  Složka neobsahuje žádné obrázky, přeskakuji.")
+                continue
+
+            source_images = [img for img in image_files if is_source_image(img)]
+            if not source_images:
+                print("  ⚠️  Žádný zdrojový obrázek nenalezen, přeskakuji.")
+                continue
+
+            print(f"   🖼️  Zdrojový obrázek: {source_images[0]}")
+            if process_folder_automatically(folder_path):
+                processed += 1
+
+        print(f"\n✨ Automatizace dokončena: zpracováno {processed}/{len(folders)} složek.")
+
     except Exception as e:
         print(f"❌ Chyba při automatizaci: {e}")
 
