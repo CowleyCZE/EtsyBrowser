@@ -1,6 +1,6 @@
 # EtsyBrowser - TODO List
 
-**Poslední aktualizace:** 22. listopadu 2026
+**Poslední aktualizace:** 30. listopadu 2026
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
 **Stav ověření:** automatické testy (`python -m pytest tests`) prošly, GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
 
@@ -38,7 +38,7 @@ Pozn.: následující změny jsou napsané, ale NEOTESTOVANÉ proti živému Ets
 ### Příprava na GUI (refaktory)
 - [ ] **Oddělit logiku od příkazové řádky** - ČÁSTEČNĚ HOTOVO #nová-chyba
   - Hotovo: `run_generation_mode(theme, interactive)`, `run_solo_mode(interactive)` a publikační funkce se dají volat bez `input()`; vrací výsledek a hlásí průběh přes `src/progress.py`. GUI i CLI volají totéž.
-  - Zbývá: `automate_folder_processing` a `browse_and_create_mockup` jsou dál čistě CLI; `run_list_mode` duplikuje sestavení bundlu (viz níže).
+  - Zbývá: `automate_folder_processing` a `browse_and_create_mockup` jsou dál čistě CLI.
 - [ ] **Odstranit vedlejší efekty při importu** - ČÁSTEČNĚ HOTOVO #nová-chyba
   - Hotovo: import už nevytváří složky (`ensure_dirs()`), `reload_config()` znovu načte `.env`, ceny, Groq a šablony (GUI ji volá před každou úlohou).
   - Zbývá: při importu se stále čte `.env`, `config.json` a `mockup_templates.json` (neškodné); sjednotit do třídy `Config`.
@@ -47,13 +47,13 @@ Pozn.: následující změny jsou napsané, ale NEOTESTOVANÉ proti živému Ets
   - Zbývá: opravdu přejít na `logging` (úrovně, formát) a vyřešit denní rotaci (P3).
 - [ ] **Fronta úloh na pozadí** - HOTOVO, ověřeno testy jednotek, v GUI neotestováno
   - `src/jobs.py` + `src/progress.py`: běh po jedné úloze, průběh v %, kooperativní zrušení, historie (`data/jobs_history.json`), log na úlohu. Po ověření v GUI bod odstranit.
-- [ ] **Rozšířit `etsy_api.py` o metody pro GUI** - ČÁSTEČNĚ HOTOVO #nová-chyba
-  - Hotovo: `upload_listing_file`, `update_listing_state`, `get_listing`, taxonomie. Zbývá: seznam listingů obchodu, smazání draftu.
+- [x] **Rozšířit `etsy_api.py` o metody pro GUI** - OPRAVENO (ověřit proti živému API) #nová-chyba
+  - Hotovo: `upload_listing_file`, `update_listing_state`, `get_listing`, taxonomie, `get_shop_listings` (stav, limit, offset) a `delete_draft_listing` (30. 11. 2026).
 
 ### Chyby a úklid kódu
 - [ ] **Zpracované obrázky se po SOLO nearchivují** - OPRAVENO (viz S-6), ověřit #nová-chyba
   - `run_solo_mode` nechává zdrojové obrázky v `_To_Edit`; druhé spuštění vytvoří duplicitní produkty. `archive_old_files` navíc přesouvá jen soubory v kořeni `_To_Edit`, ne podsložky `Batch_*`. Po úspěšném zpracování zdroj přesunout do `03_Archive/`.
-- [ ] **`run_list_mode` duplikuje sestavení bundlu** - OPRAVENO: obě cesty volají `build_bundle(client, trend, prompts, progress)`, ověřit #nová-chyba
+- [x] **`run_list_mode` duplikuje sestavení bundlu** - OPRAVENO a ověřeno statickou kontrolou kódu (30. 11. 2026): obě cesty volají `build_bundle(client, trend, prompts, progress)` #nová-chyba
   - Kroky (SKU, složky, obrázky, tiskové soubory, mockupy, SEO, metadata) jsou zkopírované z `run_generation_mode`. Vytáhnout do jedné funkce `build_bundle(theme, style, prompts)`.
 - [x] **Sjednotit konfiguraci promptů: prompts.json vs prompts2.json vs promptsvzor.json** #nová-chyba
   - Určit jednu aktivní verzi, zbytek přesunout do `data/archive/`; dvě README (`README.md`, `README_auto_etsy.md`) sloučit.
@@ -61,7 +61,8 @@ Pozn.: následující změny jsou napsané, ale NEOTESTOVANÉ proti živému Ets
   - `ETSY_FIELDS` mapuje `shop_section -> shop_section_id`, ale `generate_etsy_csv` vypisuje sloupec `shop_section`. Mapování se nikde nepoužívá. Sloučit a uklidit.
 - [x] **Závislosti: zastaralé pinování a kompletnost** #nová-chyba
   - `requirements.txt` pinuje `groq==0.4.2`; zkontrolovat, že obsahuje vše, co kód importuje, a jak se liší od `oauth/requirements.txt`. V `uploader.py` zůstal nepoužitý import `generate_etsy_csv`. Pro testy GUI přibyly `pytest` a `httpx`.
-- [ ] **`automate_folder_processing` vypisuje předstíraný průběh menu** #nová-chyba
+- [x] **`automate_folder_processing` vypisuje předstíraný průběh menu** - OPRAVENO (ověřit) #nová-chyba
+  - Funkce už netiskne falešné „AUTOMATICKá volba“ a volby menu; vypisuje skutečný průběh (kolik složek zpracováno, zdrojový obrázek, přeskakování prázdných složek).
   - Funkce tiskne texty, jako by uživatel zadával volby ("AUTOMATICKá volba"). Zjednodušit na skutečný průběh se smysluplným logem.
 - [ ] **Singles mají generický titulek a tagy** - OPRAVENO (viz S-5), ověřit #nová-chyba
   - `run_solo_mode` vždy používá "wall art, printable, digital download". Generovat SEO přes LLM i pro singly (po vyřešení bodu o titulcích v P1).
@@ -95,7 +96,7 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 ## P3 - NÍZKÁ PRIORITA
 
 - [ ] **Sjednotit jazyk kódové báze** - mix CZ/EN v log zprávách, docstringách a README. Zvolit jednu konvenci (např. CZ pro logy a UI, EN pro docstrings).
-- [ ] **logger.py: nový log soubor na každý běh** - `setup_logger` vytváří soubor podle timestampu, každý modul tedy generuje vlastní soubor per run. Použít denní rotující handler.
+- [x] **logger.py: nový log soubor na každý běh** - OPRAVENO (ověřit): `TimedRotatingFileHandler` (rotace o půlnoci, backupCount 14), jediný `logs/etsy_uploader.log`.
 - [ ] **`TEST_ART_PATH` v `super_robot.py`** - výchozí je Windows cesta; na Linuxu nastavit přes `.env` (GUI: Nastavení). `migrate_products.py` už má parametr `--source` a rozumný default.
 - [ ] **dry-run mód pro uploader** (`--dry-run`) - projít CSV, validovat formát a obrázky bez publikování.
 - [ ] **User-agent (OPRAVENO v `src/browser_utils.py`, neověřeno spuštěním; po reálném uploadu bod odstranit) nesedí s versí prohlížeče** - UA se sestavuje ze skutečné hlavní verze Chrome (`build_user_agent`). Dodatečně opraveno: `selenium_stealth.stealth()` bez parametru `user_agent` UA znovu přepisoval původním (Linux) UA, takže předchozí přepis nepůsobil; nyní se UA předává i do `stealth()`. Ověřit: `driver.execute_script('return navigator.userAgent')` musí vrátit Chrome/<skutečná verze> s Windows NT a `navigator.platform` = Win32.
@@ -116,10 +117,10 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 
 - P0 (Kritické): 2
 - P1 (Důležité): 2
-- P2 (Střední): 12 (příprava a úklid) + 15 (GUI) = 27
-- P3 (Nízké): 5
+- P2 (Střední): 9 (příprava a úklid) + 15 (GUI) = 24
+- P3 (Nízké): 4
 - P4 (Dlouhodobé): 5
-- **Celkem otevřeno: 41**
+- **Celkem otevřeno: 37**
 
 ---
 
