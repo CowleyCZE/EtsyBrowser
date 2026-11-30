@@ -140,10 +140,10 @@ class EtsyClient:
 
     def refresh_access_token(self) -> None:
         """Vymění refresh token za nový access + refresh token a uloží je."""
-        # Jiný proces mohl token mezitím obnovit - zkontroluj soubor
-        before = self._tokens.get("refresh_token")
+        # Jiný proces mohl token mezitím obnovit - zkontroluj soubor; pokud je
+        # token v souboru čerstvý (kdokoli ho obnovil), volání API není potřeba
         self._load_tokens_from_file()
-        if self._tokens.get("refresh_token") != before and self._token_is_fresh():
+        if self._token_is_fresh():
             return
 
         refresh_token = self._tokens.get("refresh_token")
