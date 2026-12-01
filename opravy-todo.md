@@ -2,7 +2,7 @@
 
 **Poslední aktualizace:** 30. listopadu 2026
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
-**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (1. 12. 2026: 150/150 včetně testů líného configu, TEST_ART fallbacku a oddělení mockup logiky od CLI), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
+**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (1. 12. 2026: 151/151 včetně testů líného configu, TEST_ART fallbacku, oddělení mockup logiky od CLI a zachytávání loggingu v GUI úlohách), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
 
 ---
 
@@ -42,9 +42,9 @@ Pozn.: následující změny jsou napsané, ale NEOTESTOVANÉ proti živému Ets
 - [x] **Odstranit vedlejší efekty při importu** - DOKONČENO a ověřeno testy (1. 12. 2026) #nová-chyba
   - Hotovo: import už nevytváří složky (`ensure_dirs()`), `reload_config()` znovu načte `.env`, ceny, Groq a šablony (GUI ji volá před každou úlohou).
   - Doplněno (1. 12. 2026): `config.json` i `mockup_templates.json` se čtež až při použití (`_ensure_project_config()` / `_ensure_templates()`; `reload_config()` znovu používá `_apply_project_config()`). Import modulu žádný config soubor nečte — ověřeno testem `test_import_super_robot_has_no_config_side_effects` (subprocess). Z .env se při importu stále čte jen `load_dotenv()` (neškodné, hodnoty se obnovují v `reload_config()`). 150/150 testů.
-- [ ] **Nahradit `print` logováním přes `src/logger.py`** - ČÁSTEČNĚ HOTOVO #nová-chyba
+- [x] **Nahradit `print` logováním přes `src/logger.py`** - DOKONČENO a ověřeno testy (1. 12. 2026) #nová-chyba
   - Hotovo: fronta úloh zachytává `print`/stderr z vlákna úlohy do logu úlohy (`logs/jobs/<id>.log`), takže GUI log funguje i s `print`.
-  - Zbývá: opravdu přejít na `logging` (úrovně, formát) a vyřešit denní rotaci (P3).
+  - Doplněno (1. 12. 2026): všechny `print` v `super_robot.py` (207), `etsy_api.py` (36) a `uploader.py` (8) převedeny na `logging` přes nové `src.logger.emit()` s úrovněmi INFO/WARNING/ERROR (dle obsahu zprávy); `CurrentStdoutHandler` píše do aktuálního `sys.stdout`, takžĞ zachytávání GUI úloh i testy (`capsys`) fungují dál — test `test_job_log_captures_logging_emit`. Handlery se nastaví až při prvním logu (import zůstává bez vedlejších efektů); vše jde do jediného rotačního `logs/etsy_uploader.log` (P3 rotace již vyřešena). 151/151 testů.
 - [x] **Fronta úloh na pozadí** - HOTOVO a ověřeno (1. 12. 2026): testy jednotek `tests/test_jobs.py` (životní cyklus, průběh, rušení, historie) + GUI smoke testy `tests/test_gui_smoke.py` (úloha spuštěná z GUI přesměřuje na `/jobs/<id>`, stránka Úlohy se vykreslí). Manuální proklik v prohlížeči zůstává volitelný.
   - `src/jobs.py` + `src/progress.py`: běh po jedné úloze, průběh v %, kooperativní zrušení, historie (`data/jobs_history.json`), log na úlohu. Po ověření v GUI bod odstranit.
 - [x] **Rozšířit `etsy_api.py` o metody pro GUI** - OPRAVENO (ověřit proti živému API) #nová-chyba

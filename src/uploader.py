@@ -9,6 +9,7 @@ Supports dynamic selectors loaded from src/selectors.json
 
 import argparse
 import json
+import logging
 import os
 import re
 import sys
@@ -27,7 +28,7 @@ from src.browser_utils import (
     safe_click,
 )
 from src import progress
-from src.logger import setup_logger, log_error_screenshot
+from src.logger import emit, setup_logger, log_error_screenshot
 from src.fill_csv import read_products_csv
 
 logger = setup_logger("uploader")
@@ -1335,14 +1336,14 @@ def main():
     else:  # bulk mode
         results = uploader.run_bulk_upload(args.csv, dry_run=args.dry_run)
         
-        print("\n" + "="*50)
-        print("UPLOAD RESULTS")
-        print("="*50)
-        print(f"Total products: {results['total']}")
-        print(f"Successful: {results['success']}")
-        print(f"Failed: {results['failed']}")
-        print(f"Time elapsed: {results.get('elapsed_seconds', 0):.1f}s")
-        print("="*50)
+        emit("uploader", logging.INFO, "\n" + "="*50)
+        emit("uploader", logging.INFO, "UPLOAD RESULTS")
+        emit("uploader", logging.INFO, "="*50)
+        emit("uploader", logging.INFO, f"Total products: {results['total']}")
+        emit("uploader", logging.INFO, f"Successful: {results['success']}")
+        emit("uploader", logging.INFO, f"Failed: {results['failed']}")
+        emit("uploader", logging.INFO, f"Time elapsed: {results.get('elapsed_seconds', 0):.1f}s")
+        emit("uploader", logging.INFO, "="*50)
         
         return 0 if results['failed'] == 0 else 1
 
