@@ -70,20 +70,43 @@ def _load_project_config() -> dict:
             continue
     return {}
 
-_PROJECT_CONFIG = _load_project_config()
-DEFAULT_PRICE_SINGLE = float(_PROJECT_CONFIG.get("prices", {}).get("single", 5.90))
-DEFAULT_PRICE_BUNDLE = float(_PROJECT_CONFIG.get("prices", {}).get("bundle", 9.90))
+# Config se kvuli vedlejsim efektum necte pri importu, az pri prvnim pouziti (_ensure_project_config)
+_PROJECT_CONFIG = None
+DEFAULT_PRICE_SINGLE = 5.90
+DEFAULT_PRICE_BUNDLE = 9.90
 MAX_ZIP_BYTES = 19.5 * 1024 * 1024  # rezerva pod limitem Etsy 20 MB na soubor
 
 # --- GROQ: model, timeout a retry z config.json (sekce "groq") ---
-_GROQ_CONFIG = _PROJECT_CONFIG.get("groq", {})
-GROQ_MODEL = _GROQ_CONFIG.get("model", "openai/gpt-oss-120b")
-GROQ_TIMEOUT = float(_GROQ_CONFIG.get("timeout", 60))
-GROQ_MAX_RETRIES = int(_GROQ_CONFIG.get("max_retries", 3))
+_GROQ_CONFIG = {}
+GROQ_MODEL = "openai/gpt-oss-120b"
+GROQ_TIMEOUT = 60.0
+GROQ_MAX_RETRIES = 3
+
+
+def _apply_project_config() -> None:
+    """Nacte config.json a z nej ceny a Groq nastaveni (volano lazne nebo z reload_config)."""
+    global _PROJECT_CONFIG, DEFAULT_PRICE_SINGLE, DEFAULT_PRICE_BUNDLE
+    global _GROQ_CONFIG, GROQ_MODEL, GROQ_TIMEOUT, GROQ_MAX_RETRIES
+    _PROJECT_CONFIG = _load_project_config()
+    prices = _PROJECT_CONFIG.get("prices", {})
+    DEFAULT_PRICE_SINGLE = float(prices.get("single", 5.90))
+    DEFAULT_PRICE_BUNDLE = float(prices.get("bundle", 9.90))
+    _GROQ_CONFIG = _PROJECT_CONFIG.get("groq", {})
+    GROQ_MODEL = _GROQ_CONFIG.get("model", "openai/gpt-oss-120b")
+    GROQ_TIMEOUT = float(_GROQ_CONFIG.get("timeout", 60))
+    GROQ_MAX_RETRIES = int(_GROQ_CONFIG.get("max_retries", 3))
+
+
+def _ensure_project_config() -> dict:
+    """Vrati projektovy config; pri prvnim pouziti ho nacte z disku."""
+    if _PROJECT_CONFIG is None:
+        _apply_project_config()
+    return _PROJECT_CONFIG
 
 
 def make_groq_client():
     """Vytvoří Groq klienta s timeoutem a automatickým retry (backoff řeší SDK)."""
+    _ensure_project_config()
     if not GROQ_API_KEY:
         raise RuntimeError("Chybí GROQ_API_KEY v .env souboru.")
     return Groq(api_key=GROQ_API_KEY, timeout=GROQ_TIMEOUT, max_retries=GROQ_MAX_RETRIES)
@@ -176,7 +199,7 @@ def generate_image(prompt, width=None, height=None):
         print("   ❌ Chybí POLLINATIONS_API_KEY v .env souboru - generování přeskočeno.")
         return None
 
-    cfg = _PROJECT_CONFIG.get("image", {})
+    cfg = _ensure_project_config().get("image", {})
     cfg = cfg if isinstance(cfg, dict) else {}
     width = int(width or cfg.get("width", 1536))
     height = int(height or cfg.get("height", 2048))
@@ -387,6 +410,7 @@ def create_product_folder(sku: str, keyword: str) -> str:
 def create_listing_data(sku: str, title: str, tags: list, price: float = None, description: str = "") -> dict:
     """Vytvoří metadata pro listing dle pravidla.md formátu"""
     if price is None:
+        _ensure_project_config()
         price = DEFAULT_PRICE_BUNDLE if sku.endswith("-B") else DEFAULT_PRICE_SINGLE
     return {
         "sku": sku,
@@ -466,8 +490,16 @@ def save_templates(templates):
     with open(TEMPLATES_JSON_PATH, "w", encoding="utf-8") as f:
         json.dump(templates, f, indent=4, ensure_ascii=False)
 
-# Načtení šablon při startu
-MOCKUP_TEMPLATES = load_templates()
+# Šablony se také načítají až při použití (_ensure_templates), ne při importu
+MOCKUP_TEMPLATES = None
+
+
+def _ensure_templates() -> dict:
+    """Vrati mockup sablony; pri prvnim pouziti je nacte z mockup_templates.json."""
+    global MOCKUP_TEMPLATES
+    if MOCKUP_TEMPLATES is None:
+        MOCKUP_TEMPLATES = load_templates()
+    return MOCKUP_TEMPLATES
 
 
 def reload_config() -> None:
@@ -482,14 +514,7 @@ def reload_config() -> None:
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     ETSY_API_KEY = os.getenv("ETSY_API_KEY")
     ETSY_SHOP_ID = os.getenv("ETSY_SHOP_ID")
-    _PROJECT_CONFIG = _load_project_config()
-    prices = _PROJECT_CONFIG.get("prices", {})
-    DEFAULT_PRICE_SINGLE = float(prices.get("single", 5.90))
-    DEFAULT_PRICE_BUNDLE = float(prices.get("bundle", 9.90))
-    _GROQ_CONFIG = _PROJECT_CONFIG.get("groq", {})
-    GROQ_MODEL = _GROQ_CONFIG.get("model", "openai/gpt-oss-120b")
-    GROQ_TIMEOUT = float(_GROQ_CONFIG.get("timeout", 60))
-    GROQ_MAX_RETRIES = int(_GROQ_CONFIG.get("max_retries", 3))
+    _apply_project_config()
     MOCKUP_TEMPLATES = load_templates()
 
 
@@ -619,7 +644,8 @@ def process_high_quality_print(source_img, output_folder, base_name):
     if source_img.mode != "RGB":
         source_img = source_img.convert("RGB")
 
-    image_cfg = _PROJECT_CONFIG.get("image", {}) if isinstance(_PROJECT_CONFIG, dict) else {}
+    image_cfg = _ensure_project_config().get("image", {})
+    image_cfg = image_cfg if isinstance(image_cfg, dict) else {}
     upscaler_mode = image_cfg.get("upscaler", "none")
     upscaler_model = image_cfg.get("upscaler_model", "realesrgan-x4plus")
     upscaler_path = image_cfg.get("upscaler_path", "tools/realesrgan/realesrgan-ncnn-vulkan")
@@ -708,7 +734,7 @@ def _market_search():
 
 
 def research_settings():
-    return mr.settings_from_config(_PROJECT_CONFIG, default_price=DEFAULT_PRICE_BUNDLE)
+    return mr.settings_from_config(_ensure_project_config(), default_price=DEFAULT_PRICE_BUNDLE)
 
 
 def market_research(client, theme=None, save=True):
@@ -820,7 +846,7 @@ DEFAULT_MOCKUP_CONFIG = {"x": 400, "y": 300, "w": 200, "h": 150}
 
 def find_template_config(filename):
     """Vrátí konfiguraci šablony podle názvu souboru, nebo None."""
-    for configs in MOCKUP_TEMPLATES.values():
+    for configs in _ensure_templates().values():
         for config in configs:
             if config.get("filename") == filename:
                 return config
@@ -879,9 +905,10 @@ def create_mockup(art, output_path, cat, used=None):
     jsou jiné k dispozici. Když kategorie neexistuje nebo je prázdná, použije se libovolná jiná (s varováním).
     """
     used = used if used is not None else set()
-    configs = list(MOCKUP_TEMPLATES.get(cat, []))
+    templates = _ensure_templates()
+    configs = list(templates.get(cat, []))
     if not configs:
-        configs = [c for group in MOCKUP_TEMPLATES.values() for c in group]
+        configs = [c for group in templates.values() for c in group]
         if configs:
             print(f"   ⚠️ Kategorie '{cat}' nemá žádné šablony, použiji jinou.")
     configs = [c for c in configs if os.path.exists(os.path.join(MOCKUP_TEMPLATES_DIR, c.get("filename", "")))]
@@ -1382,6 +1409,7 @@ def make_mockups(images, names, marketing_dir, overview_caption=None):
 def _bundle_price(trend):
     """Cena bundlu: doporučená z průzkumu (EUR), jinak výchozí z config.json."""
     price = mr.to_number(trend.get("recommended_price"))
+    _ensure_project_config()
     return round(price, 2) if price and price > 0 else DEFAULT_PRICE_BUNDLE
 
 
@@ -1727,6 +1755,7 @@ def resolve_taxonomy_id(client):
 
 
 def build_listing_payload(data: dict, taxonomy_id: int) -> dict:
+    _ensure_project_config()
     """Sestaví payload pro createDraftListing (titulek max 140, max 13 tagů, AI disclosure v popisu)."""
     title = _truncate_title(data.get("title") or "Digital Printable Wall Art")
     description = (data.get("description_generated") or "").strip() or "Digital printable wall art. Instant download."
@@ -2011,6 +2040,7 @@ def run_solo_mode(interactive=True):
     """Zpracuje obrázky z 00_Input_Queue/_To_Edit/ a vytvoří Singles produkty"""
     print(f"\n🛠️ SPUŠTĚNÍ SOLO ÚPRAV")
     ensure_dirs()
+    _ensure_project_config()
     print(f"Hledám obrázky ve složce: {SOLO_INPUT_DIR}")
     
     # Zajistit existenci vstupní složky
@@ -2340,7 +2370,7 @@ def run_config_server():
                         template['corners'] = corners
                     
                     if updated:
-                        save_templates(MOCKUP_TEMPLATES)
+                        save_templates(_ensure_templates())
                         self.send_response(200)
                         self.send_header('Content-type', 'application/json')
                         self.end_headers()

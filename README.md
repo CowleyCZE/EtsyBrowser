@@ -14,7 +14,25 @@ Automatizace nahrávání produktů na Etsy bez použití oficiálního API.
 
 ## 🚀 Rychlý start
 
-### Instalace závislostí
+### GUI (doporučeno – vše ovládat z prohlížeče)
+
+```bash
+bash start.sh
+```
+
+Skript sám vytvoří virtuální prostředí (`.venv`), nainstaluje závislosti a spustí GUI.
+Alternativně ručně:
+
+```bash
+pip install -r requirements.txt
+python -m gui
+```
+
+Pak otevři v prohlížeči **http://127.0.0.1:8080** (GUI běží jen lokálně; port jde změnit přes `GUI_PORT`, při obsazení zvolí skript další volný). Klíče a hesla se do prohlížeče neposílají – nastavíš je na stránce **Nastavení** (uloží se do `.env` / `config.json`).
+
+Přehled stránek: Dashboard (`/`), Generovat (`/generate`), Úlohy (`/jobs`), Sklad produktů (`/products`), Mockupy (`/mockups`), Uploader a CSV (`/uploader`), Migrace (`/migrate`), Etsy (`/etsy`), Nastavení (`/settings`).
+
+### Instalace závislostí (pro CLI)
 
 ```bash
 pip install -r requirements.txt

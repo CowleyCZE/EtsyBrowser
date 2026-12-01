@@ -2,7 +2,7 @@
 
 **Poslední aktualizace:** 30. listopadu 2026
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
-**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (30. 11. 2026: 147/147 včetně nových testů tokenu, fill_csv, dry-run, TEST_ART fallback a oddělení mockup logiky od CLI), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
+**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (1. 12. 2026: 150/150 včetně testů líného configu, TEST_ART fallbacku a oddělení mockup logiky od CLI), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
 
 ---
 
@@ -39,13 +39,13 @@ Pozn.: následující změny jsou napsané, ale NEOTESTOVANÉ proti živému Ets
 - [x] **Oddělit logiku od příkazové řádky** - DOKONČENO a ověřeno testy (30. 11. 2026) #nová-chyba
   - Hotovo: `run_generation_mode(theme, interactive)`, `run_solo_mode(interactive)` a publikační funkce se dají volat bez `input()`; vrací výsledek a hlásí průběh přes `src/progress.py`. GUI i CLI volají totéž.
   - Doplněno (30. 11. 2026): `automate_folder_processing` vrací `{"processed", "total"}` a nevolá `input()`; vytvoření mockupu je vyjmuto do `create_mockup_for_image(image_path, output_path=None)` (volatelné z GUI i CLI, `browse_and_create_mockup` ho jen používá). Testy `test_automate_folder_processing_returns_counts`, `test_create_mockup_for_image_*` v `tests/test_delivery_and_seo.py`.
-- [ ] **Odstranit vedlejší efekty při importu** - ČÁSTEČNĚ HOTOVO #nová-chyba
+- [x] **Odstranit vedlejší efekty při importu** - DOKONČENO a ověřeno testy (1. 12. 2026) #nová-chyba
   - Hotovo: import už nevytváří složky (`ensure_dirs()`), `reload_config()` znovu načte `.env`, ceny, Groq a šablony (GUI ji volá před každou úlohou).
-  - Zbývá: při importu se stále čte `.env`, `config.json` a `mockup_templates.json` (neškodné); sjednotit do třídy `Config`.
+  - Doplněno (1. 12. 2026): `config.json` i `mockup_templates.json` se čtež až při použití (`_ensure_project_config()` / `_ensure_templates()`; `reload_config()` znovu používá `_apply_project_config()`). Import modulu žádný config soubor nečte — ověřeno testem `test_import_super_robot_has_no_config_side_effects` (subprocess). Z .env se při importu stále čte jen `load_dotenv()` (neškodné, hodnoty se obnovují v `reload_config()`). 150/150 testů.
 - [ ] **Nahradit `print` logováním přes `src/logger.py`** - ČÁSTEČNĚ HOTOVO #nová-chyba
   - Hotovo: fronta úloh zachytává `print`/stderr z vlákna úlohy do logu úlohy (`logs/jobs/<id>.log`), takže GUI log funguje i s `print`.
   - Zbývá: opravdu přejít na `logging` (úrovně, formát) a vyřešit denní rotaci (P3).
-- [ ] **Fronta úloh na pozadí** - HOTOVO, ověřeno testy jednotek, v GUI neotestováno
+- [x] **Fronta úloh na pozadí** - HOTOVO a ověřeno (1. 12. 2026): testy jednotek `tests/test_jobs.py` (životní cyklus, průběh, rušení, historie) + GUI smoke testy `tests/test_gui_smoke.py` (úloha spuštěná z GUI přesměřuje na `/jobs/<id>`, stránka Úlohy se vykreslí). Manuální proklik v prohlížeči zůstává volitelný.
   - `src/jobs.py` + `src/progress.py`: běh po jedné úloze, průběh v %, kooperativní zrušení, historie (`data/jobs_history.json`), log na úlohu. Po ověření v GUI bod odstranit.
 - [x] **Rozšířit `etsy_api.py` o metody pro GUI** - OPRAVENO (ověřit proti živému API) #nová-chyba
   - Hotovo: `upload_listing_file`, `update_listing_state`, `get_listing`, taxonomie, `get_shop_listings` (stav, limit, offset) a `delete_draft_listing` (30. 11. 2026).
@@ -75,7 +75,7 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 
 Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spustit (`bash start.sh`) a ověřit, zejména tlačítko „Připojit k Etsy“, uložení nastavení, běh jedné úlohy a náhled mockupu. Pak body odstranit.
 
-- [ ] **GUI-0: Kostra aplikace** - NAPSÁNO, neotestováno. Zbývá sekce `README` s návodem ke spuštění.
+- [x] **GUI-0: Kostra aplikace** - OVĚŘENO (1. 12. 2026): všechny stránky vrací 200 (`tests/test_gui_smoke.py::test_pages_render`), GUI uživatel spouštěl. Sekce „Rychlý start – GUI“ doplněna do `README.md` (bash start.sh / python -m gui, port 8080 přes `GUI_PORT`).
 - [ ] **GUI-1: Dashboard** - NAPSÁNO, neotestováno. Obsahuje poslední úlohy; chybí rychlá tlačítka.
 - [ ] **GUI-2: Připojení k Etsy** - NAPSÁNO, neotestováno. Opraveno: tlačítko dřív nenašlo `ETSY_API_KEY` uložený v kořenovém `.env` (OAuth skript čte jen `oauth/.env`).
 - [ ] **GUI-3: Nastavení** - NAPSÁNO, neotestováno. Chybí nastavení cest ke složkám (závisí na refaktoru `Config`).
@@ -110,7 +110,7 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
   - Následná oprava (30. 11. 2026): test odhalil, že `refresh_access_token` volal API i pro čerstvý token (podmínka pohlídala jen změnu refresh tokenu jiným procesem); opraveno — čerstvý token v souboru = bez operace.
 - [ ] **Vyplnit src/selectors.json reálnými selektory** - šablona je prázdná (všechny `primary: ""`), takže Selenium běží jen na `DEFAULT_SELECTORS`. Spustit Selector Recorder a commitnout výsledek.
 - [ ] **Persistní evidence nasazených listingů** - SQLite/JSON log SKU -> listing_id, aby opakované běhy neduplikovaly produkty (základ pro stav ve skladu v GUI-4).
-- [ ] **Jednoduché spuštění pro nováčka** - ČÁSTEČNĚ HOTOVO: `start.sh` existuje; zbývá krátký návod v README.
+- [x] **Jednoduché spuštění pro nováčka** - DOKONČENO (1. 12. 2026): `start.sh` (auto-venv + závislosti + GUI) i `python -m gui` jsou popsány v `README.md` v sekci „Rychlý start – GUI“ včetně adres a stránek GUI.
 
 ---
 

@@ -404,3 +404,46 @@ def test_create_mockup_for_image_handles_bad_file(tmp_path):
     bad.write_bytes(b"tohle neni obrazek")
 
     assert sr.create_mockup_for_image(str(bad)) is None
+
+
+# --- P2: vedlejší efekty při importu (líný config.json a mockup_templates.json) ---
+
+def test_lazy_project_config_reads_file_on_first_use(tmp_path, monkeypatch):
+    (tmp_path / "config.json").write_text(json.dumps({"prices": {"single": 7.5, "bundle": 12.0}}), encoding="utf-8")
+    monkeypatch.setattr(sr, "PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setattr(sr, "_PROJECT_CONFIG", None)
+    monkeypatch.setattr(sr, "DEFAULT_PRICE_SINGLE", 5.90)
+    monkeypatch.setattr(sr, "DEFAULT_PRICE_BUNDLE", 9.90)
+
+    cfg = sr._ensure_project_config()
+    assert cfg["prices"]["single"] == 7.5
+    assert sr.DEFAULT_PRICE_SINGLE == 7.5 and sr.DEFAULT_PRICE_BUNDLE == 12.0
+    assert sr._ensure_project_config() is cfg  # druhé volání soubor znovu nečte
+
+
+def test_lazy_templates_read_on_first_use(tmp_path, monkeypatch):
+    templates_path = tmp_path / "mockup_templates.json"
+    templates_path.write_text(json.dumps({"Kategorie": [{"filename": "a.png"}]}), encoding="utf-8")
+    monkeypatch.setattr(sr, "TEMPLATES_JSON_PATH", str(templates_path))
+    monkeypatch.setattr(sr, "MOCKUP_TEMPLATES", None)
+
+    assert sr._ensure_templates() == {"Kategorie": [{"filename": "a.png"}]}
+    assert sr.find_template_config("a.png") == {"filename": "a.png"}
+
+
+def test_import_super_robot_has_no_config_side_effects():
+    import subprocess
+    import sys
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = (
+        "import sys;"
+        f"sys.path.insert(0, {root!r});"
+        "from automation import super_robot as sr;"
+        "assert sr._PROJECT_CONFIG is None, 'config.json cten pri importu';"
+        "assert sr.MOCKUP_TEMPLATES is None, 'sablony cteny pri importu';"
+        "print('ok')"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().endswith("ok")
