@@ -295,3 +295,25 @@ def test_prompts_editor_load_save_and_validation(client, tmp_path, monkeypatch):
     reloaded = client.get("/generate/prompts")
     assert reloaded.status_code == 200
     assert "prompt" in reloaded.text and "a" in reloaded.text
+
+
+def test_product_publish_preview_shows_issues_and_ready(client, tmp_path, monkeypatch):
+    path = _make_product(tmp_path, monkeypatch)
+    meta_path = path / "03_Metadata" / "listing_data.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["seo_tags"] = ["wall art", "digital download"]
+    (path / "02_Marketing_Assets").mkdir()
+    (path / "02_Marketing_Assets" / "mockup.png").write_bytes(b"img")
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    page = client.get("/products/single/SP-1-S")
+    assert page.status_code == 200
+    assert "Kontrolní náhled" in page.text
+    assert "Vypadá to v pořádku" in page.text
+    assert "Mockupy: 1" in page.text and "Digitální soubory: 1" in page.text
+
+    meta_path.write_text(json.dumps({"sku": "SP-1-S", "pricing": {"amount": 5.9, "currency": "EUR"}}),
+                         encoding="utf-8")
+    incomplete = client.get("/products/single/SP-1-S")
+    assert "Před odesláním doplň" in incomplete.text
+    assert "Chybí titulek" in incomplete.text and "Chybí tagy" in incomplete.text

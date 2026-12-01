@@ -41,6 +41,26 @@
 </div>
 {% endif %}
 
+{% if p.has_meta and p.status != 'publikováno' %}
+<div class="card">
+  <h2>Kontrolní náhled před odesláním</h2>
+  <p><strong>{{ p.preview.title or '— bez titulku —' }}</strong></p>
+  <p class="muted">
+    Cena: {{ p.preview.price }} {{ p.preview.currency }} ·
+    Tagy: {{ p.preview.tags | length }} ·
+    Mockupy: {{ p.preview.images_count }} ·
+    Digitální soubory: {{ p.preview.delivery_count }}{% if p.preview.download_url %} · Odkaz ke stažení: ano{% endif %}
+  </p>
+  {% if p.preview.ready %}
+  <div class="flash ok">Vypadá to v pořádku — všechny náležitosti pro odeslání na Etsy jsou vyplněné.</div>
+  {% else %}
+  <div class="flash bad"><strong>Před odesláním doplň:</strong>
+    <ul>{% for issue in p.preview.issues %}<li>{{ issue }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if p.has_meta %}
 <div class="card">
   <h2>Etsy</h2>

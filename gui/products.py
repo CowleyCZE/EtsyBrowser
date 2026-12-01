@@ -108,6 +108,42 @@ def get_product(kind: str, folder: str) -> Dict[str, Any]:
         "external_delivery": kind == "bundle",
         "zip_ready": any(path.glob("04_Delivery/*_Full_Print_Files.zip")),
         "delivery_files": _delivery_files(path),
+        "preview": _publish_preview(kind, path, meta),
+    }
+
+
+def _publish_preview(kind: str, path: Path, meta: Dict[str, Any]) -> Dict[str, Any]:
+    """Kontrolní náhled toho, co se pošle na Etsy, včetně kontrol připravenosti (GUI-10)."""
+    pricing = meta.get("pricing") or {}
+    tags = [str(t) for t in (meta.get("seo_tags") or [])]
+    images = _marketing_images(path)
+    delivery = _delivery_files(path)
+    price = pricing.get("amount")
+    download_url = str((meta.get("delivery") or {}).get("download_url", ""))
+    issues: List[str] = []
+    if not str(meta.get("title", "")).strip():
+        issues.append("Chybí titulek.")
+    if not tags:
+        issues.append("Chybí tagy (SEO) — doplň je ve formuláři níže.")
+    if not isinstance(price, (int, float)) or price < 0.2:
+        issues.append("Chybí platná cena (min. 0.20 EUR).")
+    if not images:
+        issues.append("Produkt nemá žádné mockup obrázky (02_Marketing_Assets).")
+    if kind == "bundle" and not download_url:
+        issues.append("Bundle nemá odkaz ke stažení plných souborů — draft nelze vytvořit.")
+    if kind == "single" and not delivery:
+        issues.append("Single nemá digitální soubory ve složce 04_Delivery.")
+    return {
+        "title": str(meta.get("title", "")),
+        "description": bool(str(meta.get("description_generated", "")).strip()),
+        "tags": tags,
+        "price": price,
+        "currency": pricing.get("currency", "EUR"),
+        "images_count": len(images),
+        "delivery_count": len(delivery),
+        "download_url": download_url,
+        "issues": issues,
+        "ready": not issues,
     }
 
 
