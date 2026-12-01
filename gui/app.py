@@ -151,6 +151,22 @@ def generate_page(request: Request, research: str = "", prompt_theme: str = ""):
     return _generate_page(request, research_id=research, prompt_theme=" ".join(prompt_theme.split())[:100])
 
 
+@app.get("/generate/prompts", response_class=HTMLResponse)
+def prompts_editor_page(request: Request):
+    return render(request, "prompts.html", text=tasks.load_prompts_text() or "", errors=[],
+                  summary=tasks.prompts_summary())
+
+
+@app.post("/generate/prompts", response_class=HTMLResponse)
+async def prompts_editor_save(request: Request):
+    form = await request.form()
+    text = str(form.get("content", ""))
+    errors = tasks.save_prompts_text(text)
+    if errors:
+        return render(request, "prompts.html", text=text, errors=errors, summary=tasks.prompts_summary())
+    return redirect("/generate/prompts", "Soubor data/prompts.json byl uložen.")
+
+
 @app.get("/generate/research-prompt")
 def research_prompt_download(theme: str = ""):
     text = tasks.ai_prompt(" ".join(theme.split())[:100])

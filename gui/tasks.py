@@ -306,3 +306,27 @@ def save_upload(filename: str, fileobj) -> Tuple[bool, str]:
             pass
         return False, f"{name}: {exc}"
     return True, target.name
+
+
+def load_prompts_text() -> Optional[str]:
+    """Vrátí obsah data/prompts.json jako naformátovaný JSON (nebo None, pokud chybí/je neplatný)."""
+    try:
+        data = json.loads(PROMPTS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return json.dumps(data, indent=2, ensure_ascii=False)
+
+
+def save_prompts_text(text: str) -> List[str]:
+    """Zvaliduje a uloží editor promptů. Vrací seznam chyb (prázdný = uloženo)."""
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        return [f"Neplatný JSON: {e}"]
+    if not isinstance(data, dict):
+        return ["JSON musí být objekt, např. {\"bundles\": [...]}."]
+    PROMPTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PROMPTS_PATH.with_name(PROMPTS_PATH.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(PROMPTS_PATH)
+    return []

@@ -272,3 +272,26 @@ def test_product_delete_requires_confirm_and_removes_dir(client, tmp_path, monke
     assert deleted.status_code == 303
     assert not path.exists()
     assert client.get("/products/single/SP-1-S").status_code == 404
+
+
+def test_prompts_editor_load_save_and_validation(client, tmp_path, monkeypatch):
+    from gui import tasks as gui_tasks
+    prompts_path = tmp_path / "prompts.json"
+    monkeypatch.setattr(gui_tasks, "PROMPTS_PATH", prompts_path)
+
+    page = client.get("/generate/prompts")
+    assert page.status_code == 200
+
+    bad = client.post("/generate/prompts", data={"content": "{neplatny"}, follow_redirects=False)
+    assert bad.status_code == 200
+    assert "nebyl ulo" in bad.text
+    assert not prompts_path.exists()
+
+    saved = client.post("/generate/prompts", data={"content": json.dumps({"prompts": ["a", "b"]})},
+                        follow_redirects=False)
+    assert saved.status_code == 303
+    assert json.loads(prompts_path.read_text(encoding="utf-8")) == {"prompts": ["a", "b"]}
+
+    reloaded = client.get("/generate/prompts")
+    assert reloaded.status_code == 200
+    assert "prompt" in reloaded.text and "a" in reloaded.text
