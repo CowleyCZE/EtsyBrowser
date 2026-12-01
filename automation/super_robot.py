@@ -1850,9 +1850,34 @@ def build_delivery_zips(product_dir: str, sku: str):
     return zip_paths
 
 
+def _record_listing_state(sku, listing_id, state) -> None:
+    """Centrální evidence nasazených listingů (SKU -> listing_id, stav) proti duplicitám (P4)."""
+    if not sku or not listing_id:
+        return
+    registry_path = os.path.join(DATA_DIR, "listing_registry.json")
+    try:
+        os.makedirs(os.path.dirname(registry_path), exist_ok=True)
+        try:
+            with open(registry_path, "r", encoding="utf-8") as f:
+                registry = json.load(f)
+        except (OSError, ValueError):
+            registry = {}
+        entries = registry.get("listings", {}) if isinstance(registry, dict) else {}
+        entries[str(sku)] = {"listing_id": listing_id, "state": state,
+                             "updated": datetime.now().isoformat(timespec="seconds")}
+        registry["listings"] = entries
+        tmp = registry_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(registry, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, registry_path)
+    except OSError as e:
+        emit("super_robot", logging.WARNING, f"   ⚠️ Evidenci listingů se nepodařilo uložit ({e}).")
+
+
 def _save_etsy_state(metadata_path: str, data: dict, listing_id, state: str, files_uploaded: bool) -> None:
     """Zapíše do listing_data.json stav na Etsy (brní duplicitám a umožňuje pozdější zveřejnění)."""
     data["etsy"] = {"listing_id": listing_id, "state": state, "files_uploaded": files_uploaded}
+    _record_listing_state(data.get("sku"), listing_id, state)
     try:
         with open(metadata_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)

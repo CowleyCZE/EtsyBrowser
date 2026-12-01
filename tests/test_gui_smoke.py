@@ -213,3 +213,21 @@ def test_upload_accepts_images_and_rejects_other_files(client, tmp_path, monkeyp
 
     saved = sorted(p.name for p in queue_dir.iterdir())
     assert saved == ["evil_name.png"]  # cesta v názvu je zahozena, text i falešný obrázek odmítnuty
+
+
+def test_jobs_api_returns_items(client):
+    response = client.get("/jobs/api")
+    assert response.status_code == 200
+    data = response.json()
+    assert "items" in data and "active" in data
+
+    def work():
+        return "ok"
+
+    job = jobs.get_manager().submit("api-test", work)
+    import time as _time
+    end = _time.time() + 5
+    while job.status in jobs.ACTIVE_STATES and _time.time() < end:
+        _time.sleep(0.02)
+    item = next(i for i in client.get("/jobs/api").json()["items"] if i["id"] == job.id)
+    assert item["status"] == "done"

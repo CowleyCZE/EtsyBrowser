@@ -4,8 +4,14 @@
 {% block content %}
 <h1>Úlohy</h1>
 
-{% if items %}
-<table>
+<div class="actions" id="job-filters">
+  <button type="button" class="btn secondary" data-filter="all">Vše</button>
+  <button type="button" class="btn secondary" data-filter="active">Běžící</button>
+  <button type="button" class="btn secondary" data-filter="done">Hotové</button>
+  <button type="button" class="btn secondary" data-filter="failed">Chyby</button>
+</div>
+
+<table id="jobs-table">
   <thead><tr><th>Úloha</th><th>Stav</th><th>Průběh</th><th>Vytvořeno</th><th>Trvání</th></tr></thead>
   <tbody>
   {% for j in items %}
@@ -19,7 +25,79 @@
   {% endfor %}
   </tbody>
 </table>
-{% else %}
+<p class="muted" id="jobs-empty" {% if items %}hidden{% endif %}>Žádné úlohy v tomto filtru.</p>
 <p class="muted">Zatím nebyla spuštěna žádná úloha. Začni na stránce <a href="/generate">Generovat</a>.</p>
-{% endif %}
+
+<script>
+(function () {
+  var tbody = document.querySelector("#jobs-table tbody");
+  if (!tbody) return;
+  var emptyNote = document.getElementById("jobs-empty");
+  var filterBtns = document.querySelectorAll("#job-filters [data-filter]");
+  var currentFilter = "all";
+  var lastJson = "";
+
+  function esc(value) {
+    var div = document.createElement("div");
+    div.textContent = value == null ? "" : String(value);
+    return div.innerHTML;
+  }
+
+  function badgeClass(status) {
+    if (status === "done") return "ok";
+    if (status === "failed") return "bad";
+    if (status === "cancelled") return "warn";
+    return "run";
+  }
+
+  function matches(item) {
+    if (currentFilter === "active") return item.active;
+    if (currentFilter === "done") return item.status === "done";
+    if (currentFilter === "failed") return item.status === "failed";
+    return true;
+  }
+
+  function rowHtml(j) {
+    var link = '<a class="joblink" href="/jobs/' + esc(j.id) + '">' + esc(j.name) + "</a>";
+    if (j.message && j.active) link += '<br><span class="muted">' + esc(j.message) + "</span>";
+    var duration = Math.floor((j.duration || 0) / 60) + " min " + ((j.duration || 0) % 60) + " s";
+    return "<tr><td>" + link + "</td>" +
+      '<td><span class="badge ' + badgeClass(j.status) + '">' + esc(j.status_label) + "</span></td>" +
+      '<td><div class="bar ' + esc(j.status) + '"><div class="fill" style="width:' + (j.progress || 0) + '%"></div></div></td>' +
+      "<td>" + esc(j.created_str) + "</td><td>" + duration + "</td></tr>";
+  }
+
+  function render(items) {
+    var visible = items.filter(matches);
+    tbody.innerHTML = visible.map(rowHtml).join("");
+    var nothingAtAll = items.length === 0;
+    if (emptyNote) emptyNote.hidden = !(visible.length === 0 && !nothingAtAll);
+    var intro = document.querySelector("#jobs-table ~ p.muted");
+    if (intro) intro.hidden = !nothingAtAll || currentFilter !== "all";
+  }
+
+  function poll() {
+    fetch("/jobs/api").then(function (r) { return r.json(); }).then(function (data) {
+      var body = JSON.stringify(data.items);
+      if (body === lastJson) return;
+      lastJson = body;
+      render(data.items);
+      var refreshMeta = document.querySelector('meta[http-equiv="refresh"]');
+      if (refreshMeta) refreshMeta.remove();
+    }).catch(function () {});
+  }
+
+  filterBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      currentFilter = btn.getAttribute("data-filter");
+      filterBtns.forEach(function (b) { b.classList.toggle("secondary", b !== btn); });
+      lastJson = "";
+      poll();
+    });
+  });
+
+  setInterval(poll, 2000);
+  poll();
+})();
+</script>
 {% endblock %}

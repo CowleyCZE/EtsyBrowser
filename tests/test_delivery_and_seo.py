@@ -447,3 +447,26 @@ def test_import_super_robot_has_no_config_side_effects():
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().endswith("ok")
+
+
+def test_save_etsy_state_records_central_registry(tmp_path, monkeypatch):
+    _redirect_dirs(monkeypatch, tmp_path)
+    meta = tmp_path / "listing_data.json"
+    data = {"sku": "SP-1-S"}
+    sr._save_etsy_state(str(meta), data, 12345, "draft", True)
+    reg_path = tmp_path / "d" / "listing_registry.json"
+    reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    assert reg["listings"]["SP-1-S"]["listing_id"] == 12345
+    assert reg["listings"]["SP-1-S"]["state"] == "draft"
+
+    sr._save_etsy_state(str(meta), data, 12345, "active", True)
+    reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    assert reg["listings"]["SP-1-S"]["state"] == "active"
+    assert len(reg["listings"]) == 1
+
+
+def test_record_listing_state_ignores_missing_sku_or_id(tmp_path, monkeypatch):
+    _redirect_dirs(monkeypatch, tmp_path)
+    sr._record_listing_state(None, 123, "draft")
+    sr._record_listing_state("SP-2-S", None, "draft")
+    assert not (tmp_path / "d" / "listing_registry.json").exists()

@@ -10,7 +10,7 @@ from typing import Optional
 from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -465,6 +465,13 @@ async def migrate_run(request: Request):
 def jobs_page(request: Request):
     items = jobs.get_manager().list()
     return render(request, "jobs.html", items=items, refresh=any(i["active"] for i in items))
+
+
+@app.get("/jobs/api")
+def jobs_api():
+    """JSON stav úloh pro živé obnovování stránky Úlohy bez reloadu (GUI-13)."""
+    items = jobs.get_manager().list()
+    return JSONResponse({"items": items, "active": any(i["active"] for i in items)})
 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
