@@ -231,3 +231,44 @@ def test_jobs_api_returns_items(client):
         _time.sleep(0.02)
     item = next(i for i in client.get("/jobs/api").json()["items"] if i["id"] == job.id)
     assert item["status"] == "done"
+
+
+def _make_product(tmp_path, monkeypatch, kind="single", name="SP-1-S", meta=True):
+    from gui import products as products_mod
+    base = tmp_path / ("singles" if kind == "single" else "bundles")
+    (base / name / "03_Metadata").mkdir(parents=True)
+    (base / name / "04_Delivery").mkdir(parents=True)
+    if meta:
+        (base / name / "03_Metadata" / "listing_data.json").write_text(
+            json.dumps({"sku": name, "title": "Test", "pricing": {"amount": 5.9, "currency": "EUR"}}),
+            encoding="utf-8")
+    (base / name / "04_Delivery" / "SP-1-S_16x20_Full_Print_Files.zip").write_bytes(b"zip")
+    monkeypatch.setitem(products_mod.KINDS, "single", ("Single", tmp_path / "singles"))
+    monkeypatch.setitem(products_mod.KINDS, "bundle", ("Bundle", tmp_path / "bundles"))
+    return base / name
+
+
+def test_product_shows_delivery_files_and_download(client, tmp_path, monkeypatch):
+    _make_product(tmp_path, monkeypatch)
+    response = client.get("/products/single/SP-1-S")
+    assert response.status_code == 200
+    assert "Tiskové soubory" in response.text
+    assert "SP-1-S_16x20_Full_Print_Files.zip" in response.text
+
+    download = client.get("/delivery/single/SP-1-S/SP-1-S_16x20_Full_Print_Files.zip")
+    assert download.status_code == 200
+    assert download.content == b"zip"
+    assert client.get("/delivery/single/SP-1-S/../../etc/passwd").status_code in (404, 400)
+    assert client.get("/delivery/single/SP-1-S/chybi.zip").status_code == 404
+
+
+def test_product_delete_requires_confirm_and_removes_dir(client, tmp_path, monkeypatch):
+    path = _make_product(tmp_path, monkeypatch)
+    no_confirm = client.post("/products/single/SP-1-S/delete", follow_redirects=False)
+    assert no_confirm.status_code == 303
+    assert path.exists()
+
+    deleted = client.post("/products/single/SP-1-S/delete", data={"confirm": "on"}, follow_redirects=False)
+    assert deleted.status_code == 303
+    assert not path.exists()
+    assert client.get("/products/single/SP-1-S").status_code == 404

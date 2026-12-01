@@ -70,6 +70,26 @@
 </div>
 {% endif %}
 
+<div class="card">
+  <h2>Tiskové soubory (04_Delivery)</h2>
+  {% if p.delivery_files %}
+  <table>
+    <thead><tr><th>Soubor</th><th>Velikost</th><th></th></tr></thead>
+    <tbody>
+    {% for f in p.delivery_files %}
+      <tr>
+        <td><code>{{ f.name }}</code></td>
+        <td>{{ f.size_mb }} MB</td>
+        <td><a class="btn secondary" href="/delivery/{{ p.kind }}/{{ p.folder | urlencode }}/{{ f.name | urlencode }}">Stáhnout</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Žádné tiskové soubory. U bundlu je připraví tlačítko „Připravit ZIP ke stažení“ výše; single je dostávají při generování.</p>
+  {% endif %}
+</div>
+
 {% if p.has_meta %}
 <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}" class="card">
   <label>Titulek (max. 140 znaků)
@@ -90,4 +110,13 @@
 {% else %}
 <div class="flash bad">Produkt nemá <code>03_Metadata/listing_data.json</code>, nelze ho upravit.</div>
 {% endif %}
+
+<div class="card">
+  <h2>Smazat produkt</h2>
+  <p class="muted">Smaže složku produktu včetně metadat, mockupů i tiskových souborů z disku. Listing už publikovaný na Etsy zůstává — ten je potřeba smazat ručně na Etsy.</p>
+  <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}/delete">
+    <label class="check"><input type="checkbox" name="confirm"> Rozumím, že produkt se nenávratně smaže z disku.</label>
+    <button class="btn danger" type="submit">Trvale smazat produkt</button>
+  </form>
+</div>
 {% endblock %}

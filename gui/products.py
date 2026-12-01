@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -12,6 +13,7 @@ from . import core
 
 KINDS = {"single": ("Single", core.SINGLES_DIR), "bundle": ("Bundle", core.BUNDLES_DIR)}
 MEDIA_EXTS = (".jpg", ".jpeg", ".png")
+DELIVERY_EXTS = (".zip", ".pdf", ".jpg", ".jpeg", ".png")
 TITLE_MAX = 140
 TAG_MAX_LEN = 20
 TAG_MAX_COUNT = 13
@@ -105,7 +107,20 @@ def get_product(kind: str, folder: str) -> Dict[str, Any]:
         "seo_generated": meta.get("seo_generated", True),
         "external_delivery": kind == "bundle",
         "zip_ready": any(path.glob("04_Delivery/*_Full_Print_Files.zip")),
+        "delivery_files": _delivery_files(path),
     }
+
+
+def _delivery_files(path: Path) -> List[Dict[str, Any]]:
+    """Vypíše tiskové/doručené soubory produktu ze složky 04_Delivery včetně velikosti."""
+    folder = path / "04_Delivery"
+    if not folder.is_dir():
+        return []
+    files = []
+    for f in sorted(folder.iterdir()):
+        if f.is_file() and f.suffix.lower() in DELIVERY_EXTS:
+            files.append({"name": f.name, "size_mb": round(f.stat().st_size / (1024 * 1024), 2)})
+    return files
 
 
 def save_download_url(kind: str, folder: str, url: str) -> List[str]:
@@ -177,6 +192,22 @@ def save_product(kind: str, folder: str, form) -> List[str]:
     tmp.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(target)
     return []
+
+
+def delete_product(kind: str, folder: str) -> None:
+    """Smaže složku produktu včetně metadat (lokálně; listing na Etsy zůstává)."""
+    path = product_dir(kind, folder)
+    shutil.rmtree(path)
+
+
+def delivery_file_path(kind: str, folder: str, filename: str) -> Path:
+    path = product_dir(kind, folder)
+    if not _safe_name(filename) or Path(filename).suffix.lower() not in DELIVERY_EXTS:
+        raise FileNotFoundError("Soubor nenalezen.")
+    file = path / "04_Delivery" / filename
+    if not file.is_file():
+        raise FileNotFoundError("Soubor nenalezen.")
+    return file
 
 
 def media_path(kind: str, folder: str, filename: str) -> Path:

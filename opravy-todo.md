@@ -2,7 +2,7 @@
 
 **Poslední aktualizace:** 30. listopadu 2026
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
-**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (1. 12. 2026: 154/154 včetně testů líného configu, TEST_ART fallbacku, oddělení mockup logiky od CLI, zachytávání loggingu v GUI úlohách, JSON API /jobs/api a centrální evidence listingů), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
+**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (1. 12. 2026: 156/156 včetně testů líného configu, TEST_ART fallbacku, oddělení mockup logiky od CLI, zachytávání loggingu v GUI úlohách, JSON API /jobs/api a centrální evidence listingů, mazání produktů a výpis tiskových souborů), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
 
 ---
 
@@ -80,7 +80,8 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
   - Doplněno (1. 12. 2026): rychlá tlačítka na dashboardu (Generovat, Uploader, Mockupy, Sklad, Nastavení) vedle karet. 154/154 testů.
 - [ ] **GUI-2: Připojení k Etsy** - NAPSÁNO, neotestováno. Opraveno: tlačítko dřív nenašlo `ETSY_API_KEY` uložený v kořenovém `.env` (OAuth skript čte jen `oauth/.env`).
 - [ ] **GUI-3: Nastavení** - NAPSÁNO, neotestováno. Chybí nastavení cest ke složkám (závisí na refaktoru `Config`).
-- [ ] **GUI-4: Sklad produktů** - NAPSÁNO, neotestováno: seznam s náhledy, hledání, filtr stavu, úprava titulku, popisu, tagů a ceny. Chybí smazání a zobrazení tiskových souborů.
+- [x] **GUI-4: Sklad produktů** - NAPSÁNO, neotestováno: seznam s náhledy, hledání, filtr stavu, úprava titulku, popisu, tagů a ceny. Chybí smazání a zobrazení tiskových souborů.
+  - Doplněno (1. 12. 2026): smazání produktu z disku (`POST /products/{kind}/{folder}/delete`, `shutil.rmtree` s povinným potvrzením zaškrtnutím, listing na Etsy zůstává — upozornění v UI) a karta „Tiskové soubory (04_Delivery)“ v detailu produktu (název, velikost, stažení přes nové `/delivery/{kind}/{folder}/{filename}` s ochranou proti cestě mimo produkt). Testy `test_product_shows_delivery_files_and_download`, `test_product_delete_requires_confirm_and_removes_dir`. 156/156 testů.
 - [ ] **GUI-5: Generování Bundle (automatické)** - NAPSÁNO, neotestováno (stránka Generovat: vlastní téma nebo průzkum trhu, průběh, log, zrušení).
 - [ ] **GUI-6: Generování ze seznamu a editor promptů** - ČÁSTEČNĚ: spuštění `data/prompts.json` z GUI je napsáno; chybí formulářový editor promptů.
 - [ ] **GUI-7: SOLO zpracování** - NAPSÁNO, neotestováno: nahrání obrázků do fronty (výběr souborů), zpracování, archivace. Chybí přetažení myší a náhledy.

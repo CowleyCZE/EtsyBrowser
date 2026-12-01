@@ -584,9 +584,30 @@ async def product_save(request: Request, kind: str, folder: str):
     return redirect(f"/products/{quote(kind)}/{quote(folder)}", "Změny byly uloženy.")
 
 
+@app.post("/products/{kind}/{folder}/delete")
+async def product_delete(request: Request, kind: str, folder: str):
+    form = await request.form()
+    if form.get("confirm") != "on":
+        return redirect(f"/products/{quote(kind)}/{quote(folder)}", "Smazání je nutné potvrdit zaškrtnutím políčka.", "warn")
+    try:
+        products.delete_product(kind, folder)
+    except FileNotFoundError:
+        return _not_found(request)
+    return redirect("/products", f"Produkt {folder} byl smazán.")
+
+
 @app.get("/media/{kind}/{folder}/{filename}")
 def product_media(request: Request, kind: str, folder: str, filename: str):
     try:
         return FileResponse(products.media_path(kind, folder, filename))
+    except FileNotFoundError:
+        return _not_found(request)
+
+
+@app.get("/delivery/{kind}/{folder}/{filename}")
+def product_delivery_file(request: Request, kind: str, folder: str, filename: str):
+    """Stáhne tiskový/doručený soubor produktu ze složky 04_Delivery (GUI-4)."""
+    try:
+        return FileResponse(products.delivery_file_path(kind, folder, filename), filename=filename)
     except FileNotFoundError:
         return _not_found(request)
