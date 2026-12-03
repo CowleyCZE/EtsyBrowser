@@ -317,3 +317,19 @@ def test_product_publish_preview_shows_issues_and_ready(client, tmp_path, monkey
     incomplete = client.get("/products/single/SP-1-S")
     assert "Před odesláním doplň" in incomplete.text
     assert "Chybí titulek" in incomplete.text and "Chybí tagy" in incomplete.text
+
+
+def test_product_publish_preview_blocks_incomplete_seo(client, tmp_path, monkeypatch):
+    path = _make_product(tmp_path, monkeypatch)
+    meta_path = path / "03_Metadata" / "listing_data.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["seo_tags"] = ["wall art", "digital download"]
+    meta["seo_generated"] = False
+    (path / "02_Marketing_Assets").mkdir()
+    (path / "02_Marketing_Assets" / "mockup.png").write_bytes(b"img")
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    page = client.get("/products/single/SP-1-S")
+    assert page.status_code == 200
+    assert "Neúplné SEO" in page.text
+    assert "Vypadá to v pořádku" not in page.text

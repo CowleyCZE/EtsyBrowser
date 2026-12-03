@@ -1063,8 +1063,17 @@ def generate_seo_text(client, trend_data, output_folder):
     if keywords:
         extra += f"Real high-performing keywords from competing Etsy listings (use the relevant ones in title and tags): {keywords}\n"
     prompt = f"""Write Etsy Listing Info for: {trend_data['bundle_theme']} (visual style: {trend_data.get('visual_style', '')})\n{extra}Output Structure:\nTITLE: (SEO friendly, plain text, max 140 characters, no emojis)\nDESCRIPTION: (Sales copy, plain text, 150-300 words, mention instant digital download and the included print sizes; do NOT mention AI)\nTAGS: (13 tags comma separated, each max 20 characters)\n"""
+    content = ""
+    for attempt in (1, 2):
+        try:
+            content = groq_complete(client, prompt)
+            break
+        except Exception as e:  # noqa: BLE001 - SEO nesmí shodit celý bundle
+            emit("super_robot", logging.WARNING, f"   ⚠️ Pokus {attempt}/2 SEO generování selhal: {e}")
+    if not content:
+        emit("super_robot", logging.ERROR, "   ⚠️ SEO generování jako celek selhalo (vyčerpány 2 pokusy).")
+        return None
     try:
-        content = groq_complete(client, prompt)
         with open(os.path.join(output_folder, "BUNDLE_INFO.txt"), "w", encoding="utf-8") as f:
             f.write(content)
         seo = parse_seo_text(content)
@@ -1072,7 +1081,7 @@ def generate_seo_text(client, trend_data, output_folder):
             return seo
         return None
     except Exception as e:
-        emit("super_robot", logging.ERROR, f"   ⚠️ SEO generování jako celek selhalo: {e}")
+        emit("super_robot", logging.ERROR, f"   ⚠️ Zpracování SEO odpovědi selhalo: {e}")
         return None
 
 
@@ -1415,10 +1424,20 @@ def _bundle_price(trend):
     return round(price, 2) if price and price > 0 else DEFAULT_PRICE_BUNDLE
 
 
+def _theme_tags(theme, keywords):
+    """Záložní tagy z tématu bundlu a klíčových slov průzkumu (bez Groq)."""
+    words = []
+    for word in re.split(r"[^\w]+", (theme or "").lower(), flags=re.UNICODE):
+        if len(word) >= 4 and word not in words:
+            words.append(word)
+    return mr.merge_tags([], words + list(keywords or []))
+
+
 def _bundle_seo(client, trend, image_count, metadata_dir):
     """SEO bundlu: texty dodané průzkumem se použijí; chybějící části doplní Groq (s počtem obrazů a reálnými klíčovými slovy).
 
     Když průzkum obsahuje kompletní titulek, popis i tagy, Groq se vůbec nevolá (bundle lze vytvořit i bez GROQ_API_KEY).
+    Když selže i Groq, doplní se tagy z tématu a minimální popis; výsledek je označen seo_generated=False (blokuje publikaci).
     """
     given = trend.get("seo") or {}
     title, description, tags = given.get("title", ""), given.get("description", ""), list(given.get("tags") or [])
@@ -1426,7 +1445,17 @@ def _bundle_seo(client, trend, image_count, metadata_dir):
     if client and not (title and description and len(tags) >= 10):
         generated = generate_seo_text(client, dict(trend, recommended_image_count=image_count), metadata_dir) or {}
     tags = mr.merge_tags(tags or generated.get("tags") or [], trend.get("keywords") or [])
-    return {"title": title or generated.get("title", ""), "description": description or generated.get("description", ""), "tags": tags}
+    title = title or generated.get("title", "")
+    description = description or generated.get("description", "")
+    seo_generated = bool(title and description and len(tags) >= 3)
+    if not seo_generated:
+        if len(tags) < 13:
+            tags = mr.merge_tags(tags, _theme_tags(trend.get("bundle_theme"), trend.get("keywords")))
+        if not description:
+            description = (f"{trend.get('bundle_theme', 'Wall art')} printable wall art set of {image_count}. "
+                           "Instant digital download, high resolution files for printing at home.")
+        emit("super_robot", logging.WARNING, "   ⚠️ Neúplné SEO: chybí texty z průzkumu i od Groq. Doplň titulek, popis a tagy před publikací.")
+    return {"title": title, "description": description, "tags": tags, "seo_generated": seo_generated}
 
 
 def _research_summary(trend):
@@ -1516,6 +1545,9 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
             price=_bundle_price(trend),
             description=seo.get("description", ""),
         )
+        listing_data["seo_generated"] = bool(seo.get("seo_generated", True))
+        if not listing_data["seo_generated"]:
+            warnings.append("Neúplné SEO (Groq selhal) — doplň titulek, popis a tagy před publikací.")
         summary = _research_summary(trend)
         if summary:
             listing_data["research"] = summary

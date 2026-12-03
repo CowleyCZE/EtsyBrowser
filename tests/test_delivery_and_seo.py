@@ -157,6 +157,46 @@ def test_build_bundle_names_art_continuously_and_flags_incomplete(tmp_path, monk
     assert "Set of 2" in meta["title"]
 
 
+# --- B-10: fallback SEO pro bundle ---
+
+def test_bundle_seo_retries_groq_once(monkeypatch, tmp_path):
+    calls = {"n": 0}
+
+    def flaky(client, prompt):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("rate limit")
+        return SEO_SAMPLE
+
+    monkeypatch.setattr(sr, "groq_complete", flaky)
+    seo = sr._bundle_seo("client", {"bundle_theme": "Melnik Castle"}, 5, str(tmp_path))
+    assert calls["n"] == 2
+    assert seo["title"].startswith("Misty Forest") and seo["seo_generated"] is True
+
+
+def test_bundle_seo_falls_back_to_theme_tags_and_flags_incomplete(tmp_path):
+    seo = sr._bundle_seo(None, {"bundle_theme": "Melnik Castle Prints", "keywords": ["castle wall art"]},
+                         5, str(tmp_path))
+    assert seo["seo_generated"] is False
+    assert "Melnik".lower() in [t.lower() for t in seo["tags"]]
+    assert "castle" in " ".join(seo["tags"]).lower()
+    assert "Melnik Castle Prints" in seo["description"] and "Instant digital download" in seo["description"]
+
+
+def test_build_bundle_marks_incomplete_seo(tmp_path, monkeypatch):
+    from PIL import Image
+
+    _redirect_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(sr, "generate_image", lambda prompt: Image.new("RGB", (30, 40), "red"))
+    monkeypatch.setattr(sr, "process_high_quality_print", lambda img, folder, name: None)
+    monkeypatch.setattr(sr, "make_mockups", lambda images, names, d, overview_caption=None: (8, []))
+
+    path = sr.build_bundle(None, {"bundle_theme": "Melnik Test"}, ["a"], progress=(0, 100))
+    meta = json.loads(open(os.path.join(path, "03_Metadata", "listing_data.json"), encoding="utf-8").read())
+    assert meta["seo_generated"] is False
+    assert any("Neúplné SEO" in w for w in meta["warnings"])
+
+
 def test_build_bundle_without_images_leaves_no_folder(tmp_path, monkeypatch):
     _redirect_dirs(monkeypatch, tmp_path)
     monkeypatch.setattr(sr, "generate_image", lambda prompt: None)
