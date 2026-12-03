@@ -2,6 +2,8 @@ import logging
 import os
 import time
 import random
+from pathlib import Path
+
 import requests
 import urllib.parse
 import json
@@ -82,6 +84,29 @@ GROQ_TIMEOUT = 60.0
 GROQ_MAX_RETRIES = 3
 
 
+def apply_paths(paths_cfg) -> None:
+    """Nastaví pracovní složky z config.json → paths (prázdné/chybějící klíče ponechají výchozí).
+
+    Klíče: input_queue (uvnitř vznikne _To_Edit), warehouse (uvnitř Singles/ a Bundles/), archive.
+    Relativní cesty se řeší k PROJECT_ROOT.
+    """
+    global INPUT_QUEUE_DIR, TO_EDIT_DIR, WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, ARCHIVE_ROOT_DIR
+
+    def resolve(value):
+        p = Path(str(value)).expanduser()
+        return p if p.is_absolute() else PROJECT_ROOT / p
+
+    if paths_cfg.get("input_queue"):
+        INPUT_QUEUE_DIR = str(resolve(paths_cfg["input_queue"]))
+        TO_EDIT_DIR = os.path.join(INPUT_QUEUE_DIR, "_To_Edit")
+    if paths_cfg.get("warehouse"):
+        WAREHOUSE_DIR = str(resolve(paths_cfg["warehouse"]))
+        SINGLES_DIR = os.path.join(WAREHOUSE_DIR, "Singles")
+        BUNDLES_DIR = os.path.join(WAREHOUSE_DIR, "Bundles")
+    if paths_cfg.get("archive"):
+        ARCHIVE_ROOT_DIR = str(resolve(paths_cfg["archive"]))
+
+
 def _apply_project_config() -> None:
     """Nacte config.json a z nej ceny a Groq nastaveni (volano lazne nebo z reload_config)."""
     global _PROJECT_CONFIG, DEFAULT_PRICE_SINGLE, DEFAULT_PRICE_BUNDLE
@@ -94,6 +119,7 @@ def _apply_project_config() -> None:
     GROQ_MODEL = _GROQ_CONFIG.get("model", "openai/gpt-oss-120b")
     GROQ_TIMEOUT = float(_GROQ_CONFIG.get("timeout", 60))
     GROQ_MAX_RETRIES = int(_GROQ_CONFIG.get("max_retries", 3))
+    apply_paths(_PROJECT_CONFIG.get("paths") or {})
 
 
 def _ensure_project_config() -> dict:

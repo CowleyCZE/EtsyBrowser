@@ -2,6 +2,7 @@
 
 import io
 import json
+from urllib.parse import unquote
 
 import pytest
 
@@ -197,6 +198,113 @@ def test_etsy_page_renders_and_test_connection(client, tmp_path, monkeypatch):
 
     result = client.post("/etsy/test")
     assert result.status_code == 200 and "Připojeno" in result.text
+
+
+def test_settings_paths_saved_and_applied(client, tmp_path, monkeypatch):
+    from gui import core, products as products_mod
+
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(json.dumps({"prices": {"single": 5.9}}), encoding="utf-8")
+    monkeypatch.setattr(core, "CONFIG_PATH", cfg_path)
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "none.env")
+    monkeypatch.setattr(core, "OAUTH_ENV_PATH", tmp_path / "oauth.env")
+
+    warehouse = tmp_path / "wh"
+    queue = tmp_path / "q"
+    saved = client.post("/settings", data={"path__warehouse": str(warehouse), "path__input_queue": str(queue),
+                                           "path__archive": ""}, follow_redirects=False)
+    assert saved.status_code == 303 and "kind=ok" in saved.headers["location"]
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["paths"] == {"warehouse": str(warehouse), "input_queue": str(queue)}
+    assert core.SINGLES_DIR == warehouse / "Singles" and core.BUNDLES_DIR == warehouse / "Bundles"
+    assert core.TO_EDIT_DIR == queue / "_To_Edit"
+    assert products_mod.KINDS["single"][1] == warehouse / "Singles"
+
+    from automation import super_robot as sr
+    assert sr.SINGLES_DIR == str(warehouse / "Singles") and sr.TO_EDIT_DIR == str(queue / "_To_Edit")
+
+    empty = client.post("/settings", data={"path__warehouse": "", "path__input_queue": "", "path__archive": ""},
+                        follow_redirects=False)
+    assert empty.status_code == 303
+    assert "paths" not in json.loads(cfg_path.read_text(encoding="utf-8"))  # prázdné = výchozí
+
+    page = client.get("/settings")
+    assert page.status_code == 200 and "Vstupní fronta" in page.text
+
+
+def test_settings_rejects_path_outside_project(client, tmp_path, monkeypatch):
+    from gui import core
+
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(core, "CONFIG_PATH", cfg_path)
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "none.env")
+    monkeypatch.setattr(core, "OAUTH_ENV_PATH", tmp_path / "oauth.env")
+
+    rejected = client.post("/settings", data={"path__warehouse": "../outside"}, follow_redirects=False)
+    assert rejected.status_code == 200 and "mimo projekt" in rejected.text
+    assert json.loads(cfg_path.read_text(encoding="utf-8")) == {}
+
+
+def test_mockup_art_from_queue_and_save_to_product(client, tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    pytest.importorskip("automation.super_robot")
+    from PIL import Image
+
+    from gui import mockups, products as products_mod
+
+    templates = tmp_path / "tpl"
+    templates.mkdir()
+    Image.new("RGB", (200, 120), "white").save(templates / "t1.png")
+    config = tmp_path / "templates.json"
+    config.write_text(json.dumps({"Test": [{"filename": "t1.png", "x": 20, "y": 20, "w": 100, "h": 60}]}))
+    monkeypatch.setattr(mockups, "TEMPLATES_DIR", templates)
+    monkeypatch.setattr(mockups, "TEMPLATES_JSON", config)
+    monkeypatch.setattr(mockups, "PREVIEW_DIR", tmp_path / "preview")
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "none.env")
+    monkeypatch.delenv("TEST_ART_PATH", raising=False)
+
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    Image.new("RGB", (40, 40), "blue").save(queue / "Batch_1_Art.png")
+    monkeypatch.setattr(core, "TO_EDIT_DIR", queue)
+
+    base = tmp_path / "singles"
+    product = base / "SP-1-S_Melnik"
+    (product / "03_Metadata").mkdir(parents=True)
+    (product / "03_Metadata" / "listing_data.json").write_text(
+        json.dumps({"sku": "SP-1-S", "title": "Melnik", "pricing": {"amount": 5.9, "currency": "EUR"}}),
+        encoding="utf-8")
+    monkeypatch.setitem(products_mod.KINDS, "single", ("Single", base))
+
+    page = client.get("/mockups?template=t1.png")
+    assert page.status_code == 200 and "Použít z fronty" in page.text and "Uložit mockup k produktu" in page.text
+
+    bad = client.post("/mockups/art/queue", data={"name": "../etc/passwd", "template": "t1.png"},
+                      follow_redirects=False)
+    assert bad.status_code == 303 and "nenalezen" in unquote(bad.headers["location"])
+
+    taken = client.post("/mockups/art/queue", data={"name": "Batch_1_Art.png", "template": "t1.png"},
+                        follow_redirects=False)
+    assert taken.status_code == 303 and (tmp_path / "preview" / "art.png").is_file()
+
+    saved = client.post("/mockups/save-to-product",
+                        data={"kind": "single", "folder": "SP-1-S_Melnik", "template": "t1.png"},
+                        follow_redirects=False)
+    assert saved.status_code == 303 and "99_Mockup_t1" in unquote(saved.headers["location"])
+    saved_files = list((product / "02_Marketing_Assets").glob("99_Mockup_*.jpg"))
+    assert len(saved_files) == 1 and saved_files[0].stat().st_size > 0
+
+    again = client.post("/mockups/save-to-product",
+                        data={"kind": "single", "folder": "SP-1-S_Melnik", "template": "t1.png"},
+                        follow_redirects=False)
+    assert again.status_code == 303
+    assert len(list((product / "02_Marketing_Assets").glob("99_Mockup_*.jpg"))) == 2  # nepřepisuje
+
+    missing = client.post("/mockups/save-to-product",
+                          data={"kind": "single", "folder": "SP-9-S_Nope", "template": "t1.png"},
+                          follow_redirects=False)
+    assert missing.status_code == 303 and "Produkt nenalezen" in unquote(missing.headers["location"])
 
 
 def test_migrate_page_and_run(client, tmp_path, monkeypatch):

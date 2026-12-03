@@ -22,6 +22,8 @@ if str(core.PROJECT_ROOT) not in sys.path:  # i při spuštění přes `uvicorn 
     sys.path.insert(0, str(core.PROJECT_ROOT))
 from src import jobs  # noqa: E402
 
+core.apply_paths(core.read_config())  # vlastní složky z config.json už při startu GUI
+
 BASE_DIR = Path(__file__).resolve().parent
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
@@ -284,9 +286,11 @@ def mockups_page(request: Request, template: str = ""):
     items = mockups.list_templates()
     selected = next((t for t in items if t["name"] == template), None)
     art, label = mockups.art_path()
+    product_items = [p for p in products.list_products() if p["thumb"]]
     return render(request, "mockups.html", items=items, selected=selected,
                   art_label=label if art else None, art_version=mockups.art_version(),
-                  has_uploaded=(mockups.PREVIEW_DIR / mockups.ART_NAME).is_file())
+                  has_uploaded=(mockups.PREVIEW_DIR / mockups.ART_NAME).is_file(),
+                  queue_files=tasks.queue_files(), product_items=product_items)
 
 
 @app.get("/mockups/template/{name}")
@@ -341,6 +345,38 @@ async def mockup_art_clear(request: Request):
     form = await request.form()
     mockups.clear_art()
     return redirect(_mockups_back(str(form.get("template", ""))), "Nahraný obrázek byl odebrán.")
+
+
+# --- GUI-8: obrázek z fronty nebo ze skladu, uložení mockupu k produktu ---
+@app.post("/mockups/art/queue")
+async def mockup_art_from_queue(request: Request):
+    form = await request.form()
+    template = str(form.get("template", ""))
+    ok, message = mockups.use_art_from_queue(str(form.get("name", "")))
+    if not ok:
+        return redirect(_mockups_back(template), message, "bad")
+    return redirect(_mockups_back(template), f"Obrázek z fronty „{message}“ je připraven pro náhledy.")
+
+
+@app.post("/mockups/art/product")
+async def mockup_art_from_product(request: Request):
+    form = await request.form()
+    template = str(form.get("template", ""))
+    ok, message = mockups.use_art_from_product(str(form.get("kind", "")), str(form.get("folder", "")),
+                                               str(form.get("name", "")))
+    if not ok:
+        return redirect(_mockups_back(template), message, "bad")
+    return redirect(_mockups_back(template), f"Obrázek produktu „{message}“ je připraven pro náhledy.")
+
+
+@app.post("/mockups/save-to-product")
+async def mockup_save_to_product(request: Request):
+    form = await request.form()
+    template = str(form.get("template", ""))
+    ok, message = mockups.save_mockup_to_product(str(form.get("kind", "")), str(form.get("folder", "")), template)
+    if not ok:
+        return redirect(_mockups_back(template), message, "bad")
+    return redirect(_mockups_back(template), f"Mockup uložen k produktu jako {message}.")
 
 
 # --- GUI-9: Editor šablon ---

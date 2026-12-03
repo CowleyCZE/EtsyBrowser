@@ -25,9 +25,17 @@
   </div>
 
   <div class="card">
-    <h2>Ceny (USD)</h2>
+    <h2>Ceny (EUR)</h2>
     <label>Single <input type="text" name="price_single" value="{{ s.prices.get('single', '') }}"></label>
     <label>Bundle <input type="text" name="price_bundle" value="{{ s.prices.get('bundle', '') }}"></label>
+  </div>
+
+  <div class="card">
+    <h2>Složky</h2>
+    <p class="muted">Relativní cesty se řeší ke kořeni projektu. Prázdné pole = výchozí hodnota. Změna se projeví při další úloze (sklad a fronta hned).</p>
+    {% for p in s.paths %}
+    <label>{{ p.label }}<input type="text" name="path__{{ p.name }}" value="{{ p.value }}"></label>
+    {% endfor %}
   </div>
 
   <div class="card">

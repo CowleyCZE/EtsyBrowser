@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -140,6 +141,80 @@ def clear_art() -> None:
         (PREVIEW_DIR / ART_NAME).unlink(missing_ok=True)
     except OSError:
         pass
+
+
+def _install_art(source: Path) -> Tuple[bool, str]:
+    """Zkopíruje existující obrázek do náhledu (s limitem velikosti a kontrolou formátu)."""
+    from PIL import Image
+
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        return False, f"{source.name}: {exc}"
+    if len(data) > MAX_UPLOAD_BYTES:
+        return False, f"{source.name}: soubor je větší než {MAX_UPLOAD_BYTES // 1048576} MB."
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            img.load()
+    except Exception as exc:  # noqa: BLE001 - důvod ukážeme uživateli
+        return False, f"{source.name}: nelze otevřít jako obrázek ({exc})"
+    PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = PREVIEW_DIR / (ART_NAME + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(PREVIEW_DIR / ART_NAME)
+    return True, source.name
+
+
+def use_art_from_queue(rel_name: str) -> Tuple[bool, str]:
+    """Použije obrázek ze vstupní fronty (i z podsložek Batch_*) pro náhledy mockupů."""
+    base = core.TO_EDIT_DIR.resolve()
+    target = (base / str(rel_name or "")).resolve()
+    if base not in target.parents or not target.is_file() or target.suffix.lower() not in UPLOAD_EXTS:
+        return False, "Obrázek ve frontě nenalezen (povolené jsou jen PNG a JPG)."
+    return _install_art(target)
+
+
+def use_art_from_product(kind: str, folder: str, name: str) -> Tuple[bool, str]:
+    """Použije marketingový obrázek existujícího produktu pro náhledy mockupů."""
+    from . import products as products_mod
+
+    name = Path(str(name or "")).name
+    if not name or not name.lower().endswith(tuple(products_mod.MEDIA_EXTS)):
+        return False, "Obrázek produktu nenalezen (povolené jsou jen PNG a JPG)."
+    try:
+        path = products_mod.product_dir(kind, folder)
+    except FileNotFoundError:
+        return False, "Produkt nenalezen."
+    source = path / "02_Marketing_Assets" / name
+    if not source.is_file():
+        return False, "Obrázek produktu nenalezen."
+    return _install_art(source)
+
+
+def save_mockup_to_product(kind: str, folder: str, template: str) -> Tuple[bool, str]:
+    """Vykreslí mockup z aktuálního náhledového obrázku a uloží ho do 02_Marketing_Assets produktu."""
+    from . import products as products_mod
+
+    try:
+        path = products_mod.product_dir(kind, folder)
+    except FileNotFoundError:
+        return False, "Produkt nenalezen."
+    try:
+        data = render(str(template), full=True)
+    except LookupError:
+        return False, "Nejdřív vyber obrázek (nahraný, z fronty nebo z produktu)."
+    except FileNotFoundError:
+        return False, "Šablona nenalezena."
+    marketing = path / "02_Marketing_Assets"
+    marketing.mkdir(parents=True, exist_ok=True)
+    stem = re.sub(r"[^A-Za-z0-9_-]", "_", Path(str(template)).stem) or "mockup"
+    name = f"99_Mockup_{stem}.jpg"
+    counter = 1
+    while (marketing / name).exists():
+        counter += 1
+        name = f"99_Mockup_{stem}_{counter}.jpg"
+    (marketing / name).write_bytes(data)
+    return True, name
 
 
 # ---------------------------------------------------------------------------
