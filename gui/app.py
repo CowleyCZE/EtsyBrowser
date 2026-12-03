@@ -242,6 +242,15 @@ async def generate_upload(request: Request):
     return redirect("/generate", text, "ok" if saved and not errors else "warn")
 
 
+@app.post("/generate/queue/delete")
+async def generate_queue_delete(request: Request):
+    form = await request.form()
+    ok, message = tasks.queue_delete(str(form.get("name", "")))
+    if not ok:
+        return redirect("/generate", message, "bad")
+    return redirect("/generate", f"Soubor „{message}“ byl odebrán z fronty.")
+
+
 @app.post("/generate/solo")
 async def generate_solo(request: Request):
     form = await request.form()

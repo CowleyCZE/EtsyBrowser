@@ -252,6 +252,36 @@ def queue_files() -> List[Dict[str, Any]]:
     return items
 
 
+def queue_delete(name: str) -> Tuple[bool, str]:
+    """Smaže jeden soubor ze vstupní fronty (i z podsložek Batch_*) a jeho téma. Vrací (ok, zpráva)."""
+    base = core.TO_EDIT_DIR.resolve()
+    target = (base / str(name or "").replace("\\", "/")).resolve()
+    if base not in target.parents or not target.is_file():
+        return False, "Soubor ve frontě nenalezen."
+    rel = target.relative_to(base).as_posix()
+    try:
+        target.unlink()
+    except OSError as exc:
+        return False, f"Soubor se nepodařilo smazat: {exc}"
+    topics = load_topics()
+    if rel in topics:
+        topics.pop(rel, None)
+        target_topics = topics_path()
+        try:
+            tmp = target_topics.with_name(target_topics.name + ".tmp")
+            tmp.write_text(json.dumps(topics, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(target_topics)
+        except OSError:
+            pass
+    parent = target.parent
+    if parent != base and parent.name.startswith("Batch_"):
+        try:
+            parent.rmdir()  # selže, když v podsložce ještě něco je (v pořádku)
+        except OSError:
+            pass
+    return True, rel
+
+
 def prompts_summary() -> Optional[str]:
     """Stručný popis obsahu data/prompts.json (nebo None, pokud chybí/je neplatný)."""
     try:

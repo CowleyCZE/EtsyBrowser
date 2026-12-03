@@ -307,6 +307,72 @@ def test_mockup_art_from_queue_and_save_to_product(client, tmp_path, monkeypatch
     assert missing.status_code == 303 and "Produkt nenalezen" in unquote(missing.headers["location"])
 
 
+def test_generate_bundle_task_flow(client, monkeypatch):
+    from gui import tasks
+
+    monkeypatch.setattr(tasks, "missing_keys", lambda keys: [k for k in keys if k == "POLLINATIONS_API_KEY"])
+    blocked = client.post("/generate/bundle", data={"theme": "Melnik"}, follow_redirects=False)
+    assert blocked.status_code == 303 and "POLLINATIONS" in blocked.headers["location"]
+
+    monkeypatch.setattr(tasks, "missing_keys", lambda keys: [])
+    monkeypatch.setattr(tasks, "generate_bundle", lambda theme="": f"hotovo: {theme}")
+    started = client.post("/generate/bundle", data={"theme": "Melnik"}, follow_redirects=False)
+    assert started.status_code == 303
+    job_id = started.headers["location"].rsplit("/", 1)[1]
+
+    import time as _time
+    from src import jobs
+    end = _time.time() + 5
+    page = None
+    while _time.time() < end:
+        page = client.get(f"/jobs/{job_id}")
+        if "hotovo: Melnik" in page.text:
+            break
+        _time.sleep(0.02)
+    assert page is not None and "hotovo: Melnik" in page.text
+
+
+def test_solo_queue_task_flow_and_delete(client, tmp_path, monkeypatch):
+    from gui import tasks
+
+    queue_dir = tmp_path / "queue"
+    monkeypatch.setattr(core, "TO_EDIT_DIR", queue_dir)
+
+    empty = client.post("/generate/solo", data={}, follow_redirects=False)
+    assert empty.status_code == 303 and "prázdná" in unquote(empty.headers["location"])
+
+    (queue_dir / "Batch_1").mkdir(parents=True)
+    (queue_dir / "Batch_1" / "art1.png").write_bytes(b"img")
+    (queue_dir / "art2.png").write_bytes(b"img")
+    monkeypatch.setattr(tasks, "process_queue", lambda: "Vytvořeno 2 produktů, selhalo 0.")
+    started = client.post("/generate/solo", data={"n": "2", "file_0": "art2.png", "topic_0": "misty forest",
+                                                  "file_1": "Batch_1/art1.png", "topic_1": ""},
+                          follow_redirects=False)
+    assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
+    job_id = started.headers["location"].rsplit("/", 1)[1]
+
+    import time as _time
+    from src import jobs
+    end = _time.time() + 5
+    page = None
+    while _time.time() < end:
+        page = client.get(f"/jobs/{job_id}")
+        if "Vytvořeno 2 produktů" in page.text:
+            break
+        _time.sleep(0.02)
+    assert page is not None and "Vytvořeno 2 produktů, selhalo 0." in page.text
+
+    bad = client.post("/generate/queue/delete", data={"name": "../evil.png"}, follow_redirects=False)
+    assert bad.status_code == 303 and "nenalezen" in unquote(bad.headers["location"])
+
+    deleted = client.post("/generate/queue/delete", data={"name": "Batch_1/art1.png"}, follow_redirects=False)
+    assert deleted.status_code == 303 and "odebrán z fronty" in unquote(deleted.headers["location"])
+    assert not (queue_dir / "Batch_1" / "art1.png").exists()
+    assert not (queue_dir / "Batch_1").exists()  # prázdná podsložka Batch_* uklizena
+    assert "art1" not in tasks.load_topics()  # téma smazaného souboru odstraněno
+    assert [i["name"] for i in tasks.queue_files()] == ["art2.png"]
+
+
 def test_migrate_page_and_run(client, tmp_path, monkeypatch):
     from gui import tasks
 

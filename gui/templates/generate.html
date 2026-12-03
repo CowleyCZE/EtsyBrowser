@@ -145,6 +145,9 @@
         <input type="hidden" name="file_{{ loop.index0 }}" value="{{ f.name }}">
         {{ f.name }} <span class="muted">({{ f.mb }} MB)</span>
         <input type="text" name="topic_{{ loop.index0 }}" value="{{ f.topic }}" maxlength="300" placeholder="téma / klíčová slova (nepovinné), např. misty forest, fog, pine trees">
+        <button class="btn secondary small" type="submit" formaction="/generate/queue/delete"
+                formnovalidate name="name" value="{{ f.name }}"
+                onclick="return confirm('Odebrat „{{ f.name }}“ z fronty?')">Odebrat</button>
       </li>
       {% endfor %}
     </ul>
