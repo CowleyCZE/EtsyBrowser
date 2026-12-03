@@ -260,6 +260,49 @@ def test_solo_failure_keeps_source_and_removes_product(solo, tmp_path, monkeypat
     assert list((tmp_path / "w" / "Singles").iterdir()) == []
 
 
+def test_solo_records_crop_warnings_in_listing_data(solo, tmp_path, monkeypatch):
+    monkeypatch.setattr(sr, "GROQ_API_KEY", None)
+    monkeypatch.setattr(sr, "process_high_quality_print", lambda *a, **k: ["24x13: ořez zahodí ~62 % obrazu"])
+    assert sr.run_solo_mode(interactive=False) == {"ok": 1, "failed": 0}
+    product = next((tmp_path / "w" / "Singles").iterdir())
+    meta = json.loads((product / "03_Metadata" / "listing_data.json").read_text(encoding="utf-8"))
+    assert any("ořez zahodí" in w for w in meta["warnings"])
+
+
+def test_process_high_quality_print_warns_on_big_crop(tmp_path, monkeypatch):
+    from PIL import Image
+
+    out = tmp_path / "prints"
+    out.mkdir()
+    wide = Image.new("RGB", (1600, 200), "red")  # extrémně široký zdroj
+    monkeypatch.setattr(sr, "print_sizes_for", lambda size: [{"name": "40x50", "w": 400, "h": 500}])
+    warnings = sr.process_high_quality_print(wide, str(out), "T")
+    assert (out / "T-40x50.jpg").is_file()
+    assert warnings and "40x50" in warnings[0] and "%" in warnings[0]
+
+
+def test_solo_respects_exif_orientation(tmp_path, monkeypatch):
+    from PIL import Image
+
+    captured = {}
+    queue = _redirect_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(sr, "GROQ_API_KEY", None)
+
+    def fake_print(img, folder, name):
+        captured["size"] = img.size
+        return []
+
+    monkeypatch.setattr(sr, "process_high_quality_print", fake_print)
+    queue_file = queue / "Phone.png"
+    landscape = Image.new("RGB", (2000, 1000), "green")  # po EXIF orientaci 6 má být na výšku
+    exif = landscape.getexif()
+    exif[0x0112] = 6
+    landscape.save(queue_file, exif=exif.tobytes())
+
+    assert sr.run_solo_mode(interactive=False) == {"ok": 1, "failed": 0}
+    assert captured["size"] == (1000, 2000)
+
+
 def test_archive_queue_file_flattens_subfolders(tmp_path, monkeypatch):
     queue = _redirect_dirs(monkeypatch, tmp_path)
     (queue / "Batch_1").mkdir()

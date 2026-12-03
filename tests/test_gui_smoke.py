@@ -576,3 +576,19 @@ def test_product_publish_preview_blocks_incomplete_seo(client, tmp_path, monkeyp
     assert page.status_code == 200
     assert "Neúplné SEO" in page.text
     assert "Vypadá to v pořádku" not in page.text
+
+
+def test_queue_thumbnail_endpoint(client, tmp_path, monkeypatch):
+    from PIL import Image
+
+    queue_dir = tmp_path / "queue"
+    queue_dir.mkdir()
+    monkeypatch.setattr(core, "TO_EDIT_DIR", queue_dir)
+    Image.new("RGB", (400, 200), "red").save(queue_dir / "art.png")
+
+    thumb = client.get("/generate/queue/thumb", params={"name": "art.png"})
+    assert thumb.status_code == 200 and thumb.headers["content-type"] == "image/jpeg"
+    assert thumb.content.startswith(b"\xff\xd8")  # JPEG
+
+    missing = client.get("/generate/queue/thumb", params={"name": "../evil.png"})
+    assert missing.status_code == 404

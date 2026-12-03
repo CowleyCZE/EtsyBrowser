@@ -665,7 +665,8 @@ def process_high_quality_print(source_img, output_folder, base_name):
     Při chybě binárky, GPU nebo timeoutu se bezpečně vrátí na stávající metodu (Lanczos + DETAIL).
     """
     emit("super_robot", logging.INFO, f"   ⚙️  Extrémní upscaling a vylepšení detailů: {base_name}")
-    
+    warnings = []
+
     if source_img.mode != "RGB":
         source_img = source_img.convert("RGB")
 
@@ -733,6 +734,13 @@ def process_high_quality_print(source_img, output_folder, base_name):
             new_w = target_w
             new_h = int(new_w / src_aspect)
             
+        # S-7: varování, když ořez na cílový formát zahodí výraznou část obrazu
+        crop_loss = 1.0 - (target_w * target_h) / float(new_w * new_h)
+        if crop_loss > 0.30:
+            warning = f"{size_label}: ořez zahodí ~{round(crop_loss * 100)} % obrazu (poměr stran zdroje neodpovídá formátu)."
+            warnings.append(warning)
+            emit("super_robot", logging.WARNING, f"   ⚠️ {base_name}: {warning}")
+
         # 2. Resampling: LANCZOS na cílovou velikost
         img_resized = proc_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
         
@@ -750,6 +758,8 @@ def process_high_quality_print(source_img, output_folder, base_name):
         
         out_path = os.path.join(output_folder, f"{base_name}-{size_label}.jpg")
         img_final.save(out_path, "JPEG", quality=95, dpi=(300, 300), subsampling=0)
+
+    return warnings
 
 # --- 3. LOGIKA AGENTA ---
 
@@ -1521,6 +1531,7 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
         os.rename(old_print, print_dir)
 
     images = []
+    print_warnings = []
     try:
         emit("super_robot", logging.INFO, f"\n🖼️  Začínám produkci {total} Art Printů do: {bundle_dir}")
         for i, prompt in enumerate(prompts, 1):
@@ -1536,7 +1547,7 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
             images.append(img)
             art_print_dir = os.path.join(print_dir, art_name)
             os.makedirs(art_print_dir, exist_ok=True)
-            process_high_quality_print(img, art_print_dir, art_name)
+            print_warnings.extend(process_high_quality_print(img, art_print_dir, art_name) or [])
 
         if not images:
             emit("super_robot", logging.ERROR, "❌ Nepodařilo se vygenerovat žádný obrázek (zkontroluj POLLINATIONS_API_KEY a připojení) - bundle nebude dokončen.")
@@ -1548,6 +1559,7 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
         if incomplete:
             warnings.append(f"Bundle je neúplný: vygenerováno {len(images)} z {total} obrazů.")
             emit("super_robot", logging.WARNING, f"⚠️ {warnings[-1]}")
+        warnings.extend(print_warnings)  # S-7: varování o ořezu formátů
 
         check_cancel()
         step(0.65, "Tvorba mockupů")
@@ -2158,7 +2170,14 @@ def run_solo_mode(interactive=True):
 
     for file_index, filename in enumerate(files):
         check_cancel()
-        report(100 * file_index / len(files), f"Zpracovávám {filename} ({file_index + 1}/{len(files)})")
+        file_span = 100.0 / len(files)
+        file_base = 100.0 * file_index / len(files)
+
+        def report_step(fraction, message):
+            # S-8: dílčí kroky uvnitř jednoho souboru (tisky, mockupy, metadata)
+            report(file_base + file_span * fraction, f"{filename} ({file_index + 1}/{len(files)}): {message}")
+
+        report_step(0.0, "otevírám soubor")
         emit("super_robot", logging.INFO, f"\n--- Zpracovávám: {filename} ---")
         file_path = os.path.join(SOLO_INPUT_DIR, filename)
         base_name = os.path.splitext(os.path.basename(filename))[0]
@@ -2181,14 +2200,17 @@ def run_solo_mode(interactive=True):
                 
                 # 3. HQ Printy do 01_Print_Files
                 print_dir = os.path.join(product_dir, "01_Print_Files")
-                process_high_quality_print(img, print_dir, sku)
+                report_step(0.2, "tiskové soubory")
+                crop_warnings = process_high_quality_print(img, print_dir, sku) or []
                 
                 # 4. Mockupy do 02_Marketing_Assets (8 mockupů pro Etsy listing)
                 marketing_dir = os.path.join(product_dir, "02_Marketing_Assets")
+                report_step(0.5, "mockupy")
                 emit("super_robot", logging.INFO, f"   🎨 Generuji {len(SINGLE_MOCKUP_NAMES)} mockupů...")
                 _done, failed_mockups = make_mockups([img], SINGLE_MOCKUP_NAMES, marketing_dir)
                 
                 # 5. Metadata do 03_Metadata
+                report_step(0.8, "metadata a SEO")
                 metadata_dir = os.path.join(product_dir, "03_Metadata")
                 seo = {}
                 if client:
@@ -2204,13 +2226,15 @@ def run_solo_mode(interactive=True):
                     description=seo.get("description", ""),
                 )
                 listing_data["seo_generated"] = bool(seo)
+                warnings = []
+                if failed_mockups:
+                    warnings.append("Nevznikly mockupy: " + ", ".join(failed_mockups))
+                warnings.extend(crop_warnings)  # S-7: varování o ořezu formátů
+                if warnings:
+                    listing_data["warnings"] = warnings
                 with open(os.path.join(metadata_dir, "listing_data.json"), "w", encoding="utf-8") as f:
                     json.dump(listing_data, f, indent=2, ensure_ascii=False)
-                
-                if failed_mockups:
-                    listing_data["warnings"] = ["Nevznikly mockupy: " + ", ".join(failed_mockups)]
-                    with open(os.path.join(metadata_dir, "listing_data.json"), "w", encoding="utf-8") as f:
-                        json.dump(listing_data, f, indent=2, ensure_ascii=False)
+                report_step(1.0, "hotovo")
                 emit("super_robot", logging.INFO, f"   ✅ Single {sku} vytvořen!")
 
         except Exception as e:

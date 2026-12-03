@@ -242,6 +242,14 @@ async def generate_upload(request: Request):
     return redirect("/generate", text, "ok" if saved and not errors else "warn")
 
 
+@app.get("/generate/queue/thumb", response_class=Response)
+def generate_queue_thumb(name: str):
+    data = tasks.queue_thumbnail(name)
+    if data is None:
+        return PlainTextResponse("Miniatura nenalezena.", status_code=404)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/generate/queue/delete")
 async def generate_queue_delete(request: Request):
     form = await request.form()
