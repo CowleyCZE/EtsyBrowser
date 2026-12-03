@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -207,11 +208,15 @@ def settings_view() -> Dict[str, Any]:
     defaults = default_paths()
     paths = [{"name": key, "label": label, "value": configured.get(key, defaults[key])}
              for key, label in PATH_FIELDS]
+    image_cfg = cfg.get("image") if isinstance(cfg.get("image"), dict) else {}
+    raw_sizes = image_cfg.get("print_sizes")
+    print_sizes = ", ".join(str(x) for x in raw_sizes) if isinstance(raw_sizes, list) else ""
     return {
         "fields": fields,
         "prices": cfg.get("prices", {}),
         "groq": cfg.get("groq", {}),
         "paths": paths,
+        "print_sizes": print_sizes,
         "cfg": cfg,
     }
 
@@ -282,6 +287,12 @@ def apply_settings(form) -> List[str]:
         groq["timeout"] = groq_timeout
     if groq_retries is not None:
         groq["max_retries"] = groq_retries
+    print_sizes_raw = str(form.get("print_sizes", "")).strip()
+    print_sizes = [token.strip() for token in re.split(r"[,;\s]+", print_sizes_raw) if token.strip()]
+    for token in print_sizes:
+        if not re.fullmatch(r"\d+x\d+", token):
+            errors.append(f"Tiskové velikosti: '{token}' nemá tvar např. 12x12.")
+
     paths = {}
     for key, label in PATH_FIELDS:
         raw = str(form.get(f"path__{key}", "")).strip()
@@ -297,6 +308,13 @@ def apply_settings(form) -> List[str]:
         cfg["paths"] = paths
     else:
         cfg.pop("paths", None)
+    if print_sizes:
+        image_cfg = cfg.setdefault("image", {})
+        image_cfg["print_sizes"] = print_sizes
+    elif isinstance(cfg.get("image"), dict):
+        cfg["image"].pop("print_sizes", None)
+        if not cfg["image"]:
+            cfg.pop("image", None)
     write_config(cfg)
     apply_errors = apply_paths(cfg)
     if apply_errors:

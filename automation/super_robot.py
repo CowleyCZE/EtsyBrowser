@@ -473,13 +473,36 @@ SQUARE_SIZES = [_size(s) for s in ("12x12-3600x3600", "16x16-4800x4800", "20x20-
 PRINT_SIZES = PORTRAIT_SIZES  # zpětná kompatibilita (výchozí sada)
 
 
+def _configured_size_tokens():
+    """Tokeny velikostí z config.json -> "image": {"print_sizes": ["12x12", ...]}. None = výchozí sada."""
+    cfg = _ensure_project_config().get("image", {})
+    cfg = cfg if isinstance(cfg, dict) else {}
+    raw = cfg.get("print_sizes")
+    if not isinstance(raw, list):
+        return None
+    tokens = {str(item).strip() for item in raw if str(item).strip()}
+    return tokens or None
+
+
 def print_sizes_for(size):
-    """Vrátí sadu tiskových velikostí podle poměru stran zdroje (šířka, výška)."""
+    """Vrátí sadu tiskových velikostí podle poměru stran zdroje (šířka, výška).
+
+    Config.json -> "image": {"print_sizes": ["12x12", "16x20", ...]} omezí výrobu jen na vybrané
+    velikosti (token = část názvu před pomlčkou, např. "15x20" z "15x20-4500x6000"). Neznámé tokeny
+    se ignorují; pokud by filtr nechal sadu prázdnou, použije se výchozí sada.
+    """
     w, h = size
     aspect = w / h if h else 1.0
     if 0.9 <= aspect <= 1.1:
-        return SQUARE_SIZES
-    return LANDSCAPE_SIZES if aspect > 1 else PORTRAIT_SIZES
+        sizes = SQUARE_SIZES
+    else:
+        sizes = LANDSCAPE_SIZES if aspect > 1 else PORTRAIT_SIZES
+    tokens = _configured_size_tokens()
+    if tokens:
+        filtered = [s for s in sizes if s["name"].split("-")[0] in tokens]
+        if filtered:
+            return filtered
+    return sizes
 
 
 def _all_size_tokens():

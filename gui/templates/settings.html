@@ -39,6 +39,12 @@
   </div>
 
   <div class="card">
+    <h2>Tiskové velikosti</h2>
+    <p class="muted">Vyráběné velikosti tiskových souborů, oddělené čárkou (např. <code>12x12, 16x20, 24x13</code>). Prázdné = výchozí sada podle orientace zdroje. Při velkém ořezu (> 30 % obrazu) se objeví varování v detailu produktu. Dostupné velikosti: na výšku 15x20, 16x20, 12x18, 11x14, 12x12; na šířku 20x15, 20x16, 18x12, 14x11, 12x12; čtverec 12x12, 16x16, 20x20.</p>
+    <label>Velikosti <input type="text" name="print_sizes" value="{{ s.print_sizes }}" placeholder="prázdné = všechny"></label>
+  </div>
+
+  <div class="card">
     <h2>Selenium uploader</h2>
     <label>Zpoždění min (s) <input type="text" name="delay_min" value="{{ s.cfg.get('delay_min', '') }}"></label>
     <label>Zpoždění max (s) <input type="text" name="delay_max" value="{{ s.cfg.get('delay_max', '') }}"></label>

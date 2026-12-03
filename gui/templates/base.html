@@ -21,5 +21,29 @@
     {% if flash %}<div class="flash {{ flash_kind }}">{{ flash }}</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
+  <script>
+    // Nahrávání přetažením: soubory upuštěné na pole input[type=file] se do něj vloží.
+    document.querySelectorAll('input[type=file]').forEach(function (input) {
+      var zone = input.closest('label') || input.closest('form') || input;
+      ['dragenter', 'dragover'].forEach(function (ev) {
+        zone.addEventListener(ev, function (e) {
+          e.preventDefault();
+          zone.classList.add('drop-ready');
+        });
+      });
+      ['dragleave', 'drop'].forEach(function (ev) {
+        zone.addEventListener(ev, function (e) {
+          e.preventDefault();
+          zone.classList.remove('drop-ready');
+        });
+      });
+      zone.addEventListener('drop', function (e) {
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          try { input.files = e.dataTransfer.files; } catch (err) { /* staré prohlížeče */ }
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+    });
+  </script>
 </body>
 </html>

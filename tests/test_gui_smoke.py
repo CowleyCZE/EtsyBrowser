@@ -592,3 +592,23 @@ def test_queue_thumbnail_endpoint(client, tmp_path, monkeypatch):
 
     missing = client.get("/generate/queue/thumb", params={"name": "../evil.png"})
     assert missing.status_code == 404
+
+
+def test_settings_print_sizes_saved_and_validated(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "CONFIG_PATH", tmp_path / "config.json")
+
+    ok = client.post("/settings", data={"print_sizes": "12x12, 16x20"}, follow_redirects=False)
+    assert ok.status_code == 303
+    cfg = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert cfg["image"]["print_sizes"] == ["12x12", "16x20"]
+
+    page = client.get("/settings")
+    assert 'value="12x12, 16x20"' in page.text
+
+    bad = client.post("/settings", data={"print_sizes": "12 cm"})
+    assert bad.status_code == 200 and "12x12" in bad.text  # chyba se zobrazí, config se nepřepíše
+
+    cleared = client.post("/settings", data={"print_sizes": ""}, follow_redirects=False)
+    assert cleared.status_code == 303
+    cfg = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert "print_sizes" not in cfg.get("image", {})

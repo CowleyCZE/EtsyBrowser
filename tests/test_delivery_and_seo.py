@@ -553,3 +553,51 @@ def test_record_listing_state_ignores_missing_sku_or_id(tmp_path, monkeypatch):
     sr._record_listing_state(None, 123, "draft")
     sr._record_listing_state("SP-2-S", None, "draft")
     assert not (tmp_path / "d" / "listing_registry.json").exists()
+
+
+# --- S-7: výrobní velikosti podle configu, orientace (B-5) ---
+
+def test_print_sizes_for_follows_orientation():
+    assert sr.print_sizes_for((1536, 2048)) is sr.PORTRAIT_SIZES
+    assert sr.print_sizes_for((2048, 1536)) is sr.LANDSCAPE_SIZES
+    assert sr.print_sizes_for((1536, 1536)) is sr.SQUARE_SIZES
+    assert sr.print_sizes_for((1536, 1600)) is sr.SQUARE_SIZES  # tolerance ±10 %
+
+
+def test_print_sizes_for_filters_by_config(monkeypatch):
+    monkeypatch.setattr(sr, "_ensure_project_config", lambda: {"image": {"print_sizes": ["12x12", "16x20", "blbost"]}})
+    filtered = sr.print_sizes_for((1536, 2048))  # portrét: 15x20, 16x20, 12x18, 11x14, 12x12
+    assert [s["name"].split("-")[0] for s in filtered] == ["16x20", "12x12"]
+
+    monkeypatch.setattr(sr, "_ensure_project_config", lambda: {"image": {"print_sizes": ["999x999"]}})
+    assert sr.print_sizes_for((1536, 2048)) is sr.PORTRAIT_SIZES  # prázdný filtr = výchozí sada
+
+    monkeypatch.setattr(sr, "_ensure_project_config", lambda: {})
+    assert sr.print_sizes_for((1536, 2048)) is sr.PORTRAIT_SIZES
+
+
+# --- B-6: rozlišení generování z config.json ---
+
+def test_generate_image_uses_config_size(tmp_path, monkeypatch):
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 6), "red").save(buf, "PNG")
+
+    captured = {}
+
+    class _Resp:
+        status_code = 200
+        content = buf.getvalue()
+        text = ""
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        captured["params"] = params
+        return _Resp()
+
+    monkeypatch.setenv("POLLINATIONS_API_KEY", "test-key")
+    monkeypatch.setattr(sr, "_ensure_project_config", lambda: {"image": {"width": 2048, "height": 2732}})
+    monkeypatch.setattr(sr.requests, "get", fake_get)
+    img = sr.generate_image("theme")
+    assert img is not None and img.size == (4, 6)
+    assert captured["params"]["width"] == 2048 and captured["params"]["height"] == 2732
