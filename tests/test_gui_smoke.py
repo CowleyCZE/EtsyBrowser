@@ -130,6 +130,75 @@ def test_uploader_csv_editor_and_run(client, tmp_path, monkeypatch):
     assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
 
 
+def test_csv_generated_from_warehouse(client, tmp_path, monkeypatch):
+    import csv
+
+    from gui import csvtools, products as products_mod
+
+    base = tmp_path / "singles"
+    good = base / "SP-1-S_Melnik"
+    (good / "03_Metadata").mkdir(parents=True)
+    (good / "02_Marketing_Assets").mkdir()
+    (good / "02_Marketing_Assets" / "01_Main_Thumbnail.jpg").write_bytes(b"img")
+    (good / "03_Metadata" / "listing_data.json").write_text(json.dumps({
+        "sku": "SP-1-S", "title": "Melnik Wall Art - Digital Download Printable",
+        "description_generated": "Printable wall art.", "seo_tags": ["wall art", "melnik"],
+        "pricing": {"currency": "EUR", "amount": 5.9}}), encoding="utf-8")
+    uploaded = base / "SP-2-S_Uploaded"
+    (uploaded / "03_Metadata").mkdir(parents=True)
+    (uploaded / "03_Metadata" / "listing_data.json").write_text(json.dumps(
+        {"sku": "SP-2-S", "title": "Uploaded", "etsy": {"listing_id": 123}}), encoding="utf-8")
+    monkeypatch.setitem(products_mod.KINDS, "single", ("Single", base))
+    path = tmp_path / "products.csv"
+    path.write_text("title,digital_files\nold,x\n", encoding="utf-8")
+    monkeypatch.setattr(csvtools, "CSV_PATH", path)
+
+    response = client.post("/uploader/csv/generate", follow_redirects=False)
+    assert response.status_code == 303 and "1" in response.headers["location"]
+    with open(path, encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [r["title"] for r in rows] == ["Melnik Wall Art - Digital Download Printable"]  # nahraný přeskočen
+    assert rows[0]["price"] == "5.9" and rows[0]["tags"] == "wall art, melnik"
+    assert rows[0]["digital_files"] == ""  # extra sloupec zachován
+    assert (tmp_path / "singles" / "SP-1-S_Melnik" / "02_Marketing_Assets" / "01_Main_Thumbnail.jpg").as_posix() \
+        in rows[0]["image_paths"]
+
+
+def test_etsy_data_available_reads_all_env_sources(tmp_path, monkeypatch):
+    from gui import tasks
+
+    root_env = tmp_path / "root.env"
+    oauth_env = tmp_path / "oauth.env"
+    root_env.write_text("ETSY_API_KEY=root-key\n", encoding="utf-8")
+    oauth_env.write_text("", encoding="utf-8")
+    monkeypatch.setattr(core, "ENV_PATH", root_env)
+    monkeypatch.setattr(core, "OAUTH_ENV_PATH", oauth_env)
+    monkeypatch.delenv("ETSY_API_KEY", raising=False)
+
+    assert tasks.etsy_data_available() is True  # kořenový .env
+
+    root_env.write_text("", encoding="utf-8")
+    oauth_env.write_text("ETSY_API_KEY=oauth-key\n", encoding="utf-8")
+    assert tasks.etsy_data_available() is True  # oauth/.env
+
+    oauth_env.write_text("", encoding="utf-8")
+    assert tasks.etsy_data_available() is False
+
+    monkeypatch.setenv("ETSY_API_KEY", "env-key")
+    assert tasks.etsy_data_available() is True  # proměnná prostředí
+
+
+def test_etsy_page_renders_and_test_connection(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "none.env")
+    monkeypatch.setattr(core, "test_etsy_connection", lambda: {"ok": True, "message": "Připojeno", "shop": "test-shop"})
+
+    page = client.get("/etsy")
+    assert page.status_code == 200 and "Etsy" in page.text
+
+    result = client.post("/etsy/test")
+    assert result.status_code == 200 and "Připojeno" in result.text
+
+
 def test_migrate_page_and_run(client, tmp_path, monkeypatch):
     from gui import tasks
 

@@ -15,9 +15,6 @@ import io
 import numpy as np
 from dotenv import load_dotenv
 
-import http.server
-import socketserver
-import webbrowser
 import zipfile
 import contextlib
 import tempfile
@@ -2398,73 +2395,6 @@ def run_list_mode():
         result["failed"] += 1
     return result
 
-def run_config_server():
-    """Spustí lokální HTTP server pro konfiguraci"""
-    os.chdir(SCRIPT_DIR)  # Zajistí, že server vidí soubory ve složce skriptu
-    PORT = 8000
-    
-    class ConfigHandler(http.server.SimpleHTTPRequestHandler):
-        def do_GET(self):
-            # Pokud je požadavek na root, zkus najít mereni.html v aktuálním adresáři
-            if self.path == '/':
-                self.path = '/mereni.html'
-            return super().do_GET()
-
-        def do_POST(self):
-            if self.path == '/save_config':
-                content_length = int(self.headers['Content-Length'])
-                post_data = self.rfile.read(content_length)
-                try:
-                    data = json.loads(post_data.decode('utf-8'))
-                    filename = data.get('filename')
-                    corners = data.get('corners')
-                    
-                    if not filename or not corners:
-                        raise ValueError("Chybí filename nebo corners")
-
-                    # Najdi a aktualizuj šablonu
-                    template = find_template_config(filename)
-                    updated = template is not None
-                    if updated:
-                        template['corners'] = corners
-                    
-                    if updated:
-                        save_templates(_ensure_templates())
-                        self.send_response(200)
-                        self.send_header('Content-type', 'application/json')
-                        self.end_headers()
-                        self.wfile.write(json.dumps({'status': 'ok', 'message': f'Uloženo pro {filename}'}).encode('utf-8'))
-                        emit("super_robot", logging.INFO, f"   💾 Uložena konfigurace pro: {filename}")
-                    else:
-                        self.send_response(404)
-                        self.send_header('Content-type', 'application/json')
-                        self.end_headers()
-                        self.wfile.write(json.dumps({'status': 'error', 'message': 'Šablona nenalezena'}).encode('utf-8'))
-                
-                except Exception as e:
-                    self.send_response(500)
-                    self.send_header('Content-type', 'application/json')
-                    self.end_headers()
-                    self.wfile.write(json.dumps({'status': 'error', 'message': str(e)}).encode('utf-8'))
-            else:
-                self.send_response(404)
-                self.end_headers()
-
-    emit("super_robot", logging.INFO, f"\n🌐 SPUŠTĚNÍ KALIBRAČNÍHO SERVERU")
-    emit("super_robot", logging.INFO, f"Otevírám prohlížeč na http://localhost:{PORT}/mereni.html")
-    emit("super_robot", logging.INFO, "Pro ukončení stiskni Ctrl+C v terminálu.")
-    
-    # Auto-open browser
-    webbrowser.open(f"http://localhost:{PORT}/mereni.html")
-
-    
-    with socketserver.TCPServer(("", PORT), ConfigHandler) as httpd:
-        emit("super_robot", logging.INFO, f"Běžím na portu {PORT}...")
-        try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            emit("super_robot", logging.INFO, "\n🛑 Server ukončen.")
-
 def archive_old_files():
     """Přesune zpracované soubory z _To_Edit do 03_Archive/YYYY_MM"""
     # Cílová složka archivu dle pravidla.md: 03_Archive/YYYY_MM
@@ -2520,7 +2450,6 @@ def main():
         emit("super_robot", logging.INFO, "3. Generovat ze seznamu (prompts.json -> Art -> Mockups)")
         emit("super_robot", logging.INFO, "4. Procházet složky a tvořit mockupy (Browser Mode)")
         emit("super_robot", logging.INFO, "5. Testování mockup (jeden obrázek + výběr šablony)")
-        emit("super_robot", logging.INFO, "6. Spustit Kalibrační Server (mereni.html)")
         emit("super_robot", logging.INFO, "7. Archivovat staré soubory (v _To_Edit)")
         emit("super_robot", logging.INFO, "q. Ukončit")
         emit("super_robot", logging.INFO, "-" * 40)
@@ -2537,8 +2466,6 @@ def main():
             browse_and_create_mockup()
         elif choice == '5':
             run_mockup_test_mode()
-        elif choice == '6':
-            run_config_server()
         elif choice == '7':
             archive_old_files()
         elif choice == 'q':

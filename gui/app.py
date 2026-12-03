@@ -429,6 +429,16 @@ async def uploader_csv_save(request: Request):
     return redirect("/uploader", f"Soubor products.csv byl uložen ({len(rows)} produktů).")
 
 
+@app.post("/uploader/csv/generate")
+def uploader_csv_generate():
+    count, errors = csvtools.generate_from_warehouse()
+    if not count:
+        return redirect("/uploader", "Ve skladu nejsou žádné produkty k exportu (" + " ".join(errors[:2]) + ").", "warn")
+    note = " Upozornění: " + " ".join(errors[:2]) if errors else ""
+    return redirect("/uploader", f"products.csv byl vygenerován ze skladu ({count} produktů).{note}",
+                    "warn" if errors else "ok")
+
+
 @app.post("/uploader/run")
 async def uploader_run(request: Request):
     form = await request.form()
