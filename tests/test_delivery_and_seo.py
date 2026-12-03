@@ -157,6 +157,46 @@ def test_build_bundle_names_art_continuously_and_flags_incomplete(tmp_path, monk
     assert "Set of 2" in meta["title"]
 
 
+# --- B-10: fallback SEO pro bundle ---
+
+def test_bundle_seo_retries_groq_once(monkeypatch, tmp_path):
+    calls = {"n": 0}
+
+    def flaky(client, prompt):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("rate limit")
+        return SEO_SAMPLE
+
+    monkeypatch.setattr(sr, "groq_complete", flaky)
+    seo = sr._bundle_seo("client", {"bundle_theme": "Melnik Castle"}, 5, str(tmp_path))
+    assert calls["n"] == 2
+    assert seo["title"].startswith("Misty Forest") and seo["seo_generated"] is True
+
+
+def test_bundle_seo_falls_back_to_theme_tags_and_flags_incomplete(tmp_path):
+    seo = sr._bundle_seo(None, {"bundle_theme": "Melnik Castle Prints", "keywords": ["castle wall art"]},
+                         5, str(tmp_path))
+    assert seo["seo_generated"] is False
+    assert "Melnik".lower() in [t.lower() for t in seo["tags"]]
+    assert "castle" in " ".join(seo["tags"]).lower()
+    assert "Melnik Castle Prints" in seo["description"] and "Instant digital download" in seo["description"]
+
+
+def test_build_bundle_marks_incomplete_seo(tmp_path, monkeypatch):
+    from PIL import Image
+
+    _redirect_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(sr, "generate_image", lambda prompt: Image.new("RGB", (30, 40), "red"))
+    monkeypatch.setattr(sr, "process_high_quality_print", lambda img, folder, name: None)
+    monkeypatch.setattr(sr, "make_mockups", lambda images, names, d, overview_caption=None: (8, []))
+
+    path = sr.build_bundle(None, {"bundle_theme": "Melnik Test"}, ["a"], progress=(0, 100))
+    meta = json.loads(open(os.path.join(path, "03_Metadata", "listing_data.json"), encoding="utf-8").read())
+    assert meta["seo_generated"] is False
+    assert any("Neúplné SEO" in w for w in meta["warnings"])
+
+
 def test_build_bundle_without_images_leaves_no_folder(tmp_path, monkeypatch):
     _redirect_dirs(monkeypatch, tmp_path)
     monkeypatch.setattr(sr, "generate_image", lambda prompt: None)
@@ -218,6 +258,49 @@ def test_solo_failure_keeps_source_and_removes_product(solo, tmp_path, monkeypat
     assert sr.run_solo_mode(interactive=False) == {"ok": 0, "failed": 1}
     assert (solo / "Melnik.png").exists()  # zdroj z\u016fst\u00e1v ve front\u011b pro dal\u0161\u00ed pokus
     assert list((tmp_path / "w" / "Singles").iterdir()) == []
+
+
+def test_solo_records_crop_warnings_in_listing_data(solo, tmp_path, monkeypatch):
+    monkeypatch.setattr(sr, "GROQ_API_KEY", None)
+    monkeypatch.setattr(sr, "process_high_quality_print", lambda *a, **k: ["24x13: ořez zahodí ~62 % obrazu"])
+    assert sr.run_solo_mode(interactive=False) == {"ok": 1, "failed": 0}
+    product = next((tmp_path / "w" / "Singles").iterdir())
+    meta = json.loads((product / "03_Metadata" / "listing_data.json").read_text(encoding="utf-8"))
+    assert any("ořez zahodí" in w for w in meta["warnings"])
+
+
+def test_process_high_quality_print_warns_on_big_crop(tmp_path, monkeypatch):
+    from PIL import Image
+
+    out = tmp_path / "prints"
+    out.mkdir()
+    wide = Image.new("RGB", (1600, 200), "red")  # extrémně široký zdroj
+    monkeypatch.setattr(sr, "print_sizes_for", lambda size: [{"name": "40x50", "w": 400, "h": 500}])
+    warnings = sr.process_high_quality_print(wide, str(out), "T")
+    assert (out / "T-40x50.jpg").is_file()
+    assert warnings and "40x50" in warnings[0] and "%" in warnings[0]
+
+
+def test_solo_respects_exif_orientation(tmp_path, monkeypatch):
+    from PIL import Image
+
+    captured = {}
+    queue = _redirect_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(sr, "GROQ_API_KEY", None)
+
+    def fake_print(img, folder, name):
+        captured["size"] = img.size
+        return []
+
+    monkeypatch.setattr(sr, "process_high_quality_print", fake_print)
+    queue_file = queue / "Phone.png"
+    landscape = Image.new("RGB", (2000, 1000), "green")  # po EXIF orientaci 6 má být na výšku
+    exif = landscape.getexif()
+    exif[0x0112] = 6
+    landscape.save(queue_file, exif=exif.tobytes())
+
+    assert sr.run_solo_mode(interactive=False) == {"ok": 1, "failed": 0}
+    assert captured["size"] == (1000, 2000)
 
 
 def test_archive_queue_file_flattens_subfolders(tmp_path, monkeypatch):
@@ -470,3 +553,51 @@ def test_record_listing_state_ignores_missing_sku_or_id(tmp_path, monkeypatch):
     sr._record_listing_state(None, 123, "draft")
     sr._record_listing_state("SP-2-S", None, "draft")
     assert not (tmp_path / "d" / "listing_registry.json").exists()
+
+
+# --- S-7: výrobní velikosti podle configu, orientace (B-5) ---
+
+def test_print_sizes_for_follows_orientation():
+    assert sr.print_sizes_for((1536, 2048)) is sr.PORTRAIT_SIZES
+    assert sr.print_sizes_for((2048, 1536)) is sr.LANDSCAPE_SIZES
+    assert sr.print_sizes_for((1536, 1536)) is sr.SQUARE_SIZES
+    assert sr.print_sizes_for((1536, 1600)) is sr.SQUARE_SIZES  # tolerance ±10 %
+
+
+def test_print_sizes_for_filters_by_config(monkeypatch):
+    monkeypatch.setattr(sr, "_ensure_project_config", lambda: {"image": {"print_sizes": ["12x12", "16x20", "blbost"]}})
+    filtered = sr.print_sizes_for((1536, 2048))  # portrét: 15x20, 16x20, 12x18, 11x14, 12x12
+    assert [s["name"].split("-")[0] for s in filtered] == ["16x20", "12x12"]
+
+    monkeypatch.setattr(sr, "_ensure_project_config", lambda: {"image": {"print_sizes": ["999x999"]}})
+    assert sr.print_sizes_for((1536, 2048)) is sr.PORTRAIT_SIZES  # prázdný filtr = výchozí sada
+
+    monkeypatch.setattr(sr, "_ensure_project_config", lambda: {})
+    assert sr.print_sizes_for((1536, 2048)) is sr.PORTRAIT_SIZES
+
+
+# --- B-6: rozlišení generování z config.json ---
+
+def test_generate_image_uses_config_size(tmp_path, monkeypatch):
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 6), "red").save(buf, "PNG")
+
+    captured = {}
+
+    class _Resp:
+        status_code = 200
+        content = buf.getvalue()
+        text = ""
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        captured["params"] = params
+        return _Resp()
+
+    monkeypatch.setenv("POLLINATIONS_API_KEY", "test-key")
+    monkeypatch.setattr(sr, "_ensure_project_config", lambda: {"image": {"width": 2048, "height": 2732}})
+    monkeypatch.setattr(sr.requests, "get", fake_get)
+    img = sr.generate_image("theme")
+    assert img is not None and img.size == (4, 6)
+    assert captured["params"]["width"] == 2048 and captured["params"]["height"] == 2732

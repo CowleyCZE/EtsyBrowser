@@ -127,6 +127,8 @@ def _publish_preview(kind: str, path: Path, meta: Dict[str, Any]) -> Dict[str, A
         issues.append("Chybí tagy (SEO) — doplň je ve formuláři níže.")
     if not isinstance(price, (int, float)) or price < 0.2:
         issues.append("Chybí platná cena (min. 0.20 EUR).")
+    if meta.get("seo_generated") is False and not str(meta.get("description_generated", "")).strip():
+        issues.append("Neúplné SEO: chybí popis produktu — doplň ho ve formuláři níže.")
     if not images:
         issues.append("Produkt nemá žádné mockup obrázky (02_Marketing_Assets).")
     if kind == "bundle" and not download_url:

@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from PIL import ImageOps
+
 from . import core
 
 MAX_UPLOAD_BYTES = 80 * 1024 * 1024
@@ -250,6 +252,57 @@ def queue_files() -> List[Dict[str, Any]]:
                 items.append({"name": str(rel), "mb": round(path.stat().st_size / 1048576, 2),
                               "topic": topics.get(rel.as_posix(), "")})
     return items
+
+
+def queue_thumbnail(name: str, max_side: int = 96) -> Optional[bytes]:
+    """Miniatura souboru ze vstupní fronty jako JPEG bytes (None, když soubor neexistuje)."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    base = core.TO_EDIT_DIR.resolve()
+    target = (base / str(name or "").replace("\\", "/")).resolve()
+    if base not in target.parents or not target.is_file():
+        return None
+    try:
+        with Image.open(target) as img:
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            buf = BytesIO()
+            img.convert("RGB").save(buf, "JPEG", quality=80)
+            return buf.getvalue()
+    except Exception:
+        return None
+
+
+def queue_delete(name: str) -> Tuple[bool, str]:
+    """Smaže jeden soubor ze vstupní fronty (i z podsložek Batch_*) a jeho téma. Vrací (ok, zpráva)."""
+    base = core.TO_EDIT_DIR.resolve()
+    target = (base / str(name or "").replace("\\", "/")).resolve()
+    if base not in target.parents or not target.is_file():
+        return False, "Soubor ve frontě nenalezen."
+    rel = target.relative_to(base).as_posix()
+    try:
+        target.unlink()
+    except OSError as exc:
+        return False, f"Soubor se nepodařilo smazat: {exc}"
+    topics = load_topics()
+    if rel in topics:
+        topics.pop(rel, None)
+        target_topics = topics_path()
+        try:
+            tmp = target_topics.with_name(target_topics.name + ".tmp")
+            tmp.write_text(json.dumps(topics, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(target_topics)
+        except OSError:
+            pass
+    parent = target.parent
+    if parent != base and parent.name.startswith("Batch_"):
+        try:
+            parent.rmdir()  # selže, když v podsložce ještě něco je (v pořádku)
+        except OSError:
+            pass
+    return True, rel
 
 
 def prompts_summary() -> Optional[str]:

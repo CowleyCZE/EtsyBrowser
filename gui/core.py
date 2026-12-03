@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -28,6 +29,58 @@ WAREHOUSE_DIR = PROJECT_ROOT / "automation" / "02_Warehouse"
 SINGLES_DIR = WAREHOUSE_DIR / "Singles"
 BUNDLES_DIR = WAREHOUSE_DIR / "Bundles"
 TO_EDIT_DIR = PROJECT_ROOT / "automation" / "00_Input_Queue" / "_To_Edit"
+ARCHIVE_DIR = PROJECT_ROOT / "automation" / "03_Archive"
+
+# (klíč v config.json → paths, popisek ve formuláři Nastavení)
+PATH_FIELDS = [
+    ("input_queue", "Vstupní fronta (uvnitř se použije podsložka _To_Edit)"),
+    ("warehouse", "Sklad produktů (uvnitř Singles/ a Bundles/)"),
+    ("archive", "Archiv zpracovaných obrázků"),
+]
+
+
+def _resolve_project_path(value: str) -> Path:
+    p = Path(str(value)).expanduser()
+    return p if p.is_absolute() else PROJECT_ROOT / p
+
+
+def apply_paths(cfg: Dict[str, Any]) -> List[str]:
+    """Nastaví pracovní složky z config.json → paths (GUI i pipeline). Vrací chyby."""
+    global WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, TO_EDIT_DIR, ARCHIVE_DIR
+    paths = cfg.get("paths") or {}
+    errors: List[str] = []
+    for key, _label in PATH_FIELDS:
+        raw = str(paths.get(key, "") or "").strip()
+        if raw and not Path(raw).expanduser().is_absolute() and raw.startswith(".."):
+            errors.append(f"Složka ({key}): cesta nesmí mířit mimo projekt.")
+    if errors:
+        return errors
+    if paths.get("warehouse"):
+        WAREHOUSE_DIR = _resolve_project_path(paths["warehouse"])
+        SINGLES_DIR = WAREHOUSE_DIR / "Singles"
+        BUNDLES_DIR = WAREHOUSE_DIR / "Bundles"
+    if paths.get("input_queue"):
+        TO_EDIT_DIR = _resolve_project_path(paths["input_queue"]) / "_To_Edit"
+    if paths.get("archive"):
+        ARCHIVE_DIR = _resolve_project_path(paths["archive"])
+    try:
+        from automation import super_robot as sr
+        sr.apply_paths(paths)
+    except Exception:  # noqa: BLE001 - pipeline nemusí být importovatelná (např. chybějící závislosti)
+        pass
+    from . import products
+    products.KINDS["single"] = ("Single", SINGLES_DIR)
+    products.KINDS["bundle"] = ("Bundle", BUNDLES_DIR)
+    return []
+
+
+def default_paths() -> Dict[str, str]:
+    """Výchozí (relativní) cesty pro zobrazení ve formuláři Nastavení."""
+    return {
+        "input_queue": "automation/00_Input_Queue",
+        "warehouse": "automation/02_Warehouse",
+        "archive": "automation/03_Archive",
+    }
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg")
 
@@ -151,10 +204,19 @@ def settings_view() -> Dict[str, Any]:
                 "is_set": bool(value),
             }
         )
+    configured = cfg.get("paths") or {}
+    defaults = default_paths()
+    paths = [{"name": key, "label": label, "value": configured.get(key, defaults[key])}
+             for key, label in PATH_FIELDS]
+    image_cfg = cfg.get("image") if isinstance(cfg.get("image"), dict) else {}
+    raw_sizes = image_cfg.get("print_sizes")
+    print_sizes = ", ".join(str(x) for x in raw_sizes) if isinstance(raw_sizes, list) else ""
     return {
         "fields": fields,
         "prices": cfg.get("prices", {}),
         "groq": cfg.get("groq", {}),
+        "paths": paths,
+        "print_sizes": print_sizes,
         "cfg": cfg,
     }
 
@@ -225,7 +287,38 @@ def apply_settings(form) -> List[str]:
         groq["timeout"] = groq_timeout
     if groq_retries is not None:
         groq["max_retries"] = groq_retries
+    print_sizes_raw = str(form.get("print_sizes", "")).strip()
+    print_sizes = [token.strip() for token in re.split(r"[,;\s]+", print_sizes_raw) if token.strip()]
+    for token in print_sizes:
+        if not re.fullmatch(r"\d+x\d+", token):
+            errors.append(f"Tiskové velikosti: '{token}' nemá tvar např. 12x12.")
+
+    paths = {}
+    for key, label in PATH_FIELDS:
+        raw = str(form.get(f"path__{key}", "")).strip()
+        if not raw:
+            continue
+        if raw.startswith(".."):
+            errors.append(f"{label}: cesta nesmí mířit mimo projekt.")
+            continue
+        paths[key] = raw
+    if errors:
+        return errors
+    if paths:
+        cfg["paths"] = paths
+    else:
+        cfg.pop("paths", None)
+    if print_sizes:
+        image_cfg = cfg.setdefault("image", {})
+        image_cfg["print_sizes"] = print_sizes
+    elif isinstance(cfg.get("image"), dict):
+        cfg["image"].pop("print_sizes", None)
+        if not cfg["image"]:
+            cfg.pop("image", None)
     write_config(cfg)
+    apply_errors = apply_paths(cfg)
+    if apply_errors:
+        return apply_errors
 
     updates: Dict[str, Dict[str, str]] = {"env": {}, "oauth": {}}
     for file_key, key, _label, secret in ENV_FIELDS:

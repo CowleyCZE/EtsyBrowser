@@ -2,6 +2,8 @@ import logging
 import os
 import time
 import random
+from pathlib import Path
+
 import requests
 import urllib.parse
 import json
@@ -15,9 +17,6 @@ import io
 import numpy as np
 from dotenv import load_dotenv
 
-import http.server
-import socketserver
-import webbrowser
 import zipfile
 import contextlib
 import tempfile
@@ -85,6 +84,29 @@ GROQ_TIMEOUT = 60.0
 GROQ_MAX_RETRIES = 3
 
 
+def apply_paths(paths_cfg) -> None:
+    """Nastaví pracovní složky z config.json → paths (prázdné/chybějící klíče ponechají výchozí).
+
+    Klíče: input_queue (uvnitř vznikne _To_Edit), warehouse (uvnitř Singles/ a Bundles/), archive.
+    Relativní cesty se řeší k PROJECT_ROOT.
+    """
+    global INPUT_QUEUE_DIR, TO_EDIT_DIR, WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, ARCHIVE_ROOT_DIR
+
+    def resolve(value):
+        p = Path(str(value)).expanduser()
+        return p if p.is_absolute() else PROJECT_ROOT / p
+
+    if paths_cfg.get("input_queue"):
+        INPUT_QUEUE_DIR = str(resolve(paths_cfg["input_queue"]))
+        TO_EDIT_DIR = os.path.join(INPUT_QUEUE_DIR, "_To_Edit")
+    if paths_cfg.get("warehouse"):
+        WAREHOUSE_DIR = str(resolve(paths_cfg["warehouse"]))
+        SINGLES_DIR = os.path.join(WAREHOUSE_DIR, "Singles")
+        BUNDLES_DIR = os.path.join(WAREHOUSE_DIR, "Bundles")
+    if paths_cfg.get("archive"):
+        ARCHIVE_ROOT_DIR = str(resolve(paths_cfg["archive"]))
+
+
 def _apply_project_config() -> None:
     """Nacte config.json a z nej ceny a Groq nastaveni (volano lazne nebo z reload_config)."""
     global _PROJECT_CONFIG, DEFAULT_PRICE_SINGLE, DEFAULT_PRICE_BUNDLE
@@ -97,6 +119,7 @@ def _apply_project_config() -> None:
     GROQ_MODEL = _GROQ_CONFIG.get("model", "openai/gpt-oss-120b")
     GROQ_TIMEOUT = float(_GROQ_CONFIG.get("timeout", 60))
     GROQ_MAX_RETRIES = int(_GROQ_CONFIG.get("max_retries", 3))
+    apply_paths(_PROJECT_CONFIG.get("paths") or {})
 
 
 def _ensure_project_config() -> dict:
@@ -450,13 +473,36 @@ SQUARE_SIZES = [_size(s) for s in ("12x12-3600x3600", "16x16-4800x4800", "20x20-
 PRINT_SIZES = PORTRAIT_SIZES  # zpětná kompatibilita (výchozí sada)
 
 
+def _configured_size_tokens():
+    """Tokeny velikostí z config.json -> "image": {"print_sizes": ["12x12", ...]}. None = výchozí sada."""
+    cfg = _ensure_project_config().get("image", {})
+    cfg = cfg if isinstance(cfg, dict) else {}
+    raw = cfg.get("print_sizes")
+    if not isinstance(raw, list):
+        return None
+    tokens = {str(item).strip() for item in raw if str(item).strip()}
+    return tokens or None
+
+
 def print_sizes_for(size):
-    """Vrátí sadu tiskových velikostí podle poměru stran zdroje (šířka, výška)."""
+    """Vrátí sadu tiskových velikostí podle poměru stran zdroje (šířka, výška).
+
+    Config.json -> "image": {"print_sizes": ["12x12", "16x20", ...]} omezí výrobu jen na vybrané
+    velikosti (token = část názvu před pomlčkou, např. "15x20" z "15x20-4500x6000"). Neznámé tokeny
+    se ignorují; pokud by filtr nechal sadu prázdnou, použije se výchozí sada.
+    """
     w, h = size
     aspect = w / h if h else 1.0
     if 0.9 <= aspect <= 1.1:
-        return SQUARE_SIZES
-    return LANDSCAPE_SIZES if aspect > 1 else PORTRAIT_SIZES
+        sizes = SQUARE_SIZES
+    else:
+        sizes = LANDSCAPE_SIZES if aspect > 1 else PORTRAIT_SIZES
+    tokens = _configured_size_tokens()
+    if tokens:
+        filtered = [s for s in sizes if s["name"].split("-")[0] in tokens]
+        if filtered:
+            return filtered
+    return sizes
 
 
 def _all_size_tokens():
@@ -642,7 +688,8 @@ def process_high_quality_print(source_img, output_folder, base_name):
     Při chybě binárky, GPU nebo timeoutu se bezpečně vrátí na stávající metodu (Lanczos + DETAIL).
     """
     emit("super_robot", logging.INFO, f"   ⚙️  Extrémní upscaling a vylepšení detailů: {base_name}")
-    
+    warnings = []
+
     if source_img.mode != "RGB":
         source_img = source_img.convert("RGB")
 
@@ -710,6 +757,13 @@ def process_high_quality_print(source_img, output_folder, base_name):
             new_w = target_w
             new_h = int(new_w / src_aspect)
             
+        # S-7: varování, když ořez na cílový formát zahodí výraznou část obrazu
+        crop_loss = 1.0 - (target_w * target_h) / float(new_w * new_h)
+        if crop_loss > 0.30:
+            warning = f"{size_label}: ořez zahodí ~{round(crop_loss * 100)} % obrazu (poměr stran zdroje neodpovídá formátu)."
+            warnings.append(warning)
+            emit("super_robot", logging.WARNING, f"   ⚠️ {base_name}: {warning}")
+
         # 2. Resampling: LANCZOS na cílovou velikost
         img_resized = proc_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
         
@@ -727,6 +781,8 @@ def process_high_quality_print(source_img, output_folder, base_name):
         
         out_path = os.path.join(output_folder, f"{base_name}-{size_label}.jpg")
         img_final.save(out_path, "JPEG", quality=95, dpi=(300, 300), subsampling=0)
+
+    return warnings
 
 # --- 3. LOGIKA AGENTA ---
 
@@ -1063,8 +1119,17 @@ def generate_seo_text(client, trend_data, output_folder):
     if keywords:
         extra += f"Real high-performing keywords from competing Etsy listings (use the relevant ones in title and tags): {keywords}\n"
     prompt = f"""Write Etsy Listing Info for: {trend_data['bundle_theme']} (visual style: {trend_data.get('visual_style', '')})\n{extra}Output Structure:\nTITLE: (SEO friendly, plain text, max 140 characters, no emojis)\nDESCRIPTION: (Sales copy, plain text, 150-300 words, mention instant digital download and the included print sizes; do NOT mention AI)\nTAGS: (13 tags comma separated, each max 20 characters)\n"""
+    content = ""
+    for attempt in (1, 2):
+        try:
+            content = groq_complete(client, prompt)
+            break
+        except Exception as e:  # noqa: BLE001 - SEO nesmí shodit celý bundle
+            emit("super_robot", logging.WARNING, f"   ⚠️ Pokus {attempt}/2 SEO generování selhal: {e}")
+    if not content:
+        emit("super_robot", logging.ERROR, "   ⚠️ SEO generování jako celek selhalo (vyčerpány 2 pokusy).")
+        return None
     try:
-        content = groq_complete(client, prompt)
         with open(os.path.join(output_folder, "BUNDLE_INFO.txt"), "w", encoding="utf-8") as f:
             f.write(content)
         seo = parse_seo_text(content)
@@ -1072,7 +1137,7 @@ def generate_seo_text(client, trend_data, output_folder):
             return seo
         return None
     except Exception as e:
-        emit("super_robot", logging.ERROR, f"   ⚠️ SEO generování jako celek selhalo: {e}")
+        emit("super_robot", logging.ERROR, f"   ⚠️ Zpracování SEO odpovědi selhalo: {e}")
         return None
 
 
@@ -1415,10 +1480,20 @@ def _bundle_price(trend):
     return round(price, 2) if price and price > 0 else DEFAULT_PRICE_BUNDLE
 
 
+def _theme_tags(theme, keywords):
+    """Záložní tagy z tématu bundlu a klíčových slov průzkumu (bez Groq)."""
+    words = []
+    for word in re.split(r"[^\w]+", (theme or "").lower(), flags=re.UNICODE):
+        if len(word) >= 4 and word not in words:
+            words.append(word)
+    return mr.merge_tags([], words + list(keywords or []))
+
+
 def _bundle_seo(client, trend, image_count, metadata_dir):
     """SEO bundlu: texty dodané průzkumem se použijí; chybějící části doplní Groq (s počtem obrazů a reálnými klíčovými slovy).
 
     Když průzkum obsahuje kompletní titulek, popis i tagy, Groq se vůbec nevolá (bundle lze vytvořit i bez GROQ_API_KEY).
+    Když selže i Groq, doplní se tagy z tématu a minimální popis; výsledek je označen seo_generated=False (blokuje publikaci).
     """
     given = trend.get("seo") or {}
     title, description, tags = given.get("title", ""), given.get("description", ""), list(given.get("tags") or [])
@@ -1426,7 +1501,17 @@ def _bundle_seo(client, trend, image_count, metadata_dir):
     if client and not (title and description and len(tags) >= 10):
         generated = generate_seo_text(client, dict(trend, recommended_image_count=image_count), metadata_dir) or {}
     tags = mr.merge_tags(tags or generated.get("tags") or [], trend.get("keywords") or [])
-    return {"title": title or generated.get("title", ""), "description": description or generated.get("description", ""), "tags": tags}
+    title = title or generated.get("title", "")
+    description = description or generated.get("description", "")
+    seo_generated = bool(title and description and len(tags) >= 3)
+    if not seo_generated:
+        if len(tags) < 13:
+            tags = mr.merge_tags(tags, _theme_tags(trend.get("bundle_theme"), trend.get("keywords")))
+        if not description:
+            description = (f"{trend.get('bundle_theme', 'Wall art')} printable wall art set of {image_count}. "
+                           "Instant digital download, high resolution files for printing at home.")
+        emit("super_robot", logging.WARNING, "   ⚠️ Neúplné SEO: chybí texty z průzkumu i od Groq. Doplň titulek, popis a tagy před publikací.")
+    return {"title": title, "description": description, "tags": tags, "seo_generated": seo_generated}
 
 
 def _research_summary(trend):
@@ -1469,6 +1554,7 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
         os.rename(old_print, print_dir)
 
     images = []
+    print_warnings = []
     try:
         emit("super_robot", logging.INFO, f"\n🖼️  Začínám produkci {total} Art Printů do: {bundle_dir}")
         for i, prompt in enumerate(prompts, 1):
@@ -1484,7 +1570,7 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
             images.append(img)
             art_print_dir = os.path.join(print_dir, art_name)
             os.makedirs(art_print_dir, exist_ok=True)
-            process_high_quality_print(img, art_print_dir, art_name)
+            print_warnings.extend(process_high_quality_print(img, art_print_dir, art_name) or [])
 
         if not images:
             emit("super_robot", logging.ERROR, "❌ Nepodařilo se vygenerovat žádný obrázek (zkontroluj POLLINATIONS_API_KEY a připojení) - bundle nebude dokončen.")
@@ -1496,6 +1582,7 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
         if incomplete:
             warnings.append(f"Bundle je neúplný: vygenerováno {len(images)} z {total} obrazů.")
             emit("super_robot", logging.WARNING, f"⚠️ {warnings[-1]}")
+        warnings.extend(print_warnings)  # S-7: varování o ořezu formátů
 
         check_cancel()
         step(0.65, "Tvorba mockupů")
@@ -1516,6 +1603,9 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
             price=_bundle_price(trend),
             description=seo.get("description", ""),
         )
+        listing_data["seo_generated"] = bool(seo.get("seo_generated", True))
+        if not listing_data["seo_generated"]:
+            warnings.append("Neúplné SEO (Groq selhal) — doplň titulek, popis a tagy před publikací.")
         summary = _research_summary(trend)
         if summary:
             listing_data["research"] = summary
@@ -2103,7 +2193,14 @@ def run_solo_mode(interactive=True):
 
     for file_index, filename in enumerate(files):
         check_cancel()
-        report(100 * file_index / len(files), f"Zpracovávám {filename} ({file_index + 1}/{len(files)})")
+        file_span = 100.0 / len(files)
+        file_base = 100.0 * file_index / len(files)
+
+        def report_step(fraction, message):
+            # S-8: dílčí kroky uvnitř jednoho souboru (tisky, mockupy, metadata)
+            report(file_base + file_span * fraction, f"{filename} ({file_index + 1}/{len(files)}): {message}")
+
+        report_step(0.0, "otevírám soubor")
         emit("super_robot", logging.INFO, f"\n--- Zpracovávám: {filename} ---")
         file_path = os.path.join(SOLO_INPUT_DIR, filename)
         base_name = os.path.splitext(os.path.basename(filename))[0]
@@ -2126,14 +2223,17 @@ def run_solo_mode(interactive=True):
                 
                 # 3. HQ Printy do 01_Print_Files
                 print_dir = os.path.join(product_dir, "01_Print_Files")
-                process_high_quality_print(img, print_dir, sku)
+                report_step(0.2, "tiskové soubory")
+                crop_warnings = process_high_quality_print(img, print_dir, sku) or []
                 
                 # 4. Mockupy do 02_Marketing_Assets (8 mockupů pro Etsy listing)
                 marketing_dir = os.path.join(product_dir, "02_Marketing_Assets")
+                report_step(0.5, "mockupy")
                 emit("super_robot", logging.INFO, f"   🎨 Generuji {len(SINGLE_MOCKUP_NAMES)} mockupů...")
                 _done, failed_mockups = make_mockups([img], SINGLE_MOCKUP_NAMES, marketing_dir)
                 
                 # 5. Metadata do 03_Metadata
+                report_step(0.8, "metadata a SEO")
                 metadata_dir = os.path.join(product_dir, "03_Metadata")
                 seo = {}
                 if client:
@@ -2149,13 +2249,15 @@ def run_solo_mode(interactive=True):
                     description=seo.get("description", ""),
                 )
                 listing_data["seo_generated"] = bool(seo)
+                warnings = []
+                if failed_mockups:
+                    warnings.append("Nevznikly mockupy: " + ", ".join(failed_mockups))
+                warnings.extend(crop_warnings)  # S-7: varování o ořezu formátů
+                if warnings:
+                    listing_data["warnings"] = warnings
                 with open(os.path.join(metadata_dir, "listing_data.json"), "w", encoding="utf-8") as f:
                     json.dump(listing_data, f, indent=2, ensure_ascii=False)
-                
-                if failed_mockups:
-                    listing_data["warnings"] = ["Nevznikly mockupy: " + ", ".join(failed_mockups)]
-                    with open(os.path.join(metadata_dir, "listing_data.json"), "w", encoding="utf-8") as f:
-                        json.dump(listing_data, f, indent=2, ensure_ascii=False)
+                report_step(1.0, "hotovo")
                 emit("super_robot", logging.INFO, f"   ✅ Single {sku} vytvořen!")
 
         except Exception as e:
@@ -2366,73 +2468,6 @@ def run_list_mode():
         result["failed"] += 1
     return result
 
-def run_config_server():
-    """Spustí lokální HTTP server pro konfiguraci"""
-    os.chdir(SCRIPT_DIR)  # Zajistí, že server vidí soubory ve složce skriptu
-    PORT = 8000
-    
-    class ConfigHandler(http.server.SimpleHTTPRequestHandler):
-        def do_GET(self):
-            # Pokud je požadavek na root, zkus najít mereni.html v aktuálním adresáři
-            if self.path == '/':
-                self.path = '/mereni.html'
-            return super().do_GET()
-
-        def do_POST(self):
-            if self.path == '/save_config':
-                content_length = int(self.headers['Content-Length'])
-                post_data = self.rfile.read(content_length)
-                try:
-                    data = json.loads(post_data.decode('utf-8'))
-                    filename = data.get('filename')
-                    corners = data.get('corners')
-                    
-                    if not filename or not corners:
-                        raise ValueError("Chybí filename nebo corners")
-
-                    # Najdi a aktualizuj šablonu
-                    template = find_template_config(filename)
-                    updated = template is not None
-                    if updated:
-                        template['corners'] = corners
-                    
-                    if updated:
-                        save_templates(_ensure_templates())
-                        self.send_response(200)
-                        self.send_header('Content-type', 'application/json')
-                        self.end_headers()
-                        self.wfile.write(json.dumps({'status': 'ok', 'message': f'Uloženo pro {filename}'}).encode('utf-8'))
-                        emit("super_robot", logging.INFO, f"   💾 Uložena konfigurace pro: {filename}")
-                    else:
-                        self.send_response(404)
-                        self.send_header('Content-type', 'application/json')
-                        self.end_headers()
-                        self.wfile.write(json.dumps({'status': 'error', 'message': 'Šablona nenalezena'}).encode('utf-8'))
-                
-                except Exception as e:
-                    self.send_response(500)
-                    self.send_header('Content-type', 'application/json')
-                    self.end_headers()
-                    self.wfile.write(json.dumps({'status': 'error', 'message': str(e)}).encode('utf-8'))
-            else:
-                self.send_response(404)
-                self.end_headers()
-
-    emit("super_robot", logging.INFO, f"\n🌐 SPUŠTĚNÍ KALIBRAČNÍHO SERVERU")
-    emit("super_robot", logging.INFO, f"Otevírám prohlížeč na http://localhost:{PORT}/mereni.html")
-    emit("super_robot", logging.INFO, "Pro ukončení stiskni Ctrl+C v terminálu.")
-    
-    # Auto-open browser
-    webbrowser.open(f"http://localhost:{PORT}/mereni.html")
-
-    
-    with socketserver.TCPServer(("", PORT), ConfigHandler) as httpd:
-        emit("super_robot", logging.INFO, f"Běžím na portu {PORT}...")
-        try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            emit("super_robot", logging.INFO, "\n🛑 Server ukončen.")
-
 def archive_old_files():
     """Přesune zpracované soubory z _To_Edit do 03_Archive/YYYY_MM"""
     # Cílová složka archivu dle pravidla.md: 03_Archive/YYYY_MM
@@ -2488,7 +2523,6 @@ def main():
         emit("super_robot", logging.INFO, "3. Generovat ze seznamu (prompts.json -> Art -> Mockups)")
         emit("super_robot", logging.INFO, "4. Procházet složky a tvořit mockupy (Browser Mode)")
         emit("super_robot", logging.INFO, "5. Testování mockup (jeden obrázek + výběr šablony)")
-        emit("super_robot", logging.INFO, "6. Spustit Kalibrační Server (mereni.html)")
         emit("super_robot", logging.INFO, "7. Archivovat staré soubory (v _To_Edit)")
         emit("super_robot", logging.INFO, "q. Ukončit")
         emit("super_robot", logging.INFO, "-" * 40)
@@ -2505,8 +2539,6 @@ def main():
             browse_and_create_mockup()
         elif choice == '5':
             run_mockup_test_mode()
-        elif choice == '6':
-            run_config_server()
         elif choice == '7':
             archive_old_files()
         elif choice == 'q':

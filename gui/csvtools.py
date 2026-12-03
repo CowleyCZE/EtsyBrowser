@@ -127,6 +127,54 @@ def write_rows(columns: List[str], rows: List[Dict[str, str]]) -> None:
     tmp.replace(CSV_PATH)
 
 
+def generate_from_warehouse() -> Tuple[int, List[str]]:
+    """Vytvoří products.csv ze skladu produktů (listing_data.json + mockupy).
+
+    Přeskakuje produkty už nahrané na Etsy (mají etsy.listing_id) a produkty bez listing_data.json.
+    Vrací (počet zapsaných produktů, chyby). Extra sloupce existujícího souboru (např. digital_files) zůstanou.
+    """
+    from . import products as products_mod
+
+    errors: List[str] = []
+    _, existing = read_rows()
+    columns = EDIT_KEYS + extra_columns(read_rows()[0])
+    rows: List[Dict[str, str]] = []
+    for kind_key, (_, base) in products_mod.KINDS.items():
+        if not base.is_dir():
+            continue
+        for folder in sorted(base.iterdir()):
+            if not folder.is_dir():
+                continue
+            meta = products_mod._read_meta(folder)
+            if not meta:
+                continue
+            if (meta.get("etsy") or {}).get("listing_id"):
+                continue
+            title = str(meta.get("title", "")).strip()
+            if not title:
+                errors.append(f"{folder.name}: chybí titulek v listing_data.json.")
+                continue
+            images = [str(folder / "02_Marketing_Assets" / name) for name in products_mod._marketing_images(folder)]
+            row = {c: "" for c in columns}
+            row.update({
+                "title": title[:products_mod.TITLE_MAX],
+                "description": str(meta.get("description_generated", "")),
+                "price": str((meta.get("pricing") or {}).get("amount", "") or ""),
+                "tags": ", ".join(str(t) for t in (meta.get("seo_tags") or [])),
+                "image_paths": ";".join(images),
+            })
+            rows.append(row)
+            if len(rows) >= MAX_ROWS:
+                errors.append(f"Limit {MAX_ROWS} produktů — zbytek skladu byl přeskočen.")
+                break
+        if len(rows) >= MAX_ROWS:
+            break
+    if errors and not rows:
+        return 0, errors
+    write_rows(columns, rows)
+    return len(rows), errors
+
+
 def selectors_status() -> Dict[str, Any]:
     """Kolik selektorů v src/selectors.json je vyplněných (prázdné se nahradí výchozími)."""
     try:

@@ -22,6 +22,8 @@ if str(core.PROJECT_ROOT) not in sys.path:  # i při spuštění přes `uvicorn 
     sys.path.insert(0, str(core.PROJECT_ROOT))
 from src import jobs  # noqa: E402
 
+core.apply_paths(core.read_config())  # vlastní složky z config.json už při startu GUI
+
 BASE_DIR = Path(__file__).resolve().parent
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
@@ -240,6 +242,23 @@ async def generate_upload(request: Request):
     return redirect("/generate", text, "ok" if saved and not errors else "warn")
 
 
+@app.get("/generate/queue/thumb", response_class=Response)
+def generate_queue_thumb(name: str):
+    data = tasks.queue_thumbnail(name)
+    if data is None:
+        return PlainTextResponse("Miniatura nenalezena.", status_code=404)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/generate/queue/delete")
+async def generate_queue_delete(request: Request):
+    form = await request.form()
+    ok, message = tasks.queue_delete(str(form.get("name", "")))
+    if not ok:
+        return redirect("/generate", message, "bad")
+    return redirect("/generate", f"Soubor „{message}“ byl odebrán z fronty.")
+
+
 @app.post("/generate/solo")
 async def generate_solo(request: Request):
     form = await request.form()
@@ -284,9 +303,11 @@ def mockups_page(request: Request, template: str = ""):
     items = mockups.list_templates()
     selected = next((t for t in items if t["name"] == template), None)
     art, label = mockups.art_path()
+    product_items = [p for p in products.list_products() if p["thumb"]]
     return render(request, "mockups.html", items=items, selected=selected,
                   art_label=label if art else None, art_version=mockups.art_version(),
-                  has_uploaded=(mockups.PREVIEW_DIR / mockups.ART_NAME).is_file())
+                  has_uploaded=(mockups.PREVIEW_DIR / mockups.ART_NAME).is_file(),
+                  queue_files=tasks.queue_files(), product_items=product_items)
 
 
 @app.get("/mockups/template/{name}")
@@ -341,6 +362,38 @@ async def mockup_art_clear(request: Request):
     form = await request.form()
     mockups.clear_art()
     return redirect(_mockups_back(str(form.get("template", ""))), "Nahraný obrázek byl odebrán.")
+
+
+# --- GUI-8: obrázek z fronty nebo ze skladu, uložení mockupu k produktu ---
+@app.post("/mockups/art/queue")
+async def mockup_art_from_queue(request: Request):
+    form = await request.form()
+    template = str(form.get("template", ""))
+    ok, message = mockups.use_art_from_queue(str(form.get("name", "")))
+    if not ok:
+        return redirect(_mockups_back(template), message, "bad")
+    return redirect(_mockups_back(template), f"Obrázek z fronty „{message}“ je připraven pro náhledy.")
+
+
+@app.post("/mockups/art/product")
+async def mockup_art_from_product(request: Request):
+    form = await request.form()
+    template = str(form.get("template", ""))
+    ok, message = mockups.use_art_from_product(str(form.get("kind", "")), str(form.get("folder", "")),
+                                               str(form.get("name", "")))
+    if not ok:
+        return redirect(_mockups_back(template), message, "bad")
+    return redirect(_mockups_back(template), f"Obrázek produktu „{message}“ je připraven pro náhledy.")
+
+
+@app.post("/mockups/save-to-product")
+async def mockup_save_to_product(request: Request):
+    form = await request.form()
+    template = str(form.get("template", ""))
+    ok, message = mockups.save_mockup_to_product(str(form.get("kind", "")), str(form.get("folder", "")), template)
+    if not ok:
+        return redirect(_mockups_back(template), message, "bad")
+    return redirect(_mockups_back(template), f"Mockup uložen k produktu jako {message}.")
 
 
 # --- GUI-9: Editor šablon ---
@@ -427,6 +480,16 @@ async def uploader_csv_save(request: Request):
         return _uploader_page(request, columns, rows, errors, status_code=400)
     csvtools.write_rows(columns, rows)
     return redirect("/uploader", f"Soubor products.csv byl uložen ({len(rows)} produktů).")
+
+
+@app.post("/uploader/csv/generate")
+def uploader_csv_generate():
+    count, errors = csvtools.generate_from_warehouse()
+    if not count:
+        return redirect("/uploader", "Ve skladu nejsou žádné produkty k exportu (" + " ".join(errors[:2]) + ").", "warn")
+    note = " Upozornění: " + " ".join(errors[:2]) if errors else ""
+    return redirect("/uploader", f"products.csv byl vygenerován ze skladu ({count} produktů).{note}",
+                    "warn" if errors else "ok")
 
 
 @app.post("/uploader/run")

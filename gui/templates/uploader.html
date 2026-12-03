@@ -27,6 +27,10 @@
 
 <div class="card">
   <h2>Produkty v <code>products.csv</code></h2>
+  <form method="post" action="/uploader/csv/generate" class="inline-form">
+    <button class="btn" type="submit">Vygenerovat ze skladu produktů</button>
+    <span class="muted">Přepíše tabulku níže produkty z 02_Warehouse (bez těch už nahraných na Etsy).</span>
+  </form>
   {% for e in errors %}<div class="flash bad">{{ e }}</div>{% endfor %}
   {% if warnings %}
   <div class="flash warn"><strong>Upozornění</strong> (neblokují uložení, ale upload obrázek nenajde):<br>
