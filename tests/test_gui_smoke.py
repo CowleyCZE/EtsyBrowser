@@ -283,6 +283,32 @@ def test_queue_thumbnails_and_dropzone(client, tmp_path, monkeypatch):
     assert client.get("/generate/queue/thumbnail", params={"name": "neexistuje.png"}).status_code == 404
 
 
+def test_queue_delete_removes_file_topic_and_empty_batch_dir(client, tmp_path, monkeypatch):
+    """S-9: tlačítko Odebrat maže soubor fronty, jeho téma i prázdnou složku Batch_*."""
+    from PIL import Image
+
+    from gui import tasks
+
+    queue_dir = tmp_path / "queue"
+    (queue_dir / "Batch_1").mkdir(parents=True)
+    monkeypatch.setattr(core, "TO_EDIT_DIR", queue_dir)
+    Image.new("RGB", (300, 300), "red").save(queue_dir / "Batch_1" / "b.png")
+    topics = tmp_path / "topics.json"
+    topics.write_text(json.dumps({"Batch_1/b.png": "les"}), encoding="utf-8")
+    monkeypatch.setattr(tasks, "topics_path", lambda: topics)
+
+    assert client.get("/generate").text.count("Odebrat") >= 1
+
+    response = client.post("/generate/queue/delete", data={"name": "Batch_1/b.png"}, follow_redirects=False)
+    assert response.status_code == 303
+    assert not (queue_dir / "Batch_1" / "b.png").exists()
+    assert not (queue_dir / "Batch_1").exists()  # prázdná složka Batch_* se uklidí
+    assert json.loads(topics.read_text()) == {}
+
+    assert client.post("/generate/queue/delete", data={"name": "../../x.png"}, follow_redirects=False).status_code == 404
+    assert client.post("/generate/queue/delete", data={"name": "neexistuje.png"}, follow_redirects=False).status_code == 404
+
+
 def test_jobs_api_returns_items(client):
     response = client.get("/jobs/api")
     assert response.status_code == 200

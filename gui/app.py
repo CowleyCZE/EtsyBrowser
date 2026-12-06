@@ -251,6 +251,16 @@ def queue_thumbnail(name: str = ""):
     return Response(data, media_type="image/jpeg")
 
 
+@app.post("/generate/queue/delete")
+async def queue_delete(request: Request):
+    """Odebere jeden soubor z vstupní fronty (S-9)."""
+    form = await request.form()
+    name = str(form.get("name", ""))
+    if not tasks.delete_queue_file(name):
+        return _not_found(request)
+    return redirect("/generate", f"Soubor {name} byl odebrán z fronty.")
+
+
 @app.post("/generate/solo")
 async def generate_solo(request: Request):
     form = await request.form()

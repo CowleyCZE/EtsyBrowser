@@ -300,6 +300,38 @@ def queue_thumbnail(name: str, max_side: int = 200) -> Optional[bytes]:
         return None
 
 
+def delete_queue_file(name: str) -> bool:
+    """Smaže soubor z fronty _To_Edit včetně jeho tématu a prázdné rodičovské složky Batch_* (S-9)."""
+    base = core.TO_EDIT_DIR
+    try:
+        path = (base / name).resolve()
+        path.relative_to(base.resolve())
+    except (OSError, ValueError):
+        return False
+    if not path.is_file() or path.suffix.lower() not in core.IMAGE_EXTS:
+        return False
+    try:
+        path.unlink()
+    except OSError:
+        return False
+    rel = name.replace("\\", "/")
+    topics = load_topics()
+    if rel in topics:
+        topics.pop(rel, None)
+        target = topics_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_text(json.dumps(topics, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(target)
+    parent = path.parent
+    try:
+        if parent != base.resolve() and parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
+    except OSError:
+        pass
+    return True
+
+
 def prompts_summary() -> Optional[str]:
     """Stručný popis obsahu data/prompts.json (nebo None, pokud chybí/je neplatný)."""
     try:

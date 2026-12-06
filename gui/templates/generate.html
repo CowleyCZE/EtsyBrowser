@@ -175,6 +175,7 @@
         {{ f.name }} <span class="muted">({{ f.mb }} MB)</span>
         <input type="text" name="topic_{{ loop.index0 }}" value="{{ f.topic }}" maxlength="300" placeholder="téma / klíčová slova (nepovinné), např. misty forest, fog, pine trees">
         </div>
+        <button class="btn secondary btn-small" type="submit" form="del-{{ loop.index0 }}">Odebrat</button>
       </li>
       {% endfor %}
     </ul>
@@ -184,6 +185,11 @@
     </div>
   </form>
   <form method="post" action="/generate/archive"><button class="btn secondary" type="submit">Archivovat frontu bez zpracování</button></form>
+  {% for f in queue %}
+  <form id="del-{{ loop.index0 }}" method="post" action="/generate/queue/delete" onsubmit="return confirm('Odebrat tento soubor z fronty? Soubor na disku bude smazán.');">
+    <input type="hidden" name="name" value="{{ f.name }}">
+  </form>
+  {% endfor %}
   {% else %}
   <p class="muted">Fronta je prázdná.</p>
   {% endif %}
