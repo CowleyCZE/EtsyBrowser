@@ -94,6 +94,9 @@ def _apply_paths(paths: dict) -> None:
     """
     global INPUT_QUEUE_DIR, TO_EDIT_DIR, WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, ARCHIVE_ROOT_DIR, OUTPUT_DIR
 
+    if not any(str(v or "").strip() for v in paths.values()):
+        return  # prazdna sekce paths = ponechat dosavadni cesty (neprepisovat napr. presmerovane v testech)
+
     def _resolve(key: str, default: str) -> str:
         raw = str(paths.get(key, "") or "").strip()
         if not raw:
