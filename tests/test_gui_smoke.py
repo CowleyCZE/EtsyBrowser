@@ -766,3 +766,32 @@ def test_settings_image_and_research_sections(client, tmp_path, monkeypatch):
 
     client.post("/settings", data={"image_upscaler": ""}, follow_redirects=False)
     assert "upscaler" not in core.read_config()["image"]
+
+
+def test_diagnostics_page_and_checks(client, tmp_path, monkeypatch):
+    """V-7: stránka Diagnostika vykreslí výsledky kontrol (pingy jsou nahrazeny)."""
+    from gui import diagnostics
+
+    pings = []
+    monkeypatch.setattr(diagnostics, "_ping", lambda url, headers=None: (pings.append(url), (True, "HTTP 200"))[1])
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    monkeypatch.setenv("POLLINATIONS_API_KEY", "test")
+    monkeypatch.setenv("ETSY_API_KEY", "test")
+    monkeypatch.setattr(core, "TOKEN_FILE", tmp_path / "tokens.json")
+    (tmp_path / "tokens.json").write_text(json.dumps({
+        "access_token": "a", "refresh_token": "r", "expires_at_unix": time.time() + 3600,
+    }), encoding="utf-8")
+    monkeypatch.setattr(diagnostics.core, "TOKEN_FILE", tmp_path / "tokens.json")
+
+    checks = diagnostics.run_checks()
+    assert {c["name"] for c in checks} >= {"Groq API klíč", "Pollinations dostupnost", "Etsy API klíč",
+                                           "Etsy připojení (token)", "Volné místo na disku"}
+    assert all(c["ok"] for c in checks if c["name"] != "Upscaler")
+    assert "https://api.groq.com" in pings[0] and "pollinations" in pings[1]
+
+    page = client.get("/diagnostics")
+    assert page.status_code == 200 and "Diagnostika" in page.text and "Groq API klíč" in page.text
+
+    monkeypatch.setattr(diagnostics, "_ping", lambda url, headers=None: (False, "timeout"))
+    page = client.get("/diagnostics")
+    assert "✗ Groq API klíč" in page.text and "Zkontroluj klíč" in page.text

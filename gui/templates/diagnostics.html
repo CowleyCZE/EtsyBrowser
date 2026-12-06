@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Diagnostika – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>Diagnostika</h1>
+<p class="muted">Rychlá kontrola prostředí před generováním: klíče, Etsy token, upscaler a disk.</p>
+<ul class="diag-list">
+  {% for c in checks %}
+  <li class="diag {{ 'ok' if c.ok else 'bad' }}">
+    <strong>{{ '✓' if c.ok else '✗' }} {{ c.name }}</strong>
+    <span class="muted">{{ c.detail }}</span>
+    {% if c.tip %}<span class="muted">Tip: {{ c.tip }}</span>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

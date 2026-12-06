@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 
 import sys
 
-from . import core, csvtools, mockups, products, tasks, watchdog
+from . import core, csvtools, diagnostics, mockups, products, tasks, watchdog
 
 RECORDER_DEFAULT_URL = "https://www.etsy.com/your/shops/me/tools/listings/create"
 
@@ -38,6 +38,7 @@ NAV = [
     ("/generate", "Generovat"),
     ("/products", "Sklad produktů"),
     ("/health", "Co doplnit"),
+    ("/diagnostics", "Diagnostika"),
     ("/mockups", "Mockupy"),
     ("/uploader", "Selenium upload"),
     ("/migrate", "Migrace"),
@@ -734,6 +735,12 @@ async def products_bulk(request: Request):
     label = "Příprava ZIPů ke stažení" if action == "zip" else "Nahrání draftů na Etsy"
     job = _start_job(f"{label} ({len(items)} produktů)", tasks.bulk_action, (items, action))
     return redirect(f"/jobs/{job.id}")
+
+
+@app.get("/diagnostics", response_class=HTMLResponse)
+def diagnostics_page(request: Request):
+    """V-7: rychlá kontrola klíčů, Etsy tokenu, upscaleru a disku."""
+    return render(request, "diagnostics.html", checks=diagnostics.run_checks())
 
 
 @app.get("/health", response_class=HTMLResponse)
