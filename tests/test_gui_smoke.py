@@ -130,6 +130,53 @@ def test_uploader_csv_editor_and_run(client, tmp_path, monkeypatch):
     assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
 
 
+def test_uploader_warehouse_import_and_recorder(client, tmp_path, monkeypatch):
+    import csv
+
+    from gui import csvtools, products as warehouse, tasks
+
+    csv_path = tmp_path / "products.csv"
+    csv_path.write_text("title,price\n\"Jiny produkt\",4\n", encoding="utf-8")
+    monkeypatch.setattr(csvtools, "CSV_PATH", csv_path)
+
+    singles = tmp_path / "Singles"
+    folder = singles / "S001_Test"
+    (folder / "02_Marketing_Assets").mkdir(parents=True)
+    (folder / "04_Delivery").mkdir()
+    (folder / "03_Metadata").mkdir()
+    (folder / "02_Marketing_Assets" / "thumb.jpg").write_bytes(b"jpg")
+    (folder / "04_Delivery" / "print.pdf").write_bytes(b"pdf")
+    (folder / "04_Delivery" / "virus.exe").write_bytes(b"x")
+    (folder / "03_Metadata" / "listing_data.json").write_text(json.dumps({
+        "title": "Test Art Wall Print", "description_generated": "Popis", "seo_tags": ["wall art", "print"],
+        "pricing": {"amount": 5.5, "currency": "EUR"}, "sku": "S001",
+    }), encoding="utf-8")
+    monkeypatch.setattr(warehouse, "KINDS", {"single": ("Single", singles), "bundle": ("Bundle", tmp_path / "nic")})
+
+    assert "Digitální soubory" in client.get("/uploader").text
+
+    first = client.post("/uploader/import", follow_redirects=False)
+    assert first.status_code == 303 and "kind=ok" in first.headers["location"]
+    with open(csv_path, encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [r["title"] for r in rows] == ["Jiny produkt", "Test Art Wall Print"]
+    assert rows[1]["image_paths"].endswith("thumb.jpg")
+    assert rows[1]["digital_files"].endswith("print.pdf") and "exe" not in rows[1]["digital_files"]
+    assert rows[1]["price"] == "5.5" and rows[1]["tags"] == "wall art, print"
+
+    second = client.post("/uploader/import", follow_redirects=False)
+    assert second.status_code == 303 and "kind=warn" in second.headers["location"]  # už v CSV je
+
+    no_confirm = client.post("/uploader/recorder", data={"mode": "headless"}, follow_redirects=False)
+    assert no_confirm.status_code == 303 and "kind=warn" in no_confirm.headers["location"]
+    bad_url = client.post("/uploader/recorder", data={"confirm": "on", "url": "ftp://x"}, follow_redirects=False)
+    assert bad_url.status_code == 303 and "kind=bad" in bad_url.headers["location"]
+
+    monkeypatch.setattr(tasks, "run_selector_recorder", lambda url, headless=False: "ok")
+    started = client.post("/uploader/recorder", data={"confirm": "on", "mode": "headless"}, follow_redirects=False)
+    assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
+
+
 def test_migrate_page_and_run(client, tmp_path, monkeypatch):
     from gui import tasks
 
@@ -213,3 +260,107 @@ def test_upload_accepts_images_and_rejects_other_files(client, tmp_path, monkeyp
 
     saved = sorted(p.name for p in queue_dir.iterdir())
     assert saved == ["evil_name.png"]  # cesta v názvu je zahozena, text i falešný obrázek odmítnuty
+
+
+def test_jobs_api_returns_items(client):
+    response = client.get("/jobs/api")
+    assert response.status_code == 200
+    data = response.json()
+    assert "items" in data and "active" in data
+
+    def work():
+        return "ok"
+
+    job = jobs.get_manager().submit("api-test", work)
+    import time as _time
+    end = _time.time() + 5
+    while job.status in jobs.ACTIVE_STATES and _time.time() < end:
+        _time.sleep(0.02)
+    item = next(i for i in client.get("/jobs/api").json()["items"] if i["id"] == job.id)
+    assert item["status"] == "done"
+
+
+def _make_product(tmp_path, monkeypatch, kind="single", name="SP-1-S", meta=True):
+    from gui import products as products_mod
+    base = tmp_path / ("singles" if kind == "single" else "bundles")
+    (base / name / "03_Metadata").mkdir(parents=True)
+    (base / name / "04_Delivery").mkdir(parents=True)
+    if meta:
+        (base / name / "03_Metadata" / "listing_data.json").write_text(
+            json.dumps({"sku": name, "title": "Test", "pricing": {"amount": 5.9, "currency": "EUR"}}),
+            encoding="utf-8")
+    (base / name / "04_Delivery" / "SP-1-S_16x20_Full_Print_Files.zip").write_bytes(b"zip")
+    monkeypatch.setitem(products_mod.KINDS, "single", ("Single", tmp_path / "singles"))
+    monkeypatch.setitem(products_mod.KINDS, "bundle", ("Bundle", tmp_path / "bundles"))
+    return base / name
+
+
+def test_product_shows_delivery_files_and_download(client, tmp_path, monkeypatch):
+    _make_product(tmp_path, monkeypatch)
+    response = client.get("/products/single/SP-1-S")
+    assert response.status_code == 200
+    assert "Tiskové soubory" in response.text
+    assert "SP-1-S_16x20_Full_Print_Files.zip" in response.text
+
+    download = client.get("/delivery/single/SP-1-S/SP-1-S_16x20_Full_Print_Files.zip")
+    assert download.status_code == 200
+    assert download.content == b"zip"
+    assert client.get("/delivery/single/SP-1-S/../../etc/passwd").status_code in (404, 400)
+    assert client.get("/delivery/single/SP-1-S/chybi.zip").status_code == 404
+
+
+def test_product_delete_requires_confirm_and_removes_dir(client, tmp_path, monkeypatch):
+    path = _make_product(tmp_path, monkeypatch)
+    no_confirm = client.post("/products/single/SP-1-S/delete", follow_redirects=False)
+    assert no_confirm.status_code == 303
+    assert path.exists()
+
+    deleted = client.post("/products/single/SP-1-S/delete", data={"confirm": "on"}, follow_redirects=False)
+    assert deleted.status_code == 303
+    assert not path.exists()
+    assert client.get("/products/single/SP-1-S").status_code == 404
+
+
+def test_prompts_editor_load_save_and_validation(client, tmp_path, monkeypatch):
+    from gui import tasks as gui_tasks
+    prompts_path = tmp_path / "prompts.json"
+    monkeypatch.setattr(gui_tasks, "PROMPTS_PATH", prompts_path)
+
+    page = client.get("/generate/prompts")
+    assert page.status_code == 200
+
+    bad = client.post("/generate/prompts", data={"content": "{neplatny"}, follow_redirects=False)
+    assert bad.status_code == 200
+    assert "nebyl ulo" in bad.text
+    assert not prompts_path.exists()
+
+    saved = client.post("/generate/prompts", data={"content": json.dumps({"prompts": ["a", "b"]})},
+                        follow_redirects=False)
+    assert saved.status_code == 303
+    assert json.loads(prompts_path.read_text(encoding="utf-8")) == {"prompts": ["a", "b"]}
+
+    reloaded = client.get("/generate/prompts")
+    assert reloaded.status_code == 200
+    assert "prompt" in reloaded.text and "a" in reloaded.text
+
+
+def test_product_publish_preview_shows_issues_and_ready(client, tmp_path, monkeypatch):
+    path = _make_product(tmp_path, monkeypatch)
+    meta_path = path / "03_Metadata" / "listing_data.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["seo_tags"] = ["wall art", "digital download"]
+    (path / "02_Marketing_Assets").mkdir()
+    (path / "02_Marketing_Assets" / "mockup.png").write_bytes(b"img")
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    page = client.get("/products/single/SP-1-S")
+    assert page.status_code == 200
+    assert "Kontrolní náhled" in page.text
+    assert "Vypadá to v pořádku" in page.text
+    assert "Mockupy: 1" in page.text and "Digitální soubory: 1" in page.text
+
+    meta_path.write_text(json.dumps({"sku": "SP-1-S", "pricing": {"amount": 5.9, "currency": "EUR"}}),
+                         encoding="utf-8")
+    incomplete = client.get("/products/single/SP-1-S")
+    assert "Před odesláním doplň" in incomplete.text
+    assert "Chybí titulek" in incomplete.text and "Chybí tagy" in incomplete.text

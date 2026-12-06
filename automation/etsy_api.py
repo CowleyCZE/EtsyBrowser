@@ -7,6 +7,7 @@ tokenu. Etsy při obnově vrací NOVÝ refresh token, proto se po každé obnov�
 celý soubor s tokeny bezpečně přepíše.
 """
 
+import logging
 import json
 import mimetypes
 import os
@@ -19,6 +20,12 @@ import requests
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
+
+try:
+    from src.logger import emit
+except ImportError:  # samostatné spuštění mimo kořen projektu: jen tisk do konzole
+    def emit(logger_name, level, message, log_dir="logs"):
+        print(message)
 OAUTH_DIR = PROJECT_ROOT / "oauth"
 DEFAULT_TOKEN_FILE = OAUTH_DIR / "etsy_tokens.json"
 
@@ -194,7 +201,7 @@ class EtsyClient:
             }
         )
         self._save_tokens()
-        print("🔑 Etsy access token byl automaticky obnoven.")
+        emit("etsy_api", logging.INFO, "🔑 Etsy access token byl automaticky obnoven.")
 
     def _ensure_token(self) -> None:
         if not self._tokens.get("access_token"):
@@ -260,10 +267,10 @@ class EtsyClient:
             response = self._request("GET", url)
             if response.status_code == 200:
                 return response.json()
-            print(f"❌ Chyba při získávání informací o obchodě: {response.status_code} - {response.text}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při získávání informací o obchodě: {response.status_code} - {response.text}")
             return None
         except (EtsyAuthError, requests.RequestException) as e:
-            print(f"❌ Chyba při komunikaci s Etsy: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při komunikaci s Etsy: {e}")
             return None
 
     def create_listing(self, data: Dict[str, Any]) -> Optional[str]:
@@ -279,12 +286,12 @@ class EtsyClient:
             response = self._request("POST", url, data=data)
             if response.status_code == 201:
                 listing_id = response.json().get("listing_id")
-                print(f"✅ Listing vytvořen! ID: {listing_id}")
+                emit("etsy_api", logging.INFO, f"✅ Listing vytvořen! ID: {listing_id}")
                 return listing_id
-            print(f"❌ Chyba při vytváření listingu: {response.status_code} - {response.text}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při vytváření listingu: {response.status_code} - {response.text}")
             return None
         except (EtsyAuthError, requests.RequestException) as e:
-            print(f"❌ Chyba při vytváření listingu: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při vytváření listingu: {e}")
             return None
 
     def upload_listing_image(self, listing_id: str, image_path: str, rank: int = 1) -> bool:
@@ -301,7 +308,7 @@ class EtsyClient:
             with open(image_path, "rb") as img_file:
                 content = img_file.read()
         except OSError as e:
-            print(f"❌ Nelze přečíst obrázek {image_path}: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Nelze přečíst obrázek {image_path}: {e}")
             return False
 
         try:
@@ -313,12 +320,12 @@ class EtsyClient:
                 data={"rank": rank},
             )
             if response.status_code == 201:
-                print(f"✅ Obrázek {os.path.basename(image_path)} nahrán.")
+                emit("etsy_api", logging.INFO, f"✅ Obrázek {os.path.basename(image_path)} nahrán.")
                 return True
-            print(f"❌ Chyba při nahrávání obrázku: {response.status_code} - {response.text}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při nahrávání obrázku: {response.status_code} - {response.text}")
             return False
         except (EtsyAuthError, requests.RequestException) as e:
-            print(f"❌ Chyba při nahrávání obrázku: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při nahrávání obrázku: {e}")
             return False
 
     def upload_listing_file(self, listing_id: str, file_path: str, rank: int = 1) -> bool:
@@ -334,10 +341,10 @@ class EtsyClient:
         try:
             size = os.path.getsize(file_path)
         except OSError as e:
-            print(f"❌ Nelze přečíst soubor {file_path}: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Nelze přečíst soubor {file_path}: {e}")
             return False
         if size > MAX_LISTING_FILE_BYTES:
-            print(f"❌ Soubor {os.path.basename(file_path)} má {size / 1024 / 1024:.1f} MB (limit Etsy je 20 MB).")
+            emit("etsy_api", logging.ERROR, f"❌ Soubor {os.path.basename(file_path)} má {size / 1024 / 1024:.1f} MB (limit Etsy je 20 MB).")
             return False
 
         url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings/{listing_id}/files"
@@ -345,13 +352,13 @@ class EtsyClient:
         existing = self.get_listing_files(listing_id)
         before = len(existing) if existing is not None else None
         if existing and any(str(f.get("filename", "")) == name for f in existing):
-            print(f"ℹ️ Digitální soubor {name} už na listingu je, přeskočen.")
+            emit("etsy_api", logging.INFO, f"ℹ️ Digitální soubor {name} už na listingu je, přeskočen.")
             return True
         try:
             with open(file_path, "rb") as fh:
                 content = fh.read()
         except OSError as e:
-            print(f"❌ Nelze přečíst soubor {file_path}: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Nelze přečíst soubor {file_path}: {e}")
             return False
 
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
@@ -364,7 +371,7 @@ class EtsyClient:
             for _ in range(FILE_UPLOAD_ATTEMPTS):
                 if attempt_no > 0:
                     wait = FILE_UPLOAD_RETRY_DELAYS[min(attempt_no - 1, len(FILE_UPLOAD_RETRY_DELAYS) - 1)]
-                    print(f"⏳ Opakuji nahrávání digitálního souboru (pokus {attempt_no + 1}) za {wait} s...")
+                    emit("etsy_api", logging.INFO, f"⏳ Opakuji nahrávání digitálního souboru (pokus {attempt_no + 1}) za {wait} s...")
                     time.sleep(wait)
                 attempt_no += 1
                 try:
@@ -376,13 +383,13 @@ class EtsyClient:
                         data={"name": upload_name, "rank": rank},
                     )
                 except (EtsyAuthError, requests.RequestException) as e:
-                    print(f"❌ Chyba při nahrávání souboru: {e}")
+                    emit("etsy_api", logging.ERROR, f"❌ Chyba při nahrávání souboru: {e}")
                     response = None
                 if response is not None and response.status_code == 201:
-                    print(f"✅ Digitální soubor {upload_name} nahrán.")
+                    emit("etsy_api", logging.INFO, f"✅ Digitální soubor {upload_name} nahrán.")
                     return True
                 if response is not None:
-                    print(f"⚠️ Etsy vrátilo {response.status_code} při nahrávání souboru: {response.text[:200]}")
+                    emit("etsy_api", logging.WARNING, f"⚠️ Etsy vrátilo {response.status_code} při nahrávání souboru: {response.text[:200]}")
                 # Etsy API někdy vrátí chybu, ale soubor přesto uloží - ověřit přímo na listingu
                 time.sleep(3)
                 after = self.get_listing_files(listing_id)
@@ -390,9 +397,9 @@ class EtsyClient:
                     any(str(f.get("filename", "")) in (name, upload_name) for f in after)
                     or (before is not None and len(after) > before)
                 ):
-                    print(f"✅ Digitální soubor {name} je na listingu (ověřeno), chybu Etsy ignoruji.")
+                    emit("etsy_api", logging.INFO, f"✅ Digitální soubor {name} je na listingu (ověřeno), chybu Etsy ignoruji.")
                     return True
-        print(f"❌ Digitální soubor {name} se nepodařilo nahrát.")
+        emit("etsy_api", logging.ERROR, f"❌ Digitální soubor {name} se nepodařilo nahrát.")
         return False
 
     def get_listing_files(self, listing_id: str) -> Optional[list]:
@@ -412,12 +419,12 @@ class EtsyClient:
         try:
             response = self._request("PATCH", url, data={"state": state})
             if response.status_code == 200:
-                print(f"✅ Listing {listing_id} má nyní stav '{state}'.")
+                emit("etsy_api", logging.INFO, f"✅ Listing {listing_id} má nyní stav '{state}'.")
                 return True
-            print(f"❌ Chyba při změně stavu listingu: {response.status_code} - {response.text}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při změně stavu listingu: {response.status_code} - {response.text}")
             return False
         except (EtsyAuthError, requests.RequestException) as e:
-            print(f"❌ Chyba při změně stavu listingu: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při změně stavu listingu: {e}")
             return False
 
     def get_listing(self, listing_id: str) -> Optional[Dict[Any, Any]]:
@@ -427,10 +434,10 @@ class EtsyClient:
             response = self._request("GET", url, params={"includes": "Images"})
             if response.status_code == 200:
                 return response.json()
-            print(f"❌ Chyba při načtení listingu: {response.status_code} - {response.text}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při načtení listingu: {response.status_code} - {response.text}")
             return None
         except (EtsyAuthError, requests.RequestException) as e:
-            print(f"❌ Chyba při načtení listingu: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při načtení listingu: {e}")
             return None
 
     def get_shop_listings(self, state: str = "active", limit: int = 50, offset: int = 0) -> Optional[list]:
@@ -446,10 +453,10 @@ class EtsyClient:
             response = self._request("GET", url, params={"state": state, "limit": limit, "offset": offset})
             if response.status_code == 200:
                 return response.json().get("results", [])
-            print(f"❌ Chyba při načtení seznamu listingů: {response.status_code} - {response.text}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při načtení seznamu listingů: {response.status_code} - {response.text}")
             return None
         except (EtsyAuthError, requests.RequestException) as e:
-            print(f"❌ Chyba při načtení seznamu listingů: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při načtení seznamu listingů: {e}")
             return None
 
     def delete_draft_listing(self, listing_id: str) -> bool:
@@ -458,12 +465,12 @@ class EtsyClient:
         try:
             response = self._request("DELETE", url)
             if response.status_code == 204:
-                print(f"✅ Draft listing {listing_id} smazán.")
+                emit("etsy_api", logging.INFO, f"✅ Draft listing {listing_id} smazán.")
                 return True
-            print(f"❌ Chyba při mazání draftu: {response.status_code} - {response.text}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při mazání draftu: {response.status_code} - {response.text}")
             return False
         except (EtsyAuthError, requests.RequestException) as e:
-            print(f"❌ Chyba při mazání draftu: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při mazání draftu: {e}")
             return False
 
     def get_taxonomy_nodes(self) -> list:
@@ -476,9 +483,9 @@ class EtsyClient:
             if response.status_code == 200:
                 self._taxonomy_cache = response.json().get("results", [])
                 return self._taxonomy_cache
-            print(f"❌ Chyba při načtení taxonomie: {response.status_code} - {response.text}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při načtení taxonomie: {response.status_code} - {response.text}")
         except (EtsyAuthError, requests.RequestException) as e:
-            print(f"❌ Chyba při načtení taxonomie: {e}")
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při načtení taxonomie: {e}")
         return []
 
     def find_taxonomy_id(self, path: list) -> Optional[int]:
@@ -501,13 +508,13 @@ if __name__ == "__main__":
     try:
         client = EtsyClient.from_env()
     except EtsyAuthError as e:
-        print(f"❌ {e}")
+        emit("etsy_api", logging.ERROR, f"❌ {e}")
         raise SystemExit(1)
 
-    print("Provádím test spojení s Etsy...")
+    emit("etsy_api", logging.INFO, "Provádím test spojení s Etsy...")
     info = client.get_shop_info()
     if info:
-        print(f"Spojení úspěšné! Obchod: {info.get('shop_name')}")
+        emit("etsy_api", logging.INFO, f"Spojení úspěšné! Obchod: {info.get('shop_name')}")
     else:
-        print("Spojení selhalo.")
+        emit("etsy_api", logging.ERROR, "Spojení selhalo.")
         raise SystemExit(1)

@@ -10,13 +10,15 @@ from typing import Optional
 from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 import sys
 
 from . import core, csvtools, mockups, products, tasks
+
+RECORDER_DEFAULT_URL = "https://www.etsy.com/your/shops/me/tools/listings/create"
 
 if str(core.PROJECT_ROOT) not in sys.path:  # i při spuštění přes `uvicorn gui.app:app`
     sys.path.insert(0, str(core.PROJECT_ROOT))
@@ -149,6 +151,22 @@ def _generate_page(request: Request, research_id: str = "", import_text: str = "
 @app.get("/generate", response_class=HTMLResponse)
 def generate_page(request: Request, research: str = "", prompt_theme: str = ""):
     return _generate_page(request, research_id=research, prompt_theme=" ".join(prompt_theme.split())[:100])
+
+
+@app.get("/generate/prompts", response_class=HTMLResponse)
+def prompts_editor_page(request: Request):
+    return render(request, "prompts.html", text=tasks.load_prompts_text() or "", errors=[],
+                  summary=tasks.prompts_summary())
+
+
+@app.post("/generate/prompts", response_class=HTMLResponse)
+async def prompts_editor_save(request: Request):
+    form = await request.form()
+    text = str(form.get("content", ""))
+    errors = tasks.save_prompts_text(text)
+    if errors:
+        return render(request, "prompts.html", text=text, errors=errors, summary=tasks.prompts_summary())
+    return redirect("/generate/prompts", "Soubor data/prompts.json byl uložen.")
 
 
 @app.get("/generate/research-prompt")
@@ -391,6 +409,7 @@ def _uploader_page(request: Request, columns, rows, errors=None, status_code=200
         request, "uploader.html", columns=columns, rows=rows + [{}], saved_count=len(rows), errors=errors or [],
         fields=csvtools.COLUMNS, extras=csvtools.extra_columns(columns), warnings=csvtools.image_warnings(rows),
         creds_missing=creds_missing, selectors=csvtools.selectors_status(),
+        recorder_default_url=RECORDER_DEFAULT_URL,
         headless_default=bool(cfg.get("headless", False)), status_code=status_code,
     )
 
@@ -435,6 +454,31 @@ async def uploader_run(request: Request):
     return redirect(f"/jobs/{job.id}")
 
 
+@app.post("/uploader/import")
+async def uploader_import_warehouse(request: Request):
+    """Doplní products.csv o produkty ze skladu, které v něm ještě nejsou (podle titulku)."""
+    columns, rows = csvtools.read_rows()
+    added = csvtools.append_warehouse_rows(columns, rows)
+    if added:
+        return redirect("/uploader", f"Ze skladu bylo doplněno {added} produktů.")
+    return redirect("/uploader", "Ze skladu nebylo co doplnit – produkty už v CSV jsou.", "warn")
+
+
+@app.post("/uploader/recorder")
+async def uploader_recorder_run(request: Request):
+    """Spustí Selector Recorder jako úlohu (automatická detekce selektorů formuláře na Etsy)."""
+    form = await request.form()
+    if form.get("confirm") != "on":
+        return redirect("/uploader", "Spuštění Recorderu je nutné potvrdit zaškrtnutím políčka.", "warn")
+    url = " ".join(str(form.get("url", "")).split()) or RECORDER_DEFAULT_URL
+    if not urlparse(url).scheme in ("http", "https"):
+        return redirect("/uploader", "Recorder: adresa musí začínat http:// nebo https://.", "bad")
+    headless = form.get("mode") == "headless"
+    job = _start_job(f"Selector Recorder ({'bez okna' if headless else 'viditelné okno'})",
+                     tasks.run_selector_recorder, (url, headless))
+    return redirect(f"/jobs/{job.id}")
+
+
 # --- GUI-12: Migrace starých produktů ---
 @app.get("/migrate", response_class=HTMLResponse)
 def migrate_page(request: Request, source: str = ""):
@@ -465,6 +509,13 @@ async def migrate_run(request: Request):
 def jobs_page(request: Request):
     items = jobs.get_manager().list()
     return render(request, "jobs.html", items=items, refresh=any(i["active"] for i in items))
+
+
+@app.get("/jobs/api")
+def jobs_api():
+    """JSON stav úloh pro živé obnovování stránky Úlohy bez reloadu (GUI-13)."""
+    items = jobs.get_manager().list()
+    return JSONResponse({"items": items, "active": any(i["active"] for i in items)})
 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -577,9 +628,30 @@ async def product_save(request: Request, kind: str, folder: str):
     return redirect(f"/products/{quote(kind)}/{quote(folder)}", "Změny byly uloženy.")
 
 
+@app.post("/products/{kind}/{folder}/delete")
+async def product_delete(request: Request, kind: str, folder: str):
+    form = await request.form()
+    if form.get("confirm") != "on":
+        return redirect(f"/products/{quote(kind)}/{quote(folder)}", "Smazání je nutné potvrdit zaškrtnutím políčka.", "warn")
+    try:
+        products.delete_product(kind, folder)
+    except FileNotFoundError:
+        return _not_found(request)
+    return redirect("/products", f"Produkt {folder} byl smazán.")
+
+
 @app.get("/media/{kind}/{folder}/{filename}")
 def product_media(request: Request, kind: str, folder: str, filename: str):
     try:
         return FileResponse(products.media_path(kind, folder, filename))
+    except FileNotFoundError:
+        return _not_found(request)
+
+
+@app.get("/delivery/{kind}/{folder}/{filename}")
+def product_delivery_file(request: Request, kind: str, folder: str, filename: str):
+    """Stáhne tiskový/doručený soubor produktu ze složky 04_Delivery (GUI-4)."""
+    try:
+        return FileResponse(products.delivery_file_path(kind, folder, filename), filename=filename)
     except FileNotFoundError:
         return _not_found(request)

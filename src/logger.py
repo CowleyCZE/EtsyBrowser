@@ -1,9 +1,26 @@
 """Logger module for Etsy Browser Bulk Uploader."""
 
 import logging
+import sys
 from logging.handlers import TimedRotatingFileHandler
 from datetime import datetime
 from pathlib import Path
+
+
+class CurrentStdoutHandler(logging.StreamHandler):
+    """Handler píšící do aktuálního sys.stdout.
+
+    Stream se řeší až při zápisu, takže výstup zachytí i nahrazování sys.stdout:
+    zachytávání výstupu úloh v GUI (src/jobs.py) a capsys v testech.
+    """
+
+    def __init__(self, level: int = logging.INFO) -> None:
+        super().__init__(stream=sys.stdout)
+        self.setLevel(level)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.stream = sys.stdout
+        super().emit(record)
 
 
 def setup_logger(name: str = "etsy_uploader", log_dir: str = "logs") -> logging.Logger:
@@ -39,9 +56,8 @@ def setup_logger(name: str = "etsy_uploader", log_dir: str = "logs") -> logging.
     )
     file_handler.setFormatter(file_format)
 
-    # Console handler - info level
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(logging.INFO)
+    # Console handler - info level (do aktuálního sys.stdout, viz CurrentStdoutHandler)
+    console_handler = CurrentStdoutHandler()
     console_format = logging.Formatter('%(levelname)s: %(message)s')
     console_handler.setFormatter(console_format)
 
@@ -49,6 +65,18 @@ def setup_logger(name: str = "etsy_uploader", log_dir: str = "logs") -> logging.
     logger.addHandler(console_handler)
 
     return logger
+
+
+def emit(logger_name: str, level: int, message: str, log_dir: str | None = None) -> None:
+    """Zaloguje zprávu; handlery nastaví až při prvním použití (import zůstává bez vedlejších efektů).
+
+    Bez `log_dir` se log píše do `logs/` v kořeni projektu (nezáleží na pracovním adresáři).
+    """
+    logger = logging.getLogger(logger_name)
+    if not logger.handlers:
+        project_root = Path(__file__).resolve().parent.parent
+        setup_logger(logger_name, log_dir=str(log_dir or project_root / "logs"))
+    logger.log(level, message)
 
 
 def log_error_screenshot(driver, error_name: str, log_dir: str = "logs") -> str:

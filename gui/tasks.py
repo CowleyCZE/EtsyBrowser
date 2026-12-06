@@ -131,6 +131,30 @@ def run_uploader(headless: bool = False):
     return summary
 
 
+def run_selector_recorder(url: str, headless: bool = False):
+    """Spustí Selector Recorder (automatická detekce) a uloží nalezené selektory do src/selectors.json."""
+    os.chdir(core.PROJECT_ROOT)
+    from src.selector_recorder import SelectorRecorder  # těžký import (selenium) až tady
+
+    recorder = SelectorRecorder(url=url, headless=headless)
+    try:
+        recorder.start()
+        results = recorder.run_auto_mode()
+        recorder.save_selectors(str(core.PROJECT_ROOT / "src" / "selectors.json"))
+    finally:  # i při zrušení nebo chybě zavřít okno prohlížeče
+        driver = getattr(recorder, "driver", None)
+        if driver is not None:
+            try:
+                driver.quit()
+            except Exception:  # noqa: BLE001 - už může být zavřený
+                pass
+    found, total = len(results.get("found", [])), len(results.get("found", [])) + len(results.get("not_found", []))
+    summary = f"Recorder: nalezeno {found} z {total} elementů, uloženo do src/selectors.json."
+    if found == 0:
+        raise RuntimeError(summary + " Zkontroluj, že jsi na stránce obchodu a je si přihlášený.")
+    return summary
+
+
 def run_migration(source: str):
     """Zmigruje staré produkty ze zdrojové složky do skladu (automation/02_Warehouse)."""
     from automation import migrate_products
@@ -306,3 +330,27 @@ def save_upload(filename: str, fileobj) -> Tuple[bool, str]:
             pass
         return False, f"{name}: {exc}"
     return True, target.name
+
+
+def load_prompts_text() -> Optional[str]:
+    """Vrátí obsah data/prompts.json jako naformátovaný JSON (nebo None, pokud chybí/je neplatný)."""
+    try:
+        data = json.loads(PROMPTS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return json.dumps(data, indent=2, ensure_ascii=False)
+
+
+def save_prompts_text(text: str) -> List[str]:
+    """Zvaliduje a uloží editor promptů. Vrací seznam chyb (prázdný = uloženo)."""
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        return [f"Neplatný JSON: {e}"]
+    if not isinstance(data, dict):
+        return ["JSON musí být objekt, např. {\"bundles\": [...]}."]
+    PROMPTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PROMPTS_PATH.with_name(PROMPTS_PATH.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(PROMPTS_PATH)
+    return []

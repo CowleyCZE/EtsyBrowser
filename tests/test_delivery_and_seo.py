@@ -326,3 +326,147 @@ def test_bundle_download_url_is_validated_and_saved(client, tmp_path, monkeypatc
                         data={"title": "t", "description": "", "tags": "a", "price": "9,90"})
     assert saved.status_code == 303
     assert json.loads(meta_file.read_text(encoding="utf-8"))["pricing"] == {"currency": "EUR", "amount": 9.9}  # X-1
+
+
+# --- P3: TEST_ART_PATH fallback (placeholder v images/) ---
+
+def test_ensure_test_art_generates_placeholder(tmp_path, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.delenv("TEST_ART_PATH", raising=False)
+    target = tmp_path / "images" / "test_art.png"
+    monkeypatch.setattr(sr, "TEST_ART_PATH", str(target))
+
+    path = sr.ensure_test_art()
+    assert path == str(target) and os.path.isfile(path)
+    with Image.open(path) as img:
+        assert img.size == (1536, 2048)
+    assert sr.ensure_test_art() == path  # druhé volání nic negeneruje
+
+
+def test_ensure_test_art_prefers_existing_env_path(tmp_path, monkeypatch):
+    env_art = tmp_path / "muj_art.png"
+    env_art.write_bytes(b"x")
+    monkeypatch.setenv("TEST_ART_PATH", str(env_art))
+    monkeypatch.setattr(sr, "TEST_ART_PATH", str(tmp_path / "images" / "test_art.png"))
+
+    assert sr.ensure_test_art() == str(env_art)
+    assert not (tmp_path / "images" / "test_art.png").exists()
+
+
+# --- P2: oddělení logiky od CLI (automate_folder_processing, create_mockup_for_image) ---
+
+def test_automate_folder_processing_returns_counts(tmp_path, monkeypatch):
+    from PIL import Image
+
+    queue = _redirect_dirs(monkeypatch, tmp_path)
+    batch = queue / "Batch_1"
+    batch.mkdir()
+    Image.new("RGB", (100, 100), "red").save(batch / "Art.png")
+    empty = queue / "Batch_2"
+    empty.mkdir()
+    monkeypatch.setattr(sr, "process_folder_automatically", lambda folder: True)
+
+    assert sr.automate_folder_processing(str(queue)) == {"processed": 1, "total": 2}
+
+
+def test_automate_folder_processing_empty_queue(tmp_path):
+    assert sr.automate_folder_processing(str(tmp_path / "nic")) == {"processed": 0, "total": 0}
+
+
+def test_create_mockup_for_image_uses_templates_dir(tmp_path, monkeypatch):
+    from PIL import Image
+
+    src = tmp_path / "Art.png"
+    Image.new("RGB", (100, 100), "red").save(src)
+    calls = []
+    monkeypatch.setattr(sr, "create_mockup_from_templates_dir", lambda img, out: calls.append(out) or True)
+
+    out = sr.create_mockup_for_image(str(src))
+    assert out == str(tmp_path / "Art_mockup.jpg") and calls == [str(tmp_path / "Art_mockup.jpg")]
+
+    explicit = sr.create_mockup_for_image(str(src), str(tmp_path / "vlastni.jpg"))
+    assert explicit == str(tmp_path / "vlastni.jpg")
+
+
+def test_create_mockup_for_image_returns_none_on_failure(tmp_path, monkeypatch):
+    from PIL import Image
+
+    src = tmp_path / "Art.png"
+    Image.new("RGB", (100, 100), "red").save(src)
+    monkeypatch.setattr(sr, "create_mockup_from_templates_dir", lambda img, out: False)
+
+    assert sr.create_mockup_for_image(str(src)) is None
+
+
+def test_create_mockup_for_image_handles_bad_file(tmp_path):
+    bad = tmp_path / "neobrazek.png"
+    bad.write_bytes(b"tohle neni obrazek")
+
+    assert sr.create_mockup_for_image(str(bad)) is None
+
+
+# --- P2: vedlejší efekty při importu (líný config.json a mockup_templates.json) ---
+
+def test_lazy_project_config_reads_file_on_first_use(tmp_path, monkeypatch):
+    (tmp_path / "config.json").write_text(json.dumps({"prices": {"single": 7.5, "bundle": 12.0}}), encoding="utf-8")
+    monkeypatch.setattr(sr, "PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setattr(sr, "_PROJECT_CONFIG", None)
+    monkeypatch.setattr(sr, "DEFAULT_PRICE_SINGLE", 5.90)
+    monkeypatch.setattr(sr, "DEFAULT_PRICE_BUNDLE", 9.90)
+
+    cfg = sr._ensure_project_config()
+    assert cfg["prices"]["single"] == 7.5
+    assert sr.DEFAULT_PRICE_SINGLE == 7.5 and sr.DEFAULT_PRICE_BUNDLE == 12.0
+    assert sr._ensure_project_config() is cfg  # druhé volání soubor znovu nečte
+
+
+def test_lazy_templates_read_on_first_use(tmp_path, monkeypatch):
+    templates_path = tmp_path / "mockup_templates.json"
+    templates_path.write_text(json.dumps({"Kategorie": [{"filename": "a.png"}]}), encoding="utf-8")
+    monkeypatch.setattr(sr, "TEMPLATES_JSON_PATH", str(templates_path))
+    monkeypatch.setattr(sr, "MOCKUP_TEMPLATES", None)
+
+    assert sr._ensure_templates() == {"Kategorie": [{"filename": "a.png"}]}
+    assert sr.find_template_config("a.png") == {"filename": "a.png"}
+
+
+def test_import_super_robot_has_no_config_side_effects():
+    import subprocess
+    import sys
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = (
+        "import sys;"
+        f"sys.path.insert(0, {root!r});"
+        "from automation import super_robot as sr;"
+        "assert sr._PROJECT_CONFIG is None, 'config.json cten pri importu';"
+        "assert sr.MOCKUP_TEMPLATES is None, 'sablony cteny pri importu';"
+        "print('ok')"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().endswith("ok")
+
+
+def test_save_etsy_state_records_central_registry(tmp_path, monkeypatch):
+    _redirect_dirs(monkeypatch, tmp_path)
+    meta = tmp_path / "listing_data.json"
+    data = {"sku": "SP-1-S"}
+    sr._save_etsy_state(str(meta), data, 12345, "draft", True)
+    reg_path = tmp_path / "d" / "listing_registry.json"
+    reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    assert reg["listings"]["SP-1-S"]["listing_id"] == 12345
+    assert reg["listings"]["SP-1-S"]["state"] == "draft"
+
+    sr._save_etsy_state(str(meta), data, 12345, "active", True)
+    reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    assert reg["listings"]["SP-1-S"]["state"] == "active"
+    assert len(reg["listings"]) == 1
+
+
+def test_record_listing_state_ignores_missing_sku_or_id(tmp_path, monkeypatch):
+    _redirect_dirs(monkeypatch, tmp_path)
+    sr._record_listing_state(None, 123, "draft")
+    sr._record_listing_state("SP-2-S", None, "draft")
+    assert not (tmp_path / "d" / "listing_registry.json").exists()

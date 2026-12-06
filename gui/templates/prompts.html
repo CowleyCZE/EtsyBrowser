@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Editor promptů – EtsyBrowser{% endblock %}
+{% block content %}
+<p><a href="/generate">← Zpět na Generovat</a></p>
+<h1>Editor promptů</h1>
+
+{% if summary %}
+<p class="muted">Soubor <code>data/prompts.json</code>: {{ summary }}.</p>
+{% else %}
+<p class="muted">Soubor <code>data/prompts.json</code> zatím chybí nebo je neplatný — můžeš ho tady vytvořit.</p>
+{% endif %}
+
+{% if errors %}
+<div class="flash bad"><strong>Soubor nebyl uložen:</strong>
+  <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<form method="post" action="/generate/prompts" class="card">
+  <label>Obsah <code>data/prompts.json</code>
+    <textarea name="content" rows="24" spellcheck="false">{{ text }}</textarea>
+  </label>
+  <p class="muted">Podporované tvary: <code>{"bundles": [...]}</code> (celé bundly), <code>{"tasks": [...]}</code> nebo <code>{"prompts": [...]}</code> (prompty jednotlivých obrázků, uloží se do fronty <code>_To_Edit</code>).</p>
+  <button class="btn" type="submit">Uložit</button>
+</form>
+{% endblock %}

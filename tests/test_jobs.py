@@ -124,3 +124,20 @@ def test_history_is_persisted_and_unfinished_jobs_marked_failed(tmp_path):
     assert restored[job.id]["status"] == jobs.DONE
     assert restored["zombie"]["status"] == jobs.FAILED
     assert "přerušena" in restored["zombie"]["error"]
+
+
+def test_job_log_captures_logging_emit(tmp_path):
+    """print -> logging (P2): i zprávy přes src.logger.emit musí skončit v logu úlohy."""
+    import logging
+
+    from src.logger import emit
+
+    def work():
+        emit("super_robot", logging.INFO, "zprava-via-logging-123")
+        return "ok"
+
+    job = _wait(_manager(tmp_path).submit("logging", work))
+    assert job.status == jobs.DONE
+    assert any("zprava-via-logging-123" in line for line in job.log)
+    log_file = tmp_path / "logs" / f"{job.id}.log"
+    assert "zprava-via-logging-123" in log_file.read_text(encoding="utf-8")
