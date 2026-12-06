@@ -14,5 +14,7 @@
     "max_retries": 3
   },
   "prices": {},
-  "auto_queue": false
+  "auto_queue": false,
+  "image": {},
+  "research": {}
 }

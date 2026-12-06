@@ -139,6 +139,7 @@ PATH_FIELDS = [
     ("warehouse", "Sklad produktů (kořen 02_Warehouse, Singles/Bundles se odvozují)"),
     ("archive", "Archiv (03_Archive)"),
 ]
+FX_CODES = ["USD", "GBP", "CAD", "AUD", "CHF"]
 
 
 def apply_paths(cfg: Dict[str, Any]) -> None:
@@ -200,6 +201,8 @@ def settings_view() -> Dict[str, Any]:
         "paths": path_rows,
         "cfg": cfg,
         "auto_queue": bool(cfg.get("auto_queue", False)),
+        "image": cfg.get("image", {}) if isinstance(cfg.get("image"), dict) else {},
+        "research": cfg.get("research", {}) if isinstance(cfg.get("research"), dict) else {},
     }
 
 
@@ -242,6 +245,36 @@ def apply_settings(form) -> List[str]:
     if delay_min is not None and delay_max is not None and delay_min > delay_max:
         errors.append("Zpoždění: minimum nesmí být větší než maximum.")
 
+    image_width = _num(form, "image_width", int, 256, errors, "Šířka obrázku")
+    image_height = _num(form, "image_height", int, 256, errors, "Výška obrázku")
+    upscaler_timeout = _num(form, "image_upscaler_timeout", float, 1, errors, "Upscaler timeout")
+    gpu_raw = str(form.get("image_upscaler_gpu", "")).strip()
+    upscaler_gpu: Optional[int] = None
+    if gpu_raw:
+        if gpu_raw.isdigit():
+            upscaler_gpu = int(gpu_raw)
+        else:
+            errors.append("Upscaler GPU ID musí být celé číslo (nebo prázdné).")
+    research_min = _num(form, "research_min_price", float, 0.01, errors, "Průzkum: minimální cena")
+    research_max = _num(form, "research_max_price", float, 0.01, errors, "Průzkum: maximální cena")
+    research_candidates = _num(form, "research_candidates", int, 1, errors, "Průzkum: počet nik")
+    if research_min is not None and research_max is not None and research_min > research_max:
+        errors.append("Průzkum: minimální cena nesmí být větší než maximální.")
+    fx_rates: Dict[str, float] = {}
+    for code in FX_CODES:
+        raw = str(form.get(f"research_fx_{code}", "")).strip().replace(",", ".")
+        if not raw:
+            continue
+        try:
+            rate = float(raw)
+        except ValueError:
+            errors.append(f"Kurz {code}: '{raw}' není platné číslo.")
+            continue
+        if rate <= 0:
+            errors.append(f"Kurz {code}: hodnota musí být kladná.")
+            continue
+        fx_rates[code] = rate
+
     seed = str(form.get("env__POLLINATIONS_SEED", "")).strip()
     if seed and not seed.isdigit():
         errors.append("Seed obrázků musí být celé číslo (nebo prázdné).")
@@ -268,6 +301,48 @@ def apply_settings(form) -> List[str]:
         cfg["paths"] = saved_paths
     else:
         cfg.pop("paths", None)
+
+    image = cfg.setdefault("image", {})
+    if not isinstance(image, dict):
+        image = {}
+        cfg["image"] = image
+    if image_width is not None:
+        image["width"] = int(image_width)
+    if image_height is not None:
+        image["height"] = int(image_height)
+    if upscaler_timeout is not None:
+        image["upscaler_timeout"] = upscaler_timeout
+    if upscaler_gpu is not None:
+        image["upscaler_gpu"] = upscaler_gpu
+    else:
+        image.pop("upscaler_gpu", None)
+    for key in ("upscaler", "upscaler_model", "upscaler_path"):
+        raw = str(form.get(f"image_{key}", "")).strip()
+        if raw:
+            image[key] = raw
+        else:
+            image.pop(key, None)  # prázdné pole = výchozí hodnota v automatizaci
+
+    research = cfg.setdefault("research", {})
+    if not isinstance(research, dict):
+        research = {}
+        cfg["research"] = research
+    if research_min is not None:
+        research["min_price"] = research_min
+    if research_max is not None:
+        research["max_price"] = research_max
+    if research_candidates is not None:
+        research["candidates"] = int(research_candidates)
+    fx = research.get("fx_to_eur")
+    fx = fx if isinstance(fx, dict) else {}
+    fx.update(fx_rates)
+    for code in FX_CODES:
+        if code not in fx_rates and str(form.get(f"research_fx_{code}", "")).strip() == "":
+            fx.pop(code, None)  # prázdné pole = výchozí kurz
+    if fx:
+        research["fx_to_eur"] = fx
+    else:
+        research.pop("fx_to_eur", None)
 
     prices = cfg.setdefault("prices", {})
     if price_single is not None:

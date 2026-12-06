@@ -734,3 +734,35 @@ def test_products_bulk_actions(client, tmp_path, monkeypatch):
     assert "Hotovo 1, selhalo 1" in summary and "SP-1_Test" in summary
     with pytest.raises(RuntimeError):
         tasks.bulk_action(["single|SP-1_Test"], "neznámá")
+
+
+def test_settings_image_and_research_sections(client, tmp_path, monkeypatch):
+    """V-8: velikost obrázků, upscaler a pravidla průzkumu se editují v Nastavení."""
+    monkeypatch.setattr(core, "CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "none.env")
+
+    saved = client.post("/settings", data={
+        "image_width": "1024", "image_height": "1536", "image_upscaler": "realesrgan",
+        "image_upscaler_timeout": "600", "image_upscaler_gpu": "0",
+        "research_min_price": "4,5", "research_max_price": "19.9", "research_candidates": "8",
+        "research_fx_USD": "0.9", "research_fx_GBP": "",
+    }, follow_redirects=False)
+    assert saved.status_code == 303
+    cfg = core.read_config()
+    assert cfg["image"]["width"] == 1024 and cfg["image"]["height"] == 1536
+    assert cfg["image"]["upscaler"] == "realesrgan" and cfg["image"]["upscaler_gpu"] == 0
+    assert cfg["research"]["min_price"] == 4.5 and cfg["research"]["candidates"] == 8
+    assert cfg["research"]["fx_to_eur"]["USD"] == 0.9 and "GBP" not in cfg["research"]["fx_to_eur"]
+
+    page = client.get("/settings")
+    assert "Obrázky a upscaler" in page.text and "Počet testovaných nik" in page.text
+
+    bad = client.post("/settings", data={
+        "image_width": "abc", "image_upscaler_gpu": "x", "research_min_price": "30", "research_max_price": "10",
+        "research_fx_USD": "-1",
+    })
+    assert bad.status_code == 200 and "Nastavení nebylo uloženo" in bad.text
+    assert core.read_config()["image"]["width"] == 1024
+
+    client.post("/settings", data={"image_upscaler": ""}, follow_redirects=False)
+    assert "upscaler" not in core.read_config()["image"]

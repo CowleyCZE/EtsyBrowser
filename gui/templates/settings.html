@@ -51,6 +51,29 @@
   </div>
 
   <div class="card">
+    <h2>Obrázky a upscaler</h2>
+    <p class="muted">Prázdné pole = výchozí hodnota. Změna se projeví bez restartu (config se načítá před každou úlohou).</p>
+    <label>Šířka obrázku (px) <input type="text" name="image_width" value="{{ s.image.get('width', '') }}"></label>
+    <label>Výška obrázku (px) <input type="text" name="image_height" value="{{ s.image.get('height', '') }}"></label>
+    <label>Upscaler <input type="text" name="image_upscaler" value="{{ s.image.get('upscaler', '') }}" placeholder="none"></label>
+    <label>Upscaler model <input type="text" name="image_upscaler_model" value="{{ s.image.get('upscaler_model', '') }}"></label>
+    <label>Upscaler cesta <input type="text" name="image_upscaler_path" value="{{ s.image.get('upscaler_path', '') }}"></label>
+    <label>Upscaler timeout (s) <input type="text" name="image_upscaler_timeout" value="{{ s.image.get('upscaler_timeout', '') }}"></label>
+    <label>Upscaler GPU ID <input type="text" name="image_upscaler_gpu" value="{{ s.image.get('upscaler_gpu', '') }}" placeholder="prázdné = automaticky"></label>
+  </div>
+
+  <div class="card">
+    <h2>Průzkum trhu</h2>
+    <label>Min. doporučená cena (EUR) <input type="text" name="research_min_price" value="{{ s.research.get('min_price', '') }}"></label>
+    <label>Max. doporučená cena (EUR) <input type="text" name="research_max_price" value="{{ s.research.get('max_price', '') }}"></label>
+    <label>Počet testovaných nik <input type="text" name="research_candidates" value="{{ s.research.get('candidates', '') }}"></label>
+    <p class="muted">Kurzy do EUR pro ceny z inzerátů (prázdné = výchozí kurz).</p>
+    {% for code in ['USD', 'GBP', 'CAD', 'AUD', 'CHF'] %}
+    <label>{{ code }} → EUR <input type="text" name="research_fx_{{ code }}" value="{{ s.research.get('fx_to_eur', {}).get(code, '') }}"></label>
+    {% endfor %}
+  </div>
+
+  <div class="card">
     <h2>Groq (texty)</h2>
     <label>Model <input type="text" name="groq_model" value="{{ s.groq.get('model', '') }}"></label>
     <label>Timeout (s) <input type="text" name="groq_timeout" value="{{ s.groq.get('timeout', '') }}"></label>
