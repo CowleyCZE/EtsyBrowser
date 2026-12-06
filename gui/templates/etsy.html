@@ -29,6 +29,30 @@
 </div>
 {% endif %}
 
+<div class="card">
+  <h2>Synchronizace listingů</h2>
+  <p class="muted">Stáhne stavy, titulky a ceny listingů z Etsy a aktualizuje lokální produkty (jen ty s listing_id). Ukáže i ručně smazané/deaktivované listingy.</p>
+  <form method="post" action="/etsy/sync"><button class="btn secondary" type="submit">Synchronizovat s Etsy</button></form>
+  {% if sync_report %}
+  <p class="muted">Poslední synchronizace: <strong>{{ sync_report.synced_at }}</strong> — lokálně {{ sync_report.local_with_listing }}, na Etsy {{ sync_report.remote_listings }}, aktualizováno {{ sync_report.updated }}, rozdílů {{ sync_report.differences | length }}.</p>
+  {% if sync_report.differences %}
+  <table>
+    <thead><tr><th>Produkt</th><th>Pole</th><th>Lokálně</th><th>Etsy</th></tr></thead>
+    <tbody>
+      {% for d in sync_report.differences %}
+      <tr>
+        <td><a href="/products/{{ d.kind }}/{{ d.folder | urlencode }}">{{ d.folder }}</a></td>
+        <td>{{ d.pole }}</td>
+        <td>{{ d.lokalne }}</td>
+        <td>{{ d.etsy }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% endif %}
+</div>
+
 {% if oauth.running or oauth.done %}
 <div class="card">
   <h2>Průběh připojení</h2>

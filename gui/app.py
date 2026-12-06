@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 
 import sys
 
-from . import core, csvtools, diagnostics, mockups, products, tasks, watchdog
+from . import core, csvtools, diagnostics, mockups, products, sync, tasks, watchdog
 
 RECORDER_DEFAULT_URL = "https://www.etsy.com/your/shops/me/tools/listings/create"
 
@@ -98,7 +98,8 @@ def dashboard(request: Request):
 @app.get("/etsy", response_class=HTMLResponse)
 def etsy_page(request: Request):
     return render(request, "etsy.html", token=core.token_status(), oauth=core.oauth_snapshot(),
-                  test=None, shop_id=core.read_env(core.ENV_PATH).get("ETSY_SHOP_ID", ""))
+                  test=None, shop_id=core.read_env(core.ENV_PATH).get("ETSY_SHOP_ID", ""),
+                  sync_report=sync.load_report())
 
 
 @app.post("/etsy/test", response_class=HTMLResponse)
@@ -106,6 +107,13 @@ def etsy_test(request: Request):
     result = core.test_etsy_connection()
     return render(request, "etsy.html", token=core.token_status(), oauth=core.oauth_snapshot(),
                   test=result, shop_id=core.read_env(core.ENV_PATH).get("ETSY_SHOP_ID", ""))
+
+
+@app.post("/etsy/sync")
+def etsy_sync():
+    """V-4: synchronizace stavů listingů z Etsy do lokálních produktů."""
+    job = _start_job("Synchronizace listingů z Etsy", tasks.sync_listings)
+    return redirect(f"/jobs/{job.id}")
 
 
 @app.post("/etsy/connect")

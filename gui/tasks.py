@@ -118,6 +118,20 @@ def activate_listing(product_dir: str):
     return _robot().activate_etsy_listing(product_dir)
 
 
+def sync_listings():
+    """V-4: stáhne listingy z Etsy a aktualizuje lokální produkty (stav, titulek, cena)."""
+    from . import sync
+
+    core.reload_env()
+    from automation.etsy_api import EtsyAuthError, EtsyClient
+
+    try:
+        client = EtsyClient.from_env()
+    except EtsyAuthError as exc:
+        raise RuntimeError(f"Etsy klient nelze vytvořit: {exc}") from exc
+    return sync.run_sync(client)
+
+
 def bulk_action(items: List[str], action: str):
     """V-3: hromadná akce nad vybranými produkty ("kind|folder") jako jedna úloha.
 

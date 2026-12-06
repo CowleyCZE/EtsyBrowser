@@ -795,3 +795,64 @@ def test_diagnostics_page_and_checks(client, tmp_path, monkeypatch):
     monkeypatch.setattr(diagnostics, "_ping", lambda url, headers=None: (False, "timeout"))
     page = client.get("/diagnostics")
     assert "✗ Groq API klíč" in page.text and "Zkontroluj klíč" in page.text
+
+
+def test_sync_listings_from_etsy(client, tmp_path, monkeypatch):
+    """V-4: synchronizace stavů/titulků/cen listingů z Etsy do listing_data.json."""
+    from gui import sync
+
+    singles = tmp_path / "Singles"
+    for name, state, title, price in (
+        ("SP-1_Test", "draft", "Starý titulek", 5.0),
+        ("SP-2_Test", "draft", "Stejný titulek", 7.5),
+        ("SP-3_Test", "active", "Smazaný na Etsy", 3.0),
+    ):
+        folder = singles / name
+        (folder / "03_Metadata").mkdir(parents=True)
+        (folder / "03_Metadata" / "listing_data.json").write_text(json.dumps({
+            "title": title, "pricing": {"amount": price, "currency": "EUR"},
+            "etsy": {"state": state, "listing_id": {"SP-1_Test": 101, "SP-2_Test": 202, "SP-3_Test": 303}[name]},
+        }), encoding="utf-8")
+    monkeypatch.setattr(sync.products, "KINDS", {"single": ("Single", singles), "bundle": ("Bundle", tmp_path / "nic")})
+    monkeypatch.setattr(sync, "REPORT_PATH", tmp_path / "sync_report.json")
+    listings = {
+        "active": [{"listing_id": 101, "title": "Nový titulek", "state": "active",
+                    "price": {"amount": 990, "divisor": 100, "currency_code": "EUR"}}],
+        "draft": [{"listing_id": 202, "title": "Stejný titulek", "state": "draft",
+                   "price": {"amount": 750, "divisor": 100, "currency_code": "EUR"}}],
+        "inactive": [],
+    }
+
+    class FakeClient:
+        def get_shop_listings(self, state="active", limit=100, offset=0):
+            return listings[state]
+
+    report = sync.run_sync(FakeClient())
+    assert report["updated"] == 1 and report["remote_listings"] == 2
+    diff101 = [d for d in report["differences"] if d["listing_id"] == "101"]
+    assert [d["pole"] for d in diff101] == ["state", "title", "amount"]
+    assert diff101[0]["lokalne"] == "draft" and diff101[0]["etsy"] == "active"
+    assert diff101[1]["etsy"] == "Nový titulek" and diff101[2]["etsy"] == "9.9"
+    meta1 = json.loads((singles / "SP-1_Test" / "03_Metadata" / "listing_data.json").read_text(encoding="utf-8"))
+    assert meta1["etsy"]["state"] == "active" and meta1["title"] == "Nový titulek" and meta1["pricing"]["amount"] == 9.9
+    meta2 = json.loads((singles / "SP-2_Test" / "03_Metadata" / "listing_data.json").read_text(encoding="utf-8"))
+    assert meta2["title"] == "Stejný titulek" and meta2["pricing"]["amount"] == 7.5
+    assert (tmp_path / "sync_report.json").is_file()
+    missing = [d for d in report["differences"] if d["listing_id"] == "303"]
+    assert missing and "nenalezen" in missing[0]["etsy"]
+
+    saved = client.get("/etsy")
+    assert "Poslední synchronizace" in saved.text and "Nový titulek" in saved.text
+
+    class BrokenClient:
+        def get_shop_listings(self, state="active", limit=100, offset=0):
+            return None
+
+    with pytest.raises(RuntimeError):
+        sync.run_sync(BrokenClient())
+
+    from automation.etsy_api import EtsyAuthError
+
+    monkeypatch.setattr("automation.etsy_api.EtsyClient.from_env", classmethod(lambda cls: (_ for _ in ()).throw(EtsyAuthError("offline"))))
+    started = client.post("/etsy/sync", follow_redirects=False)
+    assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")

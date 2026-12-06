@@ -489,7 +489,7 @@ def oauth_snapshot() -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Sklad produktů
 # ---------------------------------------------------------------------------
-STATUS_LABELS = {"active": "publikováno", "draft": "draft na Etsy"}
+STATUS_LABELS = {"active": "publikováno", "draft": "draft na Etsy", "inactive": "neaktivní (Etsy)"}
 
 
 def list_products() -> List[Dict[str, Any]]:
