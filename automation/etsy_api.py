@@ -14,7 +14,7 @@ import os
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import requests
 
@@ -34,10 +34,20 @@ HTTP_TIMEOUT = (5, 30)          # (připojení, čtení) v sekundách
 UPLOAD_TIMEOUT = (5, 120)       # nahrávání obrázků je pomalejší
 REFRESH_MARGIN_SECONDS = 120    # obnovit token, pokud vyprší dřív než za 2 min
 MAX_RETRIES = 3                 # opakování při 429 / 5xx / síťové chybě
-FILE_UPLOAD_TIMEOUT = (5, 300)  # digitální soubory až 20 MB
+FILE_UPLOAD_TIMEOUT = (10, 900)  # digitální soubory až 20 MB; pomalé uploady můžou potřebovat víc než 5 minut
 MAX_LISTING_FILE_BYTES = 20 * 1024 * 1024  # limit Etsy na jeden digitální soubor
 FILE_UPLOAD_ATTEMPTS = 3                    # opakování při 400 (Etsy endpoint pro soubory je občas nespolehlivý)
 FILE_UPLOAD_RETRY_DELAYS = (5, 20, 60)      # čekání mezi pokusy (s)
+
+
+def _file_upload_timeout() -> Tuple[int, float]:
+    """Timeout pro upload digitálních souborů; proměnnou ETSY_FILE_UPLOAD_TIMEOUT (sekundy) lze přepsat."""
+    raw = os.getenv("ETSY_FILE_UPLOAD_TIMEOUT")
+    try:
+        seconds = float(raw) if raw else FILE_UPLOAD_TIMEOUT[1]
+    except (TypeError, ValueError):
+        seconds = FILE_UPLOAD_TIMEOUT[1]
+    return (FILE_UPLOAD_TIMEOUT[0], max(1.0, seconds))
 
 
 class EtsyAuthError(RuntimeError):
@@ -378,7 +388,7 @@ class EtsyClient:
                     response = self._request(
                         "POST",
                         url,
-                        timeout=FILE_UPLOAD_TIMEOUT,
+                        timeout=_file_upload_timeout(),
                         files={"file": (upload_name, content, mime)},
                         data={"name": upload_name, "rank": rank},
                     )

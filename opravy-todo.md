@@ -2,7 +2,7 @@
 
 **Poslední aktualizace:** 30. listopadu 2026
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
-**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (1. 12. 2026: 158/158 včetně testů líného configu, TEST_ART fallbacku, oddělení mockup logiky od CLI, zachytávání loggingu v GUI úlohách, JSON API /jobs/api a centrální evidence listingů, mazání produktů, výpis tiskových souborů, editor promptů a kontrolní náhled před odesláním), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
+**Stav ověření:** automatické testy (`python -m pytest tests`) prošly (6. 12. 2026: 162/162 včetně testů líného configu, TEST_ART fallbacku, oddělení mockup logiky od CLI, zachytávání loggingu v GUI úlohách, JSON API /jobs/api a centrální evidence listingů, mazání produktů, výpis tiskových souborů, editor promptů a kontrolní náhled před odesláním), GUI startuje a jeho stránky vracejí 200, Chrome se spouští z Pythonu (headless test s example.com), stránka Mockupy byla ručně vyzkoušena. NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), publikace přes Etsy API, Selenium upload na Etsy, editor šablon, migrace a veškeré „napsáno“ níže.
 
 ---
 
@@ -24,12 +24,19 @@ Pozn.: následující změny jsou napsané, ale NEOTESTOVANÉ proti živému Ets
 
 - [ ] **Ověřit publikaci na reálném draftu** - ČÁSTEČNĚ HOTOVO #nová-chyba
   - Hotovo: `taxonomy_id` z taxonomie (nebo `ETSY_TAXONOMY_ID`), tags jako řetězec, titulek ≤140, max 13 tagů ≤20 znaků, AI disclosure v popisu, ZIPy do `04_Delivery/`, `upload_listing_file`, `update_listing_state`, zveřejnění až po potvrzení, `etsy.listing_id` v `listing_data.json` brání duplicitám. Z GUI jde publikovat z detailu produktu (tlačítka „Nahrát jako draft“ a „Zveřejnit“).
-  - Zbývá: spustit na jednom produktu, ověřit formát `tags` (řetězec vs. pole) a nalezené `taxonomy_id`, případně opravit.
+  - Doplněno (6. 12. 2026): ověřeno na živém Etsy — draft 4633694877 vytvořen pro `SP-261123-02-S_melnik` (`publish_draft`), `listing_id` zapsán v `listing_data.json`, state `draft`, žádná publikace. `tags` se posílají jako form-data (řetězec), `taxonomy_id` chyběl v datech produktu a použila se fallback logika. 8/8 obrázků nahráno, 2/3 ZIPy nahrány (`Part2.zip` selhal na write timeout — nový bod níže). Report `docs/cli_report_2026-12-06.md`.
 - [x] **Etsy vrací 400 při nahrávání digitálního souboru (PDF s odkazem)** - OPRAVENO retry (ověřit) #nová-chyba
   - Příznaky (24. 11. 04:01, listing 4623552003): `{"error":"An error ocurred while uploading your file, please try again."}`, PDF se nehodilo na draft, obrázky ano. Endpoint pro soubory občas vrací 400 i pro platný požadavek (typicky krátce po vytvoření listingu); kód navíc dělal druhý pokus (ASCII název) jen při diakritice, tedy pro čistě ASCII názvy jen jeden pokus.
   - OPRAVENO v `automation/etsy_api.py`: `upload_listing_file` opakuje pokusy (3× s čekáním 5/20/60 s), při diakritice zkusí i ASCII název, posílá MIME typ podle přípony a po každé chybě ověří, zda soubor na listingu přesto není. Ověřit opakovaným nahráním PDF na draft;
 - [x] **Limit Etsy 5 souborů × 20 MB vs. velikost tiskových souborů** - OPRAVENO (viz B-4), ověřit #nová-chyba
   - Bundle (5 artů × 5 velikostí JPEG q95) se do limitu nevejde; `build_delivery_zips` to detekuje a draft nevytvoří. Rozhodnout: PDF s odkazem ke stažení, nižší kvalita/menší sada velikostí pro doručení, nebo jiný způsob doručení.
+
+- [ ] **Write timeout při nahrávání velkého digitálního souboru (`Part2.zip`)** - OPRAVENO (ověřit na živém uploadu) #nová-chyba
+  - Příznaky (6. 12. 2026, draft 4633694877): `Part1.zip` i `Part3.zip` prošly, `Part2.zip` selhal 3× na `TimeoutError('The write operation timed out')` i při opakovaném pokusu; ostatní soubory stejné velikosti prošly. `requests` timeout (5, 300) s zahrnuje i odesílání těla požadavku — pomalý upload ~20 MB může 300 s překročit.
+  - OPRAVENO v `automation/etsy_api.py`: `FILE_UPLOAD_TIMEOUT` zvýšen na (10, 900) a čtecí/zápisovou složku lze přepsat proměnnou `ETSY_FILE_UPLOAD_TIMEOUT` (sekundy) — čteno při každém pokusu, takže stačí nastavit v `.env` a udělat `core.reload_env()`. Nové testy `tests/test_etsy_file_upload.py`. Ověřit opakovaným nahráním `Part2.zip` na draft (případně nastavit `ETSY_FILE_UPLOAD_TIMEOUT` výš).
+
+- [ ] **Dokončit nebo smazat draft 4633694877 na Etsy** - ZBÝVÁ NA UŽIVATELE #nová-chyba
+  - Na draftu z 6. 12. 2026 chybí `Part2.zip` (2/3 digitálních souborů); NEZVEŘEJŇOVAT. V Etsy UI ho ručně dokončete (nahrát chybějící soubor) nebo smažte.
 
 ---
 
@@ -78,7 +85,8 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 - [x] **GUI-0: Kostra aplikace** - OVĚŘENO (1. 12. 2026): všechny stránky vrací 200 (`tests/test_gui_smoke.py::test_pages_render`), GUI uživatel spouštěl. Sekce „Rychlý start – GUI“ doplněna do `README.md` (bash start.sh / python -m gui, port 8080 přes `GUI_PORT`).
 - [x] **GUI-1: Dashboard** - NAPSÁNO, neotestováno. Obsahuje poslední úlohy; chybí rychlá tlačítka.
   - Doplněno (1. 12. 2026): rychlá tlačítka na dashboardu (Generovat, Uploader, Mockupy, Sklad, Nastavení) vedle karet. 154/154 testů.
-- [ ] **GUI-2: Připojení k Etsy** - NAPSÁNO, neotestováno. Opraveno: tlačítko dřív nenašlo `ETSY_API_KEY` uložený v kořenovém `.env` (OAuth skript čte jen `oauth/.env`).
+- [x] **GUI-2: Připojení k Etsy** - NAPSÁNO, neotestováno. Opraveno: tlačítko dřív nenašlo `ETSY_API_KEY` uložený v kořenovém `.env` (OAuth skript čte jen `oauth/.env`).
+  - Doplněno (6. 12. 2026): ověřeno na živém Etsy — token se automaticky obnovil, `python automation/etsy_api.py` vypsalo „Spojení úspěšné! Obchod: StorkVisionArt“, `tasks.etsy_data_available()` = True (report `docs/cli_report_2026-12-06.md`). `http://127.0.0.1:8080/etsy` vrátilo 404, protože na portu 8080 na uživatelově stroji běžela jiná služba (není chyba GUI; `/etsy` vrací 200 v `tests/test_gui_smoke.py`).
 - [ ] **GUI-3: Nastavení** - NAPSÁNO, neotestováno. Chybí nastavení cest ke složkám (závisí na refaktoru `Config`).
 - [x] **GUI-4: Sklad produktů** - NAPSÁNO, neotestováno: seznam s náhledy, hledání, filtr stavu, úprava titulku, popisu, tagů a ceny. Chybí smazání a zobrazení tiskových souborů.
   - Doplněno (1. 12. 2026): smazání produktu z disku (`POST /products/{kind}/{folder}/delete`, `shutil.rmtree` s povinným potvrzením zaškrtnutím, listing na Etsy zůstává — upozornění v UI) a karta „Tiskové soubory (04_Delivery)“ v detailu produktu (název, velikost, stažení přes nové `/delivery/{kind}/{folder}/{filename}` s ochranou proti cestě mimo produkt). Testy `test_product_shows_delivery_files_and_download`, `test_product_delete_requires_confirm_and_removes_dir`. 156/156 testů.
@@ -131,7 +139,7 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 - P2 (Střední): 9 (příprava a úklid) + 15 (GUI) = 24
 - P3 (Nízké): 3
 - P4 (Dlouhodobé): 4
-- **Celkem otevřeno: 35**
+- **Celkem otevřeno: 34**
 
 ---
 
@@ -140,7 +148,8 @@ Poznámka: vše níže označené „napsáno“ je NEOTESTOVANÉ. Nejdřív spu
 Zkontrolováno čtením kódu (`gui/tasks.py`, `automation/super_robot.py`, `gui/templates/generate.html`). Nic z toho nebylo spuštěno; opravy označené níže jako opravené je nutné ověřit (`python -m pytest tests` a ruční běh).
 
 ### Opravené chyby (ověřit)
-- [ ] **B-1 Bundle nejde vygenerovat: `TypeError: Client.__init__() got an unexpected keyword argument 'proxies'`** (historie úloh 22. 11. 23:11). Příčina: `groq==0.4.2` je nekompatibilní s `httpx>=0.28`. OPRAVENO v `requirements.txt` (`groq>=0.18`), **je nutné spustit `pip install -U -r requirements.txt` ve `.venv`** a znovu vyzkoušet. Týká se i Generování ze seznamu (SEO texty).
+- [x] **B-1 Bundle nejde vygenerovat: `TypeError: Client.__init__() got an unexpected keyword argument 'proxies'`** (historie úloh 22. 11. 23:11). Příčina: `groq==0.4.2` je nekompatibilní s `httpx>=0.28`. OPRAVENO v `requirements.txt` (`groq>=0.18`), **je nutné spustit `pip install -U -r requirements.txt` ve `.venv`** a znovu vyzkoušet. Týká se i Generování ze seznamu (SEO texty).
+  - Doplněno (6. 12. 2026): `pip install -U -r requirements.txt` v `.venv` proběhlo, `groq` 1.7.0 (>= 0.18); testy prošly. Report `docs/cli_report_2026-12-06.md`. Opakování generování bundlu na živém běhu zůstává v bodě „Co ověřit po opravách“.
 - [x] **B-2 Selhání se tvářilo jako „hotovo“.** `generate_bundle` vracel `False` a SOLO nevracelo nic, úloha tedy skončila jako úspěšná i bez jediného produktu. OPRAVENO v `gui/tasks.py` a `run_solo_mode` (vrací počet ok/failed, při 0 úspěších vyhodí chybu; výsledek úlohy ukazuje „Vytvořeno X, selhalo Y“). Ověřit, že `tests/test_gui_smoke.py` s tím počítá.
   - Doplněno (6. 12. 2026): ověřeno testy — `gui/tasks.py` (řádky 79–80) vrací „Vytvořeno X produktů, selhalo Y“ a při 0 úspěšných volá RuntimeError; `tests/test_delivery_and_seo.py` pokrývá `run_solo_mode` pro {"ok": 1, "failed": 0} i {"ok": 0, "failed": 1}. 159/159 testů.
 - [ ] **S-1 „Archivovat frontu“ nearchivovala podsložky `Batch_*`.** Fronta v GUI je ukazuje (`queue_files` používá `rglob`), ale `archive_old_files` brala jen soubory v kořeni, takže obrázky z generování ze seznamu zůstávaly a po dalším „Zpracovat“ vznikaly duplicitní produkty. OPRAVENO: prochází podsložky, používá `shutil.move` (`os.rename` selhává mezi disky) a maže prázdné `Batch_*`.
