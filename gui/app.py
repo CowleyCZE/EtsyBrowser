@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 
 import sys
 
-from . import core, csvtools, mockups, products, tasks
+from . import core, csvtools, mockups, products, tasks, watchdog
 
 RECORDER_DEFAULT_URL = "https://www.etsy.com/your/shops/me/tools/listings/create"
 
@@ -126,6 +126,7 @@ async def settings_save(request: Request):
     errors = core.apply_settings(form)
     if errors:
         return render(request, "settings.html", s=core.settings_view(), errors=errors)
+    watchdog.restart()
     return redirect("/settings", "Nastavení bylo uloženo.")
 
 
@@ -146,6 +147,7 @@ def _generate_page(request: Request, research_id: str = "", import_text: str = "
                preview_missing=tasks.missing_keys(tasks.build_required_keys(preview)) if preview else [],
                import_text=import_text, import_errors=import_errors or [],
                ai_prompt=tasks.ai_prompt(prompt_theme), prompt_theme=prompt_theme, theme_value=theme_value,
+               watchdog_on=watchdog.running(),
                estimate=tasks.generation_estimate(
                    preview.get("recommended_image_count", 5) if preview else 5),
                etsy_data=tasks.etsy_data_available(), status_code=status_code)

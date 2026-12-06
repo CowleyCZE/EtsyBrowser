@@ -181,6 +181,7 @@
   </script>
 
   <h3>Fronta ({{ queue | length }})</h3>
+  {% if watchdog_on %}<p class="muted">Auto-mód fronty běží — nové obrázky se zpracují samy (lze vypnout v Nastavení).</p>{% endif %}
   {% if queue %}
   <form method="post" action="/generate/solo">
     <input type="hidden" name="n" value="{{ queue | length }}">

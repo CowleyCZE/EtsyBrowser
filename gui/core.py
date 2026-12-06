@@ -199,6 +199,7 @@ def settings_view() -> Dict[str, Any]:
         "groq": cfg.get("groq", {}),
         "paths": path_rows,
         "cfg": cfg,
+        "auto_queue": bool(cfg.get("auto_queue", False)),
     }
 
 
@@ -280,6 +281,7 @@ def apply_settings(form) -> List[str]:
     if max_per_hour is not None:
         cfg["max_products_per_hour"] = max_per_hour
     cfg["headless"] = form.get("headless") == "on"
+    cfg["auto_queue"] = form.get("auto_queue") == "on"
     etsy_url = str(form.get("etsy_url", "")).strip()
     if etsy_url:
         cfg["etsy_url"] = etsy_url

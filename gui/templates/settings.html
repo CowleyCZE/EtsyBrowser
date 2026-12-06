@@ -37,6 +37,7 @@
     <label>Max. produktů za hodinu <input type="text" name="max_products_per_hour" value="{{ s.cfg.get('max_products_per_hour', '') }}"></label>
     <label>URL správy obchodu <input type="text" name="etsy_url" value="{{ s.cfg.get('etsy_url', '') }}"></label>
     <label class="check"><input type="checkbox" name="headless" {% if s.cfg.get('headless') %}checked{% endif %}> Spouštět prohlížeč bez okna (headless)</label>
+    <label class="check"><input type="checkbox" name="auto_queue" {% if s.auto_queue %}checked{% endif %}> Automaticky zpracovávat nové obrázky ve frontě (watchdog)</label>
   </div>
 
   <div class="card">

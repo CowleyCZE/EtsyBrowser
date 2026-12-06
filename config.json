@@ -13,5 +13,6 @@
     "timeout": 60,
     "max_retries": 3
   },
-  "prices": {}
+  "prices": {},
+  "auto_queue": false
 }
