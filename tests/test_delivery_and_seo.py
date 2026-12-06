@@ -297,6 +297,93 @@ def test_archive_queue_file_flattens_subfolders(tmp_path, monkeypatch):
     assert not (queue / "Batch_1").exists()
 
 
+def test_archive_old_files_moves_batch_subfolders(tmp_path, monkeypatch):
+    """S-1: archivace fronty bere i podslozky Batch_* (jako je zobrazuje fronta v GUI)."""
+    from PIL import Image
+
+    queue = _redirect_dirs(monkeypatch, tmp_path)
+    (queue / "Batch_7").mkdir()
+    Image.new("RGB", (10, 10), "red").save(queue / "Batch_7" / "obrazek.png")
+    (queue / "Batch_7" / "tema.txt").write_text("hrad", encoding="utf-8")
+    sr.save_topics({"Batch_7/obrazek.png": "hrad, modra"})
+
+    sr.archive_old_files()
+
+    assert list((tmp_path / "arch").rglob("Batch_7__obrazek.png"))
+    assert list((tmp_path / "arch").rglob("Batch_7__tema.txt"))
+    assert not (queue / "Batch_7").exists()  # prazdna Batch_* slozka se uklidi
+    assert sr.load_topics() == {}
+    assert sr.run_solo_mode(interactive=False) == {"ok": 0, "failed": 0}  # uz nic nezbylo k duplicite
+
+
+def test_solo_respects_exif_orientation(tmp_path, monkeypatch):
+    """S-4: fotka z telefonu s EXIF orientaci 6 se do tisku ulozi spravne otocena."""
+    from PIL import Image
+
+    queue = _redirect_dirs(monkeypatch, tmp_path)
+    img = Image.new("RGB", (2000, 1000), "green")  # nauchte lezici, EXIF rika: otocit o 90°
+    exif = img.getexif()
+    exif[0x0112] = 6
+    img.save(queue / "Telefon.jpg", exif=exif.tobytes())
+    monkeypatch.setattr(sr, "GROQ_API_KEY", None)
+    monkeypatch.setattr(sr, "make_mockups", lambda *a, **k: (8, []))
+    seen = []
+    monkeypatch.setattr(sr, "process_high_quality_print", lambda im, *a, **k: seen.append(im.size))
+
+    assert sr.run_solo_mode(interactive=False) == {"ok": 1, "failed": 0}
+    assert seen == [(1000, 2000)]  # transpose aplikovan
+
+    product = next((tmp_path / "w" / "Singles").iterdir())
+    with Image.open(product / "00_Master_Source.png") as master:
+        assert master.size == (1000, 2000)
+
+
+def test_generate_image_retries_then_succeeds(monkeypatch):
+    """B-8: vygenerovani zkusi az 3x (429/5xx/timeout/vadny obrazek), pak uspeje."""
+    from PIL import Image
+
+    monkeypatch.setenv("POLLINATIONS_API_KEY", "test-key")
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(buf, format="PNG")
+    calls = []
+
+    class _Resp:
+        def __init__(self, status_code, content=b""):
+            self.status_code, self.content, self.text = status_code, content, ""
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        calls.append(url)
+        if len(calls) < 3:
+            return _Resp(429)
+        return _Resp(200, buf.getvalue())
+
+    monkeypatch.setattr(sr.requests, "get", fake_get)
+    monkeypatch.setattr(sr.time, "sleep", lambda s: None)  # bez cekani mezi pokusy
+
+    out = sr.generate_image("hrad")
+    assert out is not None and out.size == (4, 4)
+    assert len(calls) == 3
+
+
+def test_generate_image_client_error_does_not_retry(monkeypatch):
+    """B-8: chyba klienta (401/400) se opakovanim nevyresi - jen 1 pokus."""
+    monkeypatch.setenv("POLLINATIONS_API_KEY", "test-key")
+    calls = []
+
+    class _Resp:
+        status_code, content, text = 401, b"", "unauthorized"
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        calls.append(url)
+        return _Resp()
+
+    monkeypatch.setattr(sr.requests, "get", fake_get)
+    monkeypatch.setattr(sr.time, "sleep", lambda s: None)
+
+    assert sr.generate_image("hrad") is None
+    assert len(calls) == 1
+
+
 # --- Groq: vyřazený model, zastavení bez promptů ---
 
 class _FakeGroq:
