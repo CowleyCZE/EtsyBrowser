@@ -495,6 +495,33 @@ def print_sizes_for(size):
     return LANDSCAPE_SIZES if aspect > 1 else PORTRAIT_SIZES
 
 
+CROP_WARNING_FRACTION = 0.30  # S-7: varovani, kdyz stredovy orez ztrati vic nez 30 % obrazu
+
+
+def crop_loss_fraction(img_size, target_w, target_h):
+    """Podíl plochy obrazu ztracený středovým orezem na poměr cílové tiskové velikosti (0.0–1.0)."""
+    w, h = img_size
+    if not w or not h or not target_w or not target_h:
+        return 0.0
+    src_aspect = w / h
+    target_aspect = target_w / target_h
+    if abs(src_aspect - target_aspect) < 0.01:
+        return 0.0
+    if src_aspect > target_aspect:  # orez po šířce
+        return 1.0 - (h * target_aspect) / w
+    return 1.0 - (w / target_aspect) / h
+
+
+def crop_warnings_for(img_size):
+    """S-7: varování pro tiskové velikosti, kde by středový orez ztratil více než CROP_WARNING_FRACTION obrazu."""
+    warnings = []
+    for size in print_sizes_for(img_size):
+        loss = crop_loss_fraction(img_size, size["w"], size["h"])
+        if loss > CROP_WARNING_FRACTION:
+            warnings.append(f"{size['name']}: ořez ztratí ~{round(loss * 100)} % obrazu.")
+    return warnings
+
+
 def _all_size_tokens():
     return sorted({s["name"].split("-")[0] for group in (PORTRAIT_SIZES, LANDSCAPE_SIZES, SQUARE_SIZES) for s in group}
                   | {"15x20", "16x20", "16x9", "20x11", "24x13"})
@@ -668,7 +695,8 @@ def _run_realesrgan_upscale(source_img, upscaler_path: str, model_name: str, tim
 
 def process_high_quality_print(source_img, output_folder, base_name):
     """Vytvoří tiskové varianty (sada podle poměru stran zdroje) ze zdroje z Pollinations (výchozí 1536x2048).
-    
+
+    Vrací seznam varování S-7 (velikosti s orezem >30 % obrazu).
     Podporuje volitelný AI upscale (Real-ESRGAN) nastavitelný v config.json:
     "image": {
         "upscaler": "none|realesrgan",
@@ -690,6 +718,7 @@ def process_high_quality_print(source_img, output_folder, base_name):
 
     use_ai_upscale = False
     ai_upscaled_img = None
+    crop_warnings = []  # S-7: velikosti s orezem >30 % obrazu
 
     if upscaler_mode == "realesrgan":
         try:
@@ -763,6 +792,13 @@ def process_high_quality_print(source_img, output_folder, base_name):
         
         out_path = os.path.join(output_folder, f"{base_name}-{size_label}.jpg")
         img_final.save(out_path, "JPEG", quality=95, dpi=(300, 300), subsampling=0)
+
+        loss = crop_loss_fraction(proc_img.size, target_w, target_h)  # S-7
+        if loss > CROP_WARNING_FRACTION:
+            emit("super_robot", logging.WARNING, f"   ⚠️ {size_label}: středový orez ztratí ~{round(loss * 100)} % obrazu.")
+            crop_warnings.append(f"{size_label}: ořez ztratí ~{round(loss * 100)} % obrazu.")
+
+    return crop_warnings
 
 # --- 3. LOGIKA AGENTA ---
 
@@ -1522,6 +1558,7 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
     images = []
     try:
         emit("super_robot", logging.INFO, f"\n🖼️  Začínám produkci {total} Art Printů do: {bundle_dir}")
+        warnings = []  # S-7 ořez + neúplnost + mockupy → listing_data.json
         for i, prompt in enumerate(prompts, 1):
             check_cancel()
             step(0.6 * (i - 1) / max(total, 1), f"Generuji obraz {i}/{total}")
@@ -1535,7 +1572,7 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
             images.append(img)
             art_print_dir = os.path.join(print_dir, art_name)
             os.makedirs(art_print_dir, exist_ok=True)
-            process_high_quality_print(img, art_print_dir, art_name)
+            warnings.extend(process_high_quality_print(img, art_print_dir, art_name) or [])
 
         if not images:
             emit("super_robot", logging.ERROR, "❌ Nepodařilo se vygenerovat žádný obrázek (zkontroluj POLLINATIONS_API_KEY a připojení) - bundle nebude dokončen.")
@@ -1543,7 +1580,6 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
             return None
 
         incomplete = len(images) < total
-        warnings = []
         if incomplete:
             warnings.append(f"Bundle je neúplný: vygenerováno {len(images)} z {total} obrazů.")
             emit("super_robot", logging.WARNING, f"⚠️ {warnings[-1]}")
@@ -2191,7 +2227,7 @@ def run_solo_mode(interactive=True):
                 # 3. HQ Printy do 01_Print_Files
                 print_dir = os.path.join(product_dir, "01_Print_Files")
                 _step(0.15, "tiskové soubory")
-                process_high_quality_print(img, print_dir, sku)
+                print_warnings = process_high_quality_print(img, print_dir, sku) or []
                 
                 # 4. Mockupy do 02_Marketing_Assets (8 mockupů pro Etsy listing)
                 marketing_dir = os.path.join(product_dir, "02_Marketing_Assets")
@@ -2219,8 +2255,11 @@ def run_solo_mode(interactive=True):
                 with open(os.path.join(metadata_dir, "listing_data.json"), "w", encoding="utf-8") as f:
                     json.dump(listing_data, f, indent=2, ensure_ascii=False)
                 
+                product_warnings = list(print_warnings)
                 if failed_mockups:
-                    listing_data["warnings"] = ["Nevznikly mockupy: " + ", ".join(failed_mockups)]
+                    product_warnings.append("Nevznikly mockupy: " + ", ".join(failed_mockups))
+                if product_warnings:
+                    listing_data["warnings"] = product_warnings
                     with open(os.path.join(metadata_dir, "listing_data.json"), "w", encoding="utf-8") as f:
                         json.dump(listing_data, f, indent=2, ensure_ascii=False)
                 emit("super_robot", logging.INFO, f"   ✅ Single {sku} vytvořen!")

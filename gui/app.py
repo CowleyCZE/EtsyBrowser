@@ -251,6 +251,15 @@ def queue_thumbnail(name: str = ""):
     return Response(data, media_type="image/jpeg")
 
 
+@app.get("/generate/queue/crops")
+def queue_crops(name: str = ""):
+    """Varování ořezu (>30 % obrazu) pro tiskové velikosti souboru z fronty (S-7)."""
+    warnings = tasks.queue_crop_warnings(name)
+    if warnings is None:
+        return Response(status_code=404)
+    return JSONResponse({"warnings": warnings})
+
+
 @app.post("/generate/queue/delete")
 async def queue_delete(request: Request):
     """Odebere jeden soubor z vstupní fronty (S-9)."""

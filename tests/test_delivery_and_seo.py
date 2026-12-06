@@ -338,6 +338,43 @@ def test_solo_respects_exif_orientation(tmp_path, monkeypatch):
         assert master.size == (1000, 2000)
 
 
+def test_crop_loss_fraction_and_warnings():
+    """S-7: podíl ztracené plochy pri orezu a varování nad 30 %."""
+    assert sr.crop_loss_fraction((1024, 1024), 12, 12) == 0.0
+    assert abs(sr.crop_loss_fraction((1536, 2048), 12, 12) - 0.25) < 0.01
+    assert sr.crop_warnings_for((1536, 2048)) == []  # portret 3:4: sada portraitu ztrácí max 25 %
+    warnings = sr.crop_warnings_for((3000, 1000))  # extrémne široký zdroj
+    assert warnings and any(w.startswith("20x15") for w in warnings) and any(w.startswith("12x12") for w in warnings)
+
+
+def test_process_high_quality_print_reports_crop_warnings(tmp_path):
+    """S-7: tisky hlásí velikosti s orezem >30 % (varování se dostane do warnings produktu)."""
+    from PIL import Image
+
+    out = tmp_path / "print"
+    out.mkdir()
+    img = Image.new("RGB", (3000, 1000), "blue")
+    warnings = sr.process_high_quality_print(img, str(out), "X")
+    assert warnings and any("20x15" in w for w in warnings)
+    assert len(list(out.glob("X-*.jpg"))) == len(sr.LANDSCAPE_SIZES)
+
+
+def test_solo_stores_crop_warnings_in_listing_data(solo, tmp_path, monkeypatch):
+    """S-7: varování orezu z tisku skoncí v listing_data.json (zobrazí se v GUI produktu)."""
+    from PIL import Image
+
+    queue = solo
+    Image.new("RGB", (3000, 1000), "blue").save(queue / "siroky.png")
+    (queue / "Melnik.png").unlink()
+    monkeypatch.setattr(sr, "GROQ_API_KEY", None)
+    monkeypatch.setattr(sr, "make_mockups", lambda *a, **k: (8, []))
+
+    assert sr.run_solo_mode(interactive=False) == {"ok": 1, "failed": 0}
+    product = next((tmp_path / "w" / "Singles").iterdir())
+    meta = json.loads((product / "03_Metadata" / "listing_data.json").read_text(encoding="utf-8"))
+    assert any("ořez" in w for w in meta["warnings"])
+
+
 def test_generate_image_retries_then_succeeds(monkeypatch):
     """B-8: vygenerovani zkusi az 3x (429/5xx/timeout/vadny obrazek), pak uspeje."""
     from PIL import Image
@@ -623,3 +660,21 @@ def test_record_listing_state_ignores_missing_sku_or_id(tmp_path, monkeypatch):
     sr._record_listing_state(None, 123, "draft")
     sr._record_listing_state("SP-2-S", None, "draft")
     assert not (tmp_path / "d" / "listing_registry.json").exists()
+
+
+# --- S-7: náhled ořezů (varování) ve frontě GUI ---
+
+def test_queue_crop_warnings_endpoint(client, tmp_path, monkeypatch):
+    """S-7: /generate/queue/crops vrací varování ořezu, 404 pro neznámý soubor, prázdné pro poškozený."""
+    from PIL import Image
+
+    queue_dir = tmp_path / "in" / "_To_Edit"
+    queue_dir.mkdir(parents=True)
+    Image.new("RGB", (3000, 1000), "blue").save(queue_dir / "siroky.png")
+    (queue_dir / "poskozeny.png").write_bytes(b"not image")
+    monkeypatch.setattr(core, "TO_EDIT_DIR", queue_dir)
+
+    data = client.get("/generate/queue/crops", params={"name": "siroky.png"}).json()
+    assert data["warnings"] and any(w.startswith("20x15") for w in data["warnings"])
+    assert client.get("/generate/queue/crops", params={"name": "neexistuje.png"}).status_code == 404
+    assert client.get("/generate/queue/crops", params={"name": "poskozeny.png"}).status_code == 404  # poškozený obrázek = bez varování

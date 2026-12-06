@@ -162,6 +162,23 @@
     })();
   </script>
 
+  <script>
+    // S-7: varování ořezů (>30 % obrazu) u souborů ve frontě
+    (function () {
+      document.querySelectorAll('.queue-crops[data-crops]').forEach(function (el) {
+        fetch('/generate/queue/crops?name=' + el.dataset.crops)
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (d && d.warnings && d.warnings.length) {
+              el.textContent = '⚠️ Ořez: ' + d.warnings.join(' ');
+              el.classList.add('crop-warn');
+            }
+          })
+          .catch(function () {});
+      });
+    })();
+  </script>
+
   <h3>Fronta ({{ queue | length }})</h3>
   {% if queue %}
   <form method="post" action="/generate/solo">
@@ -174,6 +191,7 @@
         <input type="hidden" name="file_{{ loop.index0 }}" value="{{ f.name }}">
         {{ f.name }} <span class="muted">({{ f.mb }} MB)</span>
         <input type="text" name="topic_{{ loop.index0 }}" value="{{ f.topic }}" maxlength="300" placeholder="téma / klíčová slova (nepovinné), např. misty forest, fog, pine trees">
+        <div class="queue-crops" data-crops="{{ f.name | urlencode }}"></div>
         </div>
         <button class="btn secondary btn-small" type="submit" form="del-{{ loop.index0 }}">Odebrat</button>
       </li>

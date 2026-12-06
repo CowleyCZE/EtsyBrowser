@@ -300,6 +300,26 @@ def queue_thumbnail(name: str, max_side: int = 200) -> Optional[bytes]:
         return None
 
 
+def queue_crop_warnings(name: str) -> Optional[List[str]]:
+    """S-7: varování ořezu (>30 % obrazu) pro tiskové velikosti obrázku z fronty (None, pokud soubor není obrázek)."""
+    base = core.TO_EDIT_DIR
+    try:
+        path = (base / name).resolve()
+        path.relative_to(base.resolve())
+    except (OSError, ValueError):
+        return None
+    if not path.is_file() or path.suffix.lower() not in core.IMAGE_EXTS:
+        return None
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as img:
+            size = ImageOps.exif_transpose(img).size
+    except Exception:  # noqa: BLE001 - poškozený obrázek = žádná varování
+        return None
+    return _robot().crop_warnings_for(size)
+
+
 def delete_queue_file(name: str) -> bool:
     """Smaže soubor z fronty _To_Edit včetně jeho tématu a prázdné rodičovské složky Batch_* (S-9)."""
     base = core.TO_EDIT_DIR
