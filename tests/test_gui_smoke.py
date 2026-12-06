@@ -262,6 +262,27 @@ def test_upload_accepts_images_and_rejects_other_files(client, tmp_path, monkeyp
     assert saved == ["evil_name.png"]  # cesta v názvu je zahozena, text i falešný obrázek odmítnuty
 
 
+def test_queue_thumbnails_and_dropzone(client, tmp_path, monkeypatch):
+    """GUI-7: miniatury fronty (endpoint s ochranou cesty) a dropzone na stránce Generovat."""
+    from PIL import Image
+
+    queue_dir = tmp_path / "queue"
+    queue_dir.mkdir()
+    monkeypatch.setattr(core, "TO_EDIT_DIR", queue_dir)
+    Image.new("RGB", (600, 400), "green").save(queue_dir / "a.png")
+    (queue_dir / "notes.txt").write_bytes(b"text")
+
+    page = client.get("/generate")
+    assert page.status_code == 200
+    assert "queue-thumb" in page.text and "dropzone" in page.text
+
+    ok = client.get("/generate/queue/thumbnail", params={"name": "a.png"})
+    assert ok.status_code == 200 and ok.headers["content-type"].startswith("image/jpeg")
+    assert client.get("/generate/queue/thumbnail", params={"name": "notes.txt"}).status_code == 404
+    assert client.get("/generate/queue/thumbnail", params={"name": "../a.png"}).status_code == 404
+    assert client.get("/generate/queue/thumbnail", params={"name": "neexistuje.png"}).status_code == 404
+
+
 def test_jobs_api_returns_items(client):
     response = client.get("/jobs/api")
     assert response.status_code == 200

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -274,6 +275,29 @@ def queue_files() -> List[Dict[str, Any]]:
                 items.append({"name": str(rel), "mb": round(path.stat().st_size / 1048576, 2),
                               "topic": topics.get(rel.as_posix(), "")})
     return items
+
+
+def queue_thumbnail(name: str, max_side: int = 200) -> Optional[bytes]:
+    """JPEG miniatura obrázku z fronty _To_Edit (None, pokud soubor neexistuje nebo není obrázek)."""
+    base = core.TO_EDIT_DIR
+    try:
+        path = (base / name).resolve()
+        path.relative_to(base.resolve())
+    except (OSError, ValueError):
+        return None
+    if not path.is_file() or path.suffix.lower() not in core.IMAGE_EXTS:
+        return None
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as img:
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, "JPEG", quality=80)
+            return buf.getvalue()
+    except Exception:  # noqa: BLE001 - poškozený obrázek = žádná miniatura
+        return None
 
 
 def prompts_summary() -> Optional[str]:

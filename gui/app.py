@@ -242,6 +242,15 @@ async def generate_upload(request: Request):
     return redirect("/generate", text, "ok" if saved and not errors else "warn")
 
 
+@app.get("/generate/queue/thumbnail")
+def queue_thumbnail(name: str = ""):
+    """Miniatura obrázku z vstupní fronty (GUI-7)."""
+    data = tasks.queue_thumbnail(name)
+    if data is None:
+        return Response(status_code=404)
+    return Response(data, media_type="image/jpeg")
+
+
 @app.post("/generate/solo")
 async def generate_solo(request: Request):
     form = await request.form()

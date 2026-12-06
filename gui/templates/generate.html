@@ -130,10 +130,37 @@
 <div class="card">
   <h2>Vlastní obrázky (SOLO → Single produkty)</h2>
   <p class="muted">Nahraj PNG/JPG (max. 80 MB na soubor). Každý obrázek se zpracuje na samostatný produkt: tiskové velikosti, mockupy a metadata. U každého obrázku můžeš uvést téma/klíčová slova – podle nich Groq vytvoří titulek, popis a 13 tagů. Po úspěšném zpracování se zdrojový obrázek automaticky přesune do <code>03_Archive</code>, takže se nezpracuje podruhé.</p>
-  <form method="post" action="/generate/upload" enctype="multipart/form-data">
-    <input type="file" name="files" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple required>
+  <form id="upload-form" method="post" action="/generate/upload" enctype="multipart/form-data">
+    <div id="dropzone" class="dropzone">Přetáhni sem PNG/JPG obrázky… <span class="muted">(nebo je vyber níže)</span></div>
+    <input type="file" id="file-input" name="files" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple required>
     <button class="btn secondary" type="submit">Nahrát do fronty</button>
   </form>
+  <script>
+    (function () {
+      var zone = document.getElementById('dropzone');
+      var input = document.getElementById('file-input');
+      if (!zone || !input) return;
+      var setFiles = function (fileList) {
+        try {
+          var dt = new DataTransfer();
+          for (var i = 0; i < fileList.length; i++) dt.items.add(fileList[i]);
+          input.files = dt.files;
+        } catch (e) { input.files = fileList; }
+        var n = input.files.length;
+        zone.textContent = n ? ('Ve frontě k nahrání: ' + n + ' soubor(ů).') : 'Přetáhni sem PNG/JPG obrázky…';
+      };
+      ['dragenter', 'dragover'].forEach(function (ev) {
+        zone.addEventListener(ev, function (e) { e.preventDefault(); zone.classList.add('dragover'); });
+      });
+      ['dragleave', 'drop'].forEach(function (ev) {
+        zone.addEventListener(ev, function (e) { e.preventDefault(); zone.classList.remove('dragover'); });
+      });
+      zone.addEventListener('drop', function (e) {
+        if (e.dataTransfer && e.dataTransfer.files.length) setFiles(e.dataTransfer.files);
+      });
+      input.addEventListener('change', function () { setFiles(input.files); });
+    })();
+  </script>
 
   <h3>Fronta ({{ queue | length }})</h3>
   {% if queue %}
@@ -141,10 +168,13 @@
     <input type="hidden" name="n" value="{{ queue | length }}">
     <ul class="queue-list">
       {% for f in queue %}
-      <li>
+      <li class="queue-item">
+        <img class="queue-thumb" src="/generate/queue/thumbnail?name={{ f.name | urlencode }}" alt="" loading="lazy">
+        <div class="queue-info">
         <input type="hidden" name="file_{{ loop.index0 }}" value="{{ f.name }}">
         {{ f.name }} <span class="muted">({{ f.mb }} MB)</span>
         <input type="text" name="topic_{{ loop.index0 }}" value="{{ f.topic }}" maxlength="300" placeholder="téma / klíčová slova (nepovinné), např. misty forest, fog, pine trees">
+        </div>
       </li>
       {% endfor %}
     </ul>
