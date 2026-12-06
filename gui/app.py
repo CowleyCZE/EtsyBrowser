@@ -145,6 +145,8 @@ def _generate_page(request: Request, research_id: str = "", import_text: str = "
                preview_missing=tasks.missing_keys(tasks.build_required_keys(preview)) if preview else [],
                import_text=import_text, import_errors=import_errors or [],
                ai_prompt=tasks.ai_prompt(prompt_theme), prompt_theme=prompt_theme, theme_value=theme_value,
+               estimate=tasks.generation_estimate(
+                   preview.get("recommended_image_count", 5) if preview else 5),
                etsy_data=tasks.etsy_data_available(), status_code=status_code)
     return render(request, "generate.html", **ctx)
 

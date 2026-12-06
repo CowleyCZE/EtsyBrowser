@@ -183,6 +183,33 @@ def missing_keys(keys: List[str]) -> List[str]:
     return [k for k in keys if not (env.get(k) or os.getenv(k))]
 
 
+# V-6: orientační konstanty odhadu rozsahu a času generování bundlu
+ESTIMATE_PRINTS_PER_IMAGE = 5
+ESTIMATE_MOCKUPS = 8
+ESTIMATE_SECONDS_PER_IMAGE = 60
+ESTIMATE_SECONDS_PER_MOCKUP = 15
+ESTIMATE_SECONDS_PER_GROQ = 15
+
+
+def generation_estimate(image_count: int = 5, with_research: bool = True) -> Dict[str, Any]:
+    """V-6: orientační odhad rozsahu a trvání generování bundlu (žádné síťové volání)."""
+    try:
+        image_count = max(1, int(image_count or 5))
+    except (TypeError, ValueError):
+        image_count = 5
+    groq_calls = 1 + (1 if with_research else 0)
+    seconds = (image_count * ESTIMATE_SECONDS_PER_IMAGE
+               + ESTIMATE_MOCKUPS * ESTIMATE_SECONDS_PER_MOCKUP
+               + groq_calls * ESTIMATE_SECONDS_PER_GROQ)
+    return {
+        "images": image_count,
+        "prints": image_count * ESTIMATE_PRINTS_PER_IMAGE,
+        "mockups": ESTIMATE_MOCKUPS,
+        "groq_calls": groq_calls,
+        "minutes": max(1, round(seconds / 60)),
+    }
+
+
 def etsy_data_available() -> bool:
     """Je k dispozici ETSY_API_KEY pro měření skutečných dat (kořenový .env, prostředí i oauth/.env jako EtsyMarketClient)?"""
     return bool(core.read_env(core.ENV_PATH).get("ETSY_API_KEY") or os.getenv("ETSY_API_KEY")

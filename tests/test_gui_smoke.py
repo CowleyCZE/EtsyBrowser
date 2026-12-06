@@ -580,3 +580,19 @@ def test_similar_product_prefills_theme(client, tmp_path, monkeypatch):
     generate = client.get("/generate", params={"theme": "Japandi minimalist botanicals"})
     assert generate.status_code == 200
     assert 'value="Japandi minimalist botanicals"' in generate.text
+
+
+def test_generation_estimate_shown_on_generate_page(client, tmp_path, monkeypatch):
+    """V-6: odhad rozsahu a času před spuštěním generování."""
+    from gui import tasks
+
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "none.env")
+    monkeypatch.setattr(core, "CONFIG_PATH", tmp_path / "none.json")
+
+    estimate = tasks.generation_estimate(5)
+    assert estimate == {"images": 5, "prints": 25, "mockups": 8, "groq_calls": 2, "minutes": estimate["minutes"]}
+    assert estimate["minutes"] >= 5
+    assert tasks.generation_estimate("x")["images"] == 5
+
+    page = client.get("/generate")
+    assert page.status_code == 200 and "Odhad rozsahu" in page.text
