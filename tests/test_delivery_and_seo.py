@@ -678,3 +678,12 @@ def test_queue_crop_warnings_endpoint(client, tmp_path, monkeypatch):
     assert data["warnings"] and any(w.startswith("20x15") for w in data["warnings"])
     assert client.get("/generate/queue/crops", params={"name": "neexistuje.png"}).status_code == 404
     assert client.get("/generate/queue/crops", params={"name": "poskozeny.png"}).status_code == 404  # poškozený obrázek = bez varování
+
+
+def test_print_sizes_follow_source_orientation_and_mockup_sets():
+    """B-5/B-7: sada tisků podle orientace zdroje (čtvercové pro 1:1) a 8 mockupů pro single."""
+    assert sr.print_sizes_for((1536, 2048)) == sr.PORTRAIT_SIZES
+    assert sr.print_sizes_for((2048, 1536)) == sr.LANDSCAPE_SIZES
+    assert sr.print_sizes_for((1536, 1536)) == sr.SQUARE_SIZES
+    assert len(sr.SINGLE_MOCKUP_NAMES) == 8 and len(set(sr.SINGLE_MOCKUP_NAMES)) == 8
+    assert len(sr.BUNDLE_MOCKUP_NAMES) >= 8
