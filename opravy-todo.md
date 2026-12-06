@@ -217,3 +217,43 @@ Kód zkontrolován čtením (`automation/market_research.py`, `automation/super_
 4. **Přidávání:** Nové úkoly přidejte na konec příslušné sekce s `#nová-chyba`
 5. **Formát:** Udržujte stejný formát pro konzistenci
 6. **Postup:** Před pokračováním ověřte, že naposledy označený bod skutečně funguje (spuštění/test), teprve pak pokračujte dalším bodem
+
+---
+
+## 🚀 Nová vylepšení
+
+Návrhy produktového designéra a seniorního vývojáře (11. 12. 2026). Pořadí = doporučená priorita (nejvýše = největší přínos proti vynaložené práci).
+
+- [ ] **V-1: Živý auto-refresh úloh a notifikace dokončení**
+  - Přínos: Uživatel nemusí ručně obnovovat stránku (F5), když běží generování bundlu (řádově minuty) nebo zpracování fronty. Dashboard, `/jobs` i detail úlohy se samy aktualizují a při dokončení se zobrazí oznámení (toast / notifikace prohlížeče), i když je uživatel na jiné stránce GUI.
+  - Princip: Endpoint `/jobs/api` už existuje — malý JS (`setInterval` + `fetch`) v `base.html`, který při běžící úloze polluje JSON a překresluje progress bar + stav; při přechodu do `done`/`failed` flash zpráva nebo Notification API. Žádná změna backendu.
+- [ ] **V-2: Automatické zpracování fronty (watchdog složky `_To_Edit`)**
+  - Přínos: Uživatel jen přetáhne obrázky do fronty a aplikace je sama zpracuje na Single produkty — bez klikání na „Zpracovat frontu". Zrychlí rutinní práci na minimum.
+  - Princip: Opt-in přepínač v Nastavení + dlouhotrvající „watchdog" zadání do `src/jobs.py`, které každou ~30 s zkontroluje frontu a při nových souborech zavolá stávající `run_solo_mode(interactive=False)`; v GUI ukazatel, že auto-mód běží.
+- [ ] **V-3: Hromadné akce ve skladu produktů (bulk)**
+  - Přínos: „Připravit ZIP" a „Nahrát jako draft" dnes jdou jen u jednoho produktu. Zaškrtnutím více produktů se dávka zpracuje jako jedna úloha na pozadí — příprava 10 bundlů na publikaci je jedno kliknutí.
+  - Princip: Checkboxes v `products.html` + nový endpoint `POST /products/bulk`, který projde vybrané produkty a zavolá stávající `prepare_archive_zip` / `publish_draft` v jedné úloze `src/jobs.py` s per-produktem progress a souhrnem chyb.
+- [ ] **V-4: Synchronizace stavů listingů z Etsy**
+  - Přínos: Lokální stav („nový / draft na Etsy / publikováno") se může rozejít s realitou při ručních úpravách na Etsy. Tlačítko „Synchronizovat s Etsy" zpřesní stavy všech produktů s `listing_id` a odhalí i ručně smazané/deaktivované listingy.
+  - Princip: Nová funkce v `automation/etsy_api.py` postavená na existujícím `get_shop_listings`/`get_listing` (stav, title, cena), aktualizace `listing_data.json` (atomický zápis) a přehledová tabulka rozdílů v GUI.
+- [ ] **V-5: Zdravotní přehled („Co je potřeba dokončit")**
+  - Přínos: Varování se dnes schovávají uvnitř jednotlivých produktů (`seo_generated: false`, `warnings` u ořezů/mockupů, `files_uploaded: false`). Jedna stránka ukáže všechny nekompletní produkty najednou — vidí se, co před publikací opravit, bez proklikávání skladu.
+  - Princip: Při výpisu produktů (`core.list_products`) číst `listing_data.json` (už se načítá kvůli titulku) a agregovat `warnings` + příznaky; nová stránka `/health` nebo filtr ve skladu („jen s varováními").
+- [ ] **V-6: Odhad nákladů a času před spuštěním generování**
+  - Přínos: Před spuštěním bundlu uživatel uvidí, kolik obrázků/tiskových souborů/SEO dotazů se vygeneruje a orientací jak dlouho to potrvá (a kolik kredity Pollinations/Groq zhruba spotřebují) — méně překvapení, lepší rozhodnutí „jen průzkum" vs. celý bundle.
+  - Princip: Čistá výpočetní funkce (počet obrazů × 5 tisků × 8 mockupů × SEO volání z `config.json`), zobrazená v názvu tlačítka nebo pod ním na `generate.html`; rozšíření stávajícího textu „Spotřebuje kredity" na konkrétní čísla.
+- [ ] **V-7: Stránka Diagnostika (jedno kliknutí = „je vše připraveno?")**
+  - Přínos: Špatný klíč, vypršený token nebo chybějící binárka upscaleru se dnes projeví až uprostřed generování (ztracené minuty i kredity). Diagnostika hned na začátku ověří Groq klíč, dostupnost Pollinations, platnost Etsy tokenu, existenci upscaleru a volné místo na disku.
+  - Princip: Nová stránka `/diagnostics` s lehkými kontrolami (hlavičky, ping endpointů s krátkým timeoutem, `Path.exists()`, `shutil.disk_usage`) ve stylu stávajícího „Testovat spojení" na `/etsy`; výsledky jako seznam ✓/✗ s tipem, co doplnit v Nastavení.
+- [ ] **V-8: Editace zbývajícího configu v GUI (obrázky, upscaler, pravidla průzkumu)**
+  - Přínos: Velikost generovaného obrázku, upscaler a limity průzkumu trhu (min/max cena, počet testovaných nik, kurzy) se dají dnes měnit jen ruční editací `config.json`. V Nastavení je uživatel přepne bez restartu (config se načítá líně přes `reload_config()`).
+  - Princip: Rozšířit `apply_settings`/`settings_view` v `gui/core.py` o sekce `image.*` a `research.*` (validace čísel přes stávající `_num`), nová pole do `settings.html`; žádné změny v automatizaci.
+- [ ] **V-9: Export přehledu produktů do CSV**
+  - Přínos: Jedním kliknutím stáhne tabulku všech produktů (SKU, titulek, cena, stav, tagy, listing_id) — pro daňové/obchodní přehledy, kontrolu tagů i hledání duplicit mimo aplikaci.
+  - Princip: Endpoint `/products/export.csv`, který projde stejná data jako `core.list_products` a vrátí CSV (`utf-8`, `newline=""` dle projektových zvyklostí); tlačítko ve skladu.
+- [ ] **V-10: „Vytvořit podobný produkt" z detailu produktu**
+  - Přínos: Když se produktu daří, jedním klikem se spustí nový bundle se stejným tématem/stylem (téma, klíčová slova a styl se předvyplní z `listing_data.json`/`research` původního produktu) — zrychlí rozšiřování úspěšných nik.
+  - Princip: Tlačítko v `product.html` → odkaz na `/generate?theme=…` (předvyplněný formulář) nebo přímé volání `generate_bundle(theme)`; téma se vytáhne z uloženého `research.bundle_theme` nebo titulku.
+- [ ] **V-11: Řazení a výběr ve frontě SOLO (zpracovat jen vybrané, změnit pořadí)**
+  - Přínos: Fronta se dnes zpracovává celá v pevném pořadí. Uživatel si vybere, které obrázky zpracovat teď (např. jen ty s vyplněným tématem) a v jakém pořadí — užitečné pro „jistě úspěšné" kusy nebo šetření kreditů.
+  - Princip: Checkboxes + tlačítka „nahoru/dolů" v `queue-item` (pořadí uložit do `topics.json` nebo vedlejšího JSON ve frontě); endpoint `/generate/solo` už přijímá explicitní seznam `file_N`, takže jde jen o filtrování seznamu v GUI.
