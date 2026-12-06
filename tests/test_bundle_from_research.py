@@ -112,7 +112,10 @@ def test_build_bundle_fills_missing_seo_with_groq_using_count_and_keywords(fake_
     path = sr.build_bundle(object(), research, research["prompts"], progress=(0, 100))
     assert "SET of 4" in seen[0] and "gem art" in seen[0]
     meta = json.loads(open(os.path.join(path, "03_Metadata", "listing_data.json"), encoding="utf-8").read())
-    assert meta["title"] == "Gem Set of 4" and meta["seo_tags"] == ["gems", "stones", "gem art", "boho", "crystal"]  # + reálná klíčová slova
+    assert meta["title"] == "Gem Set of 4"
+    assert meta["seo_tags"][:5] == ["gems", "stones", "gem art", "boho", "crystal"]  # + reálná klíčová slova
+    assert meta["seo_generated"] is False  # SEO nekompletní (5 tagů) → doplněno z tématu (B-10)
+    assert "hidden" in [t.lower() for t in meta["seo_tags"]]
 
 
 def test_build_bundle_without_research_keeps_default_price(fake_pipeline):

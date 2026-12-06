@@ -125,6 +125,8 @@ def _publish_preview(kind: str, path: Path, meta: Dict[str, Any]) -> Dict[str, A
         issues.append("Chybí titulek.")
     if not tags:
         issues.append("Chybí tagy (SEO) — doplň je ve formuláři níže.")
+    if meta.get("seo_generated") is False:
+        issues.append("SEO nebylo vygenerováno (neúplné SEO) — zkontroluj titulek, popis a tagy.")
     if not isinstance(price, (int, float)) or price < 0.2:
         issues.append("Chybí platná cena (min. 0.20 EUR).")
     if not images:

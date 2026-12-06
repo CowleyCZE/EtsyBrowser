@@ -1096,20 +1096,26 @@ def generate_seo_text(client, trend_data, output_folder):
     if keywords:
         extra += f"Real high-performing keywords from competing Etsy listings (use the relevant ones in title and tags): {keywords}\n"
     prompt = f"""Write Etsy Listing Info for: {trend_data['bundle_theme']} (visual style: {trend_data.get('visual_style', '')})\n{extra}Output Structure:\nTITLE: (SEO friendly, plain text, max 140 characters, no emojis)\nDESCRIPTION: (Sales copy, plain text, 150-300 words, mention instant digital download and the included print sizes; do NOT mention AI)\nTAGS: (13 tags comma separated, each max 20 characters)\n"""
-    try:
-        content = groq_complete(client, prompt)
-        with open(os.path.join(output_folder, "BUNDLE_INFO.txt"), "w", encoding="utf-8") as f:
-            f.write(content)
-        seo = parse_seo_text(content)
-        if seo["tags"] or seo["title"] or seo["description"]:
-            return seo
-        return None
-    except Exception as e:
-        emit("super_robot", logging.ERROR, f"   ⚠️ SEO generování jako celek selhalo: {e}")
-        return None
+    last_error = None
+    for attempt in range(SEO_ATTEMPTS):  # B-10: při selhání Groq dotaz zopakovat
+        try:
+            content = groq_complete(client, prompt)
+            with open(os.path.join(output_folder, "BUNDLE_INFO.txt"), "w", encoding="utf-8") as f:
+                f.write(content)
+            seo = parse_seo_text(content)
+            if seo["tags"] or seo["title"] or seo["description"]:
+                return seo
+            last_error = RuntimeError("prázdná odpověď")
+        except Exception as e:  # noqa: BLE001
+            last_error = e
+        if attempt + 1 < SEO_ATTEMPTS:
+            emit("super_robot", logging.WARNING, f"   ⚠️ SEO pokus {attempt + 1} selhal ({last_error}), opakuji...")
+    emit("super_robot", logging.ERROR, f"   ⚠️ SEO generování jako celek selhalo: {last_error}")
+    return None
 
 
 ETSY_TITLE_MAX = 140
+SEO_ATTEMPTS = 2  # opakování SEO dotazu při selhání Groq (B-10)
 
 
 def _truncate_title(title: str, limit: int = ETSY_TITLE_MAX) -> str:
@@ -1462,6 +1468,15 @@ def _bundle_seo(client, trend, image_count, metadata_dir):
     return {"title": title or generated.get("title", ""), "description": description or generated.get("description", ""), "tags": tags}
 
 
+def _fallback_tags(theme: str, keywords) -> list:
+    """Tagy z tématu a klíčových slov, když Groq selže (B-10); obecné tagy jen jako doplnění."""
+    words = [w for w in re.split(r"[^\w]+", theme or "", flags=re.UNICODE) if len(w) >= 3]
+    tags = mr.merge_tags(words, list(keywords or []))
+    if len(tags) < 5:
+        tags = mr.merge_tags(tags, ["wall art", "printable", "digital download", "wall decor", "home decor"])
+    return tags
+
+
 def _research_summary(trend):
     """Stručná stopa průzkumu v listing_data.json (zobrazí se u produktu, odkud sada a cena pochází)."""
     if not trend.get("data_source"):
@@ -1542,13 +1557,20 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
         step(0.9, "SEO texty a metadata")
         metadata_dir = os.path.join(bundle_dir, "03_Metadata")
         seo = _bundle_seo(client, trend, len(images), metadata_dir)
+        seo_complete = bool(seo.get("title") and seo.get("description") and len(seo.get("tags") or []) >= 10)
+        tags = list(seo.get("tags") or [])
+        if not seo_complete:
+            tags = mr.merge_tags(tags, _fallback_tags(theme, trend.get("keywords")))  # B-10: doplnit z tématu
         listing_data = create_listing_data(
             sku=sku,
             title=seo.get("title") or f"{theme} Wall Art Bundle - Set of {len(images)} Printable Art"[:ETSY_TITLE_MAX],
-            tags=seo.get("tags") or ["wall art", "printable", "digital download"],
+            tags=tags,
             price=_bundle_price(trend),
             description=seo.get("description", ""),
         )
+        listing_data["seo_generated"] = seo_complete
+        if not seo_complete:
+            warnings.append("SEO nebylo kompletně vygenerováno (selhalo Groq?) — před publikací zkontroluj titulek, popis a tagy.")
         summary = _research_summary(trend)
         if summary:
             listing_data["research"] = summary

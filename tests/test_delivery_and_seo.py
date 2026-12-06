@@ -157,6 +157,58 @@ def test_build_bundle_names_art_continuously_and_flags_incomplete(tmp_path, monk
     assert "Set of 2" in meta["title"]
 
 
+def test_bundle_fallback_seo_uses_theme_and_flags_incomplete(tmp_path, monkeypatch):
+    """B-10: bez Groq se tagy odvodí z tématu a produkt se označí jako neúplné SEO."""
+    from PIL import Image
+
+    _redirect_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(sr, "generate_image", lambda prompt: Image.new("RGB", (30, 40), "red"))
+
+    def fake_print(img, folder, name):
+        with open(os.path.join(folder, f"{name}-x.jpg"), "wb") as f:
+            f.write(b"j")
+
+    monkeypatch.setattr(sr, "process_high_quality_print", fake_print)
+    monkeypatch.setattr(sr, "make_mockups", lambda images, names, d, overview_caption=None: (8, []))
+
+    path = sr.build_bundle(None, {"bundle_theme": "Misty Forest Fog", "keywords": ["fog art"]}, ["a", "b", "c"], progress=(0, 100))
+    meta = json.loads(open(os.path.join(path, "03_Metadata", "listing_data.json"), encoding="utf-8").read())
+    assert meta["seo_generated"] is False
+    assert any("SEO nebylo" in w for w in meta["warnings"])
+    low = [t.lower() for t in meta["seo_tags"]]
+    assert "misty" in low and "forest" in low and "fog art" in low
+    assert len(meta["seo_tags"]) >= 5
+
+
+def test_generate_seo_text_retries_on_error(tmp_path, monkeypatch):
+    """B-10: při selhání Groq se SEO dotaz zopakuje."""
+    calls = {"n": 0}
+
+    def flaky(client, prompt):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom")
+        return "TITLE: T\nDESCRIPTION: D text.\nTAGS: a, b"
+
+    monkeypatch.setattr(sr, "groq_complete", flaky)
+    seo = sr.generate_seo_text(object(), {"bundle_theme": "X", "recommended_image_count": 2}, str(tmp_path))
+    assert calls["n"] == 2 and seo["title"] == "T" and seo["tags"] == ["a", "b"]
+
+
+def test_publish_preview_blocks_incomplete_seo(tmp_path):
+    """B-10: neúplné SEO je kontrolou připravenosti zablokováno."""
+    from gui import products
+
+    meta = {"title": "T", "pricing": {"currency": "EUR", "amount": 5.9}, "seo_tags": ["a"], "seo_generated": False}
+    preview = products._publish_preview("bundle", tmp_path, meta)
+    assert preview["ready"] is False
+    assert any("neúplné SEO" in i for i in preview["issues"])
+
+    meta["seo_generated"] = True
+    meta["delivery"] = {"download_url": "https://example.com"}
+    assert "neúplné SEO" not in [i for i in products._publish_preview("bundle", tmp_path, meta)["issues"]]
+
+
 def test_build_bundle_without_images_leaves_no_folder(tmp_path, monkeypatch):
     _redirect_dirs(monkeypatch, tmp_path)
     monkeypatch.setattr(sr, "generate_image", lambda prompt: None)
