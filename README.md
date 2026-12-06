@@ -32,6 +32,8 @@ Pak otevři v prohlížeči **http://127.0.0.1:8080** (GUI běží jen lokálně
 
 Přehled stránek: Dashboard (`/`), Generovat (`/generate`), Úlohy (`/jobs`), Sklad produktů (`/products`), Mockupy (`/mockups`), Uploader a CSV (`/uploader`), Migrace (`/migrate`), Etsy (`/etsy`), Nastavení (`/settings`).
 
+Stránka **Mockupy** umožňuje vyzkoušet šablonu s vlastním obrázkem (nahrání souboru, obrázek z fronty `_To_Edit` nebo zdrojový obrázek produktu ze skladu), náhled vykreslí stejná funkce jako při generování produktů a výsledný mockup lze stáhnout nebo uložit přímo do `02_Marketing_Assets` vybraného produktu.
+
 ### Instalace závislostí (pro CLI)
 
 ```bash

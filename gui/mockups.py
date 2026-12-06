@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -142,6 +143,58 @@ def clear_art() -> None:
         pass
 
 
+def use_source_image(src: Path) -> None:
+    """Nahradí obrázek náhledu kopií zdrojového souboru (zmenšeno na PNG, jako save_art)."""
+    from PIL import Image, ImageOps
+
+    with Image.open(src) as img:
+        img.load()
+        art = ImageOps.exif_transpose(img)
+        art = art.convert("RGBA") if "A" in art.mode else art.convert("RGB")
+    art.thumbnail((ART_MAX_SIDE, ART_MAX_SIDE), Image.Resampling.LANCZOS)
+    PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = PREVIEW_DIR / (ART_NAME + ".tmp")
+    art.save(tmp, "PNG")
+    tmp.replace(PREVIEW_DIR / ART_NAME)
+
+
+def queue_image_path(name: str) -> Path:
+    """Bezpečně vyřeší obrázek z fronty _To_Edit; FileNotFoundError při neplatném vstupu."""
+    base = core.TO_EDIT_DIR.resolve()
+    try:
+        path = (core.TO_EDIT_DIR / name).resolve()
+        path.relative_to(base)
+    except (OSError, ValueError):
+        raise FileNotFoundError("Obrázek ve frontě nenalezen.")
+    if not path.is_file() or path.suffix.lower() not in core.IMAGE_EXTS:
+        raise FileNotFoundError("Obrázek ve frontě nenalezen.")
+    return path
+
+
+def product_sources(kind: str, folder: str) -> List[str]:
+    """Zdrojové obrázky produktu: 00_Master_Source.png u Single, obsah 00_Masters u Bundle."""
+    from . import products
+
+    path = products.product_dir(kind, folder)
+    if kind == "single":
+        master = path / "00_Master_Source.png"
+        return [master.name] if master.is_file() else []
+    masters = path / "00_Masters"
+    if not masters.is_dir():
+        return []
+    return sorted(f.name for f in masters.iterdir() if f.is_file() and f.suffix.lower() in UPLOAD_EXTS)
+
+
+def product_source_path(kind: str, folder: str, filename: str) -> Path:
+    """Bezpečně vyřeší zdrojový obrázek produktu; FileNotFoundError při neplatném vstupu."""
+    from . import products
+
+    path = products.product_dir(kind, folder)
+    if not _safe_name(filename) or filename not in product_sources(kind, folder):
+        raise FileNotFoundError("Zdrojový obrázek produktu nenalezen.")
+    return path / ("00_Master_Source.png" if kind == "single" else Path("00_Masters") / filename)
+
+
 # ---------------------------------------------------------------------------
 # Vykreslení
 # ---------------------------------------------------------------------------
@@ -176,6 +229,31 @@ def render(name: str, full: bool = False) -> bytes:
     buffer = io.BytesIO()
     result.save(buffer, "JPEG", quality=95 if full else 88)
     return buffer.getvalue()
+
+
+def save_to_product(kind: str, folder: str, template: str) -> str:
+    """Vykreslí mockup v plné velikosti a uloží ho do 02_Marketing_Assets produktu (atomicky).
+
+    FileNotFoundError = šablona nebo produkt nenalezen, LookupError = chybí obrázek.
+    Vrací název uloženého souboru.
+    """
+    from . import products
+
+    data = render(template, full=True)
+    path = products.product_dir(kind, folder)
+    marketing = path / "02_Marketing_Assets"
+    marketing.mkdir(parents=True, exist_ok=True)
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(template).stem).strip("_") or "Mockup"
+    numbers = [0]
+    for f in marketing.iterdir():
+        match = re.match(r"^(\d+)_", f.name)
+        if match:
+            numbers.append(int(match.group(1)))
+    target = marketing / f"{max(numbers) + 1:02d}_Mockup_{stem}.jpg"
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(target)
+    return target.name
 
 
 # ---------------------------------------------------------------------------

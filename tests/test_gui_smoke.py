@@ -89,6 +89,66 @@ def test_mockup_preview_and_download(client, tmp_path, monkeypatch):
     assert client.get("/mockups/render?template=t1.png").status_code == 409
 
 
+def test_mockup_queue_product_sources_and_save(client, tmp_path, monkeypatch):
+    """GUI-8: obrázek z fronty/ze skladu a uložení mockupu přímo k produktu."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("automation.super_robot")
+    from PIL import Image
+
+    from gui import mockups, products as warehouse
+
+    templates = tmp_path / "tpl"
+    templates.mkdir()
+    Image.new("RGB", (200, 120), "white").save(templates / "t1.png")
+    config = tmp_path / "templates.json"
+    config.write_text(json.dumps({"Test": [{"filename": "t1.png", "x": 20, "y": 20, "w": 100, "h": 60}]}))
+    monkeypatch.setattr(mockups, "TEMPLATES_DIR", templates)
+    monkeypatch.setattr(mockups, "TEMPLATES_JSON", config)
+    monkeypatch.setattr(mockups, "PREVIEW_DIR", tmp_path / "preview")
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "none.env")
+    monkeypatch.delenv("TEST_ART_PATH", raising=False)
+
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    Image.new("RGB", (10, 10), "blue").save(queue / "fronta.png")
+    monkeypatch.setattr(core, "TO_EDIT_DIR", queue)
+
+    singles = tmp_path / "Singles"
+    folder = singles / "SP-1_Test"
+    (folder / "02_Marketing_Assets").mkdir(parents=True)
+    (folder / "02_Marketing_Assets" / "01_Main_Thumbnail.jpg").write_bytes(b"jpg")
+    Image.new("RGB", (12, 12), "green").save(folder / "00_Master_Source.png")
+    monkeypatch.setattr(warehouse, "KINDS", {"single": ("Single", singles), "bundle": ("Bundle", tmp_path / "nic")})
+
+    page = client.get("/mockups")
+    assert page.status_code == 200
+    assert "fronta.png" in page.text and "SP-1_Test" in page.text
+
+    used = client.post("/mockups/art/from-queue", data={"name": "fronta.png"}, follow_redirects=False)
+    assert used.status_code == 303
+    assert (tmp_path / "preview" / "art.png").is_file()
+
+    used = client.post("/mockups/art/from-product",
+                       data={"kind": "single", "folder": "SP-1_Test", "filename": "00_Master_Source.png"},
+                       follow_redirects=False)
+    assert used.status_code == 303
+
+    bad = client.post("/mockups/art/from-product",
+                      data={"kind": "single", "folder": "../../x", "filename": "00_Master_Source.png"},
+                      follow_redirects=False)
+    assert bad.status_code == 303 and "kind=bad" in bad.headers["location"]
+
+    saved = client.post("/mockups/save", data={"template": "t1.png", "dest": "single|SP-1_Test"},
+                        follow_redirects=False)
+    assert saved.status_code == 303 and saved.headers["location"].startswith("/products/single/SP-1_Test")
+    assert (folder / "02_Marketing_Assets" / "02_Mockup_t1.jpg").is_file()
+
+    (tmp_path / "preview" / "art.png").unlink()
+    no_art = client.post("/mockups/save", data={"template": "t1.png", "dest": "single|SP-1_Test"},
+                         follow_redirects=False)
+    assert no_art.status_code == 303 and "kind=warn" in no_art.headers["location"]
+
+
 def test_uploader_csv_editor_and_run(client, tmp_path, monkeypatch):
     import csv
 

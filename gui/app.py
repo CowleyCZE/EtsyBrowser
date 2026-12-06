@@ -314,9 +314,15 @@ def mockups_page(request: Request, template: str = ""):
     items = mockups.list_templates()
     selected = next((t for t in items if t["name"] == template), None)
     art, label = mockups.art_path()
+    sources = []
+    for p in products.list_products():
+        files = mockups.product_sources(p["kind"], p["folder"])
+        if files:
+            sources.append({"kind": p["kind"], "folder": p["folder"], "title": p["title"], "files": files})
     return render(request, "mockups.html", items=items, selected=selected,
                   art_label=label if art else None, art_version=mockups.art_version(),
-                  has_uploaded=(mockups.PREVIEW_DIR / mockups.ART_NAME).is_file())
+                  has_uploaded=(mockups.PREVIEW_DIR / mockups.ART_NAME).is_file(),
+                  queue=tasks.queue_files(), sources=sources)
 
 
 @app.get("/mockups/template/{name}")
@@ -371,6 +377,48 @@ async def mockup_art_clear(request: Request):
     form = await request.form()
     mockups.clear_art()
     return redirect(_mockups_back(str(form.get("template", ""))), "Nahraný obrázek byl odebrán.")
+
+
+@app.post("/mockups/art/from-queue")
+async def mockup_art_from_queue(request: Request):
+    form = await request.form()
+    back = _mockups_back(str(form.get("template", "")))
+    try:
+        mockups.use_source_image(mockups.queue_image_path(str(form.get("name", ""))))
+    except FileNotFoundError:
+        return redirect(back, "Obrázek ve frontě nenalezen.", "bad")
+    return redirect(back, "Obrázek z fronty je připraven pro náhledy.")
+
+
+@app.post("/mockups/art/from-product")
+async def mockup_art_from_product(request: Request):
+    form = await request.form()
+    back = _mockups_back(str(form.get("template", "")))
+    try:
+        source = mockups.product_source_path(str(form.get("kind", "")), str(form.get("folder", "")),
+                                             str(form.get("filename", "")))
+        mockups.use_source_image(source)
+    except FileNotFoundError:
+        return redirect(back, "Zdrojový obrázek produktu nenalezen.", "bad")
+    return redirect(back, "Obrázek z produktu je připraven pro náhledy.")
+
+
+@app.post("/mockups/save")
+async def mockup_save_to_product(request: Request):
+    form = await request.form()
+    template = str(form.get("template", ""))
+    kind, _, folder = str(form.get("dest", "")).partition("|")
+    back = _mockups_back(template)
+    try:
+        name = mockups.save_to_product(kind, folder, template)
+    except FileNotFoundError:
+        return redirect(back, "Produkt nebo šablona nenalezena.", "bad")
+    except LookupError as exc:
+        return redirect(back, str(exc), "warn")
+    except Exception as exc:  # noqa: BLE001 - důvod ukážeme uživateli
+        logger.exception("Chyba při ukládání mockupu k produktu")
+        return redirect(back, f"Mockup se nepodařilo uložit: {exc}", "bad")
+    return redirect(f"/products/{kind}/{quote(folder)}", f"Mockup „{name}“ byl uložen k produktu.")
 
 
 # --- GUI-9: Editor šablon ---

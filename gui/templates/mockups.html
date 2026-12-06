@@ -16,6 +16,35 @@
     <input type="file" name="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required>
     <button class="btn secondary" type="submit">Nahrát obrázek</button>
   </form>
+  {% if queue %}
+  <p class="muted">Nebo použij obrázek z fronty (stránka Generovat):</p>
+  {% for q in queue %}
+  <form method="post" action="/mockups/art/from-queue" class="inline-form">
+    <input type="hidden" name="template" value="{{ selected.name if selected else '' }}">
+    <input type="hidden" name="name" value="{{ q.name }}">
+    <button class="btn secondary" type="submit">{{ q.name }}</button>
+  </form>
+  {% endfor %}
+  {% endif %}
+  {% if sources %}
+  <p class="muted">Nebo zdrojový obrázek produktu ze skladu:</p>
+  {% for s in sources %}
+  <form method="post" action="/mockups/art/from-product" class="inline-form">
+    <input type="hidden" name="template" value="{{ selected.name if selected else '' }}">
+    <input type="hidden" name="kind" value="{{ s.kind }}">
+    <input type="hidden" name="folder" value="{{ s.folder }}">
+    <label>{{ s.title }}:</label>
+    {% if s.files | length == 1 %}
+    <input type="hidden" name="filename" value="{{ s.files[0] }}">
+    {% else %}
+    <select name="filename">
+      {% for f in s.files %}<option value="{{ f }}">{{ f }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <button class="btn secondary" type="submit">Použít</button>
+  </form>
+  {% endfor %}
+  {% endif %}
   {% if has_uploaded %}
   <form method="post" action="/mockups/art/clear" class="inline-form">
     <input type="hidden" name="template" value="{{ selected.name if selected else '' }}">
@@ -53,6 +82,15 @@
     <div class="actions">
       <a class="btn" href="/mockups/render?template={{ selected.name | urlencode }}&download=1&v={{ art_version }}">Stáhnout v plné velikosti (JPG)</a>
     </div>
+    {% if sources %}
+    <form method="post" action="/mockups/save" class="inline-form">
+      <input type="hidden" name="template" value="{{ selected.name }}">
+      <select name="dest">
+        {% for s in sources %}<option value="{{ s.kind }}|{{ s.folder }}">Uložit k produktu: {{ s.title }}</option>{% endfor %}
+      </select>
+      <button class="btn" type="submit">Uložit mockup k produktu</button>
+    </form>
+    {% endif %}
   {% else %}
     <p class="muted">Pro náhled nejdřív nahraj obrázek (krok 1).</p>
   {% endif %}
