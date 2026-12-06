@@ -26,7 +26,29 @@
 </div>
 
 <div class="card">
+  <h2>Selektory formuláře</h2>
+  <p class="muted">Recorder otevře Chrome, automaticky projde stránku Etsy a uloží nalezené selektory do <code>src/selectors.json</code> (použij je, pokud upload přestal fungovat kvůli změně webu). Interaktivní režim (klikání na elementy) zůstává v terminálu: <code>python src/selector_recorder.py --url "ADRESA" --mode interactive</code>.</p>
+  <form method="post" action="/uploader/recorder">
+    <label>Adresa stránky Etsy
+      <input type="text" name="url" value="{{ recorder_default_url }}">
+    </label>
+    <label>Režim
+      <select name="mode">
+        <option value="visible">Viditelné okno (doporučeno, můžeš se přihlásit)</option>
+        <option value="headless">Bez okna (headless)</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="confirm"> Rozumím, že se otevře prohlížeč Chrome.</label>
+    <button class="btn" type="submit" {% if creds_missing %}disabled{% endif %}>Spustit Recorder</button>
+  </form>
+</div>
+
+<div class="card">
   <h2>Produkty v <code>products.csv</code></h2>
+  <form method="post" action="/uploader/import">
+    <button class="btn" type="submit">Doplnit produkty ze skladu</button>
+    <span class="muted">Přidá produkty ze skladu, které v CSV ještě nejsou (podle titulku); existující řádky zůstanou.</span>
+  </form>
   {% for e in errors %}<div class="flash bad">{{ e }}</div>{% endfor %}
   {% if warnings %}
   <div class="flash warn"><strong>Upozornění</strong> (neblokují uložení, ale upload obrázek nenajde):<br>

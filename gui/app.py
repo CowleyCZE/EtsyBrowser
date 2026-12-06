@@ -18,6 +18,8 @@ import sys
 
 from . import core, csvtools, mockups, products, tasks
 
+RECORDER_DEFAULT_URL = "https://www.etsy.com/your/shops/me/tools/listings/create"
+
 if str(core.PROJECT_ROOT) not in sys.path:  # i při spuštění přes `uvicorn gui.app:app`
     sys.path.insert(0, str(core.PROJECT_ROOT))
 from src import jobs  # noqa: E402
@@ -407,6 +409,7 @@ def _uploader_page(request: Request, columns, rows, errors=None, status_code=200
         request, "uploader.html", columns=columns, rows=rows + [{}], saved_count=len(rows), errors=errors or [],
         fields=csvtools.COLUMNS, extras=csvtools.extra_columns(columns), warnings=csvtools.image_warnings(rows),
         creds_missing=creds_missing, selectors=csvtools.selectors_status(),
+        recorder_default_url=RECORDER_DEFAULT_URL,
         headless_default=bool(cfg.get("headless", False)), status_code=status_code,
     )
 
@@ -448,6 +451,31 @@ async def uploader_run(request: Request):
     headless = form.get("mode") == "headless"
     job = _start_job(f"Selenium upload na Etsy ({len(rows)} produktů, {'bez okna' if headless else 'viditelné okno'})",
                      tasks.run_uploader, (headless,))
+    return redirect(f"/jobs/{job.id}")
+
+
+@app.post("/uploader/import")
+async def uploader_import_warehouse(request: Request):
+    """Doplní products.csv o produkty ze skladu, které v něm ještě nejsou (podle titulku)."""
+    columns, rows = csvtools.read_rows()
+    added = csvtools.append_warehouse_rows(columns, rows)
+    if added:
+        return redirect("/uploader", f"Ze skladu bylo doplněno {added} produktů.")
+    return redirect("/uploader", "Ze skladu nebylo co doplnit – produkty už v CSV jsou.", "warn")
+
+
+@app.post("/uploader/recorder")
+async def uploader_recorder_run(request: Request):
+    """Spustí Selector Recorder jako úlohu (automatická detekce selektorů formuláře na Etsy)."""
+    form = await request.form()
+    if form.get("confirm") != "on":
+        return redirect("/uploader", "Spuštění Recorderu je nutné potvrdit zaškrtnutím políčka.", "warn")
+    url = " ".join(str(form.get("url", "")).split()) or RECORDER_DEFAULT_URL
+    if not urlparse(url).scheme in ("http", "https"):
+        return redirect("/uploader", "Recorder: adresa musí začínat http:// nebo https://.", "bad")
+    headless = form.get("mode") == "headless"
+    job = _start_job(f"Selector Recorder ({'bez okna' if headless else 'viditelné okno'})",
+                     tasks.run_selector_recorder, (url, headless))
     return redirect(f"/jobs/{job.id}")
 
 

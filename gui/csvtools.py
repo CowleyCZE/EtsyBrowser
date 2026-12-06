@@ -20,6 +20,7 @@ COLUMNS: List[Tuple[str, str]] = [
     ("tags", "Tagy (oddělené čárkou)"),
     ("category_path", "Kategorie"),
     ("image_paths", "Obrázky (cesty oddělené středníkem)"),
+    ("digital_files", "Digitální soubory (cesty oddělené středníkem)"),
     ("shop_section_id", "Sekce obchodu (ID)"),
 ]
 EDIT_KEYS = [key for key, _ in COLUMNS]
@@ -102,19 +103,64 @@ def validate_rows(rows: List[Dict[str, str]]) -> List[str]:
 
 
 def image_warnings(rows: List[Dict[str, str]]) -> List[str]:
-    """Upozornění na obrázky, které na disku nejsou (neblokuje uložení)."""
+    """Upozornění na obrázky a digitální soubory, které na disku nejsou (neblokuje uložení)."""
     warnings: List[str] = []
     for n, row in enumerate(rows, 1):
-        for raw in _split(row.get("image_paths", ""), ";"):
-            path = Path(raw).expanduser()
-            if not path.is_absolute():
-                path = core.PROJECT_ROOT / path
-            if not path.is_file():
-                warnings.append(f"Řádek {n}: obrázek nenalezen: {raw}")
-                if len(warnings) >= MAX_WARNINGS:
-                    warnings.append("…další upozornění nezobrazena.")
-                    return warnings
+        for column, label in (("image_paths", "obrázek"), ("digital_files", "digitální soubor")):
+            for raw in _split(row.get(column, ""), ";"):
+                path = Path(raw).expanduser()
+                if not path.is_absolute():
+                    path = core.PROJECT_ROOT / path
+                if not path.is_file():
+                    warnings.append(f"Řádek {n}: {label} nenalezen: {raw}")
+                    if len(warnings) >= MAX_WARNINGS:
+                        warnings.append("…další upozornění nezobrazena.")
+                        return warnings
     return warnings
+
+
+def rows_from_warehouse() -> List[Dict[str, str]]:
+    """Sestaví řádky CSV ze skladu produktů (02_Marketing_Assets jako obrázky, 04_Delivery jako digitální soubory)."""
+    from . import products as warehouse
+
+    rows: List[Dict[str, str]] = []
+    for kind in warehouse.KINDS:
+        base = warehouse.KINDS[kind][1]
+        if not base.is_dir():
+            continue
+        for folder in sorted(base.iterdir()):
+            if not folder.is_dir():
+                continue
+            product = warehouse.get_product(kind, folder.name)
+            if not product["title"]:
+                continue
+            images = [str(warehouse.media_path(kind, folder.name, name)) for name in product["images"]]
+            digital = [str(warehouse.delivery_file_path(kind, folder.name, f["name"])) for f in product["delivery_files"]]
+            rows.append({
+                "title": product["title"],
+                "description": product["description"],
+                "price": "" if product["price"] in (None, "") else str(product["price"]),
+                "tags": product["tags"],
+                "image_paths": ";".join(images),
+                "digital_files": ";".join(digital),
+                "category_path": "",
+                "shop_section_id": "",
+            })
+    return rows
+
+
+def append_warehouse_rows(columns: List[str], existing: List[Dict[str, str]]) -> int:
+    """Přidá produkty ze skladu, které v CSV ještě nejsou (podle titulku). Vrátí počet přidaných."""
+    have = {" ".join(r.get("title", "").split()).lower() for r in existing if r.get("title")}
+    new: List[Dict[str, str]] = []
+    for row in rows_from_warehouse():
+        key = " ".join(row.get("title", "").split()).lower()
+        if key and key not in have:
+            have.add(key)
+            new.append(row)
+    if new:
+        write_rows(columns, existing + new)
+    return len(new)
 
 
 def write_rows(columns: List[str], rows: List[Dict[str, str]]) -> None:
