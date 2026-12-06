@@ -594,6 +594,15 @@ def jobs_api():
     return JSONResponse({"items": items, "active": any(i["active"] for i in items)})
 
 
+@app.get("/jobs/{job_id}/api")
+def job_api(job_id: str):
+    """JSON stav jedné úlohy včetně logu pro živé obnovování detailu (V-1)."""
+    job = jobs.get_manager().get(job_id)
+    if job is None:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse(job.to_dict(with_log=True))
+
+
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
 def job_page(request: Request, job_id: str):
     job = jobs.get_manager().get(job_id)

@@ -64,3 +64,9 @@ label select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; 
 .dropzone { border: 2px dashed var(--line); border-radius: 8px; padding: 18px 12px; text-align: center; margin-bottom: 10px; color: var(--muted); }
 .dropzone.dragover { border-color: var(--accent); color: var(--fg); background: rgba(255, 255, 255, 0.04); }
 .btn-small { padding: 4px 10px; font-size: 13px; }
+
+.toast-box { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
+.toast { display: block; max-width: 340px; padding: 10px 14px; border-radius: 8px; background: #1f2430; color: #fff; text-decoration: none; box-shadow: 0 4px 14px rgba(0,0,0,.25); font-size: 14px; }
+.toast.ok { border-left: 4px solid var(--ok); }
+.toast.bad { border-left: 4px solid var(--bad); }
+.toast.warn { border-left: 4px solid var(--warn); }

@@ -514,3 +514,23 @@ def test_jobs_page_has_error_filter_and_live_refresh(client):
     html = client.get("/jobs").text
     assert 'data-filter="failed"' in html and 'data-filter="active"' in html
     assert "/jobs/api" in html and "setInterval" in html
+
+
+def test_job_api_endpoint(client, tmp_path, monkeypatch):
+    """V-1: JSON stav jedné úlohy včetně logu pro živé obnovování detailu."""
+    from gui import csvtools, tasks
+
+    csv_path = tmp_path / "products.csv"
+    csv_path.write_text('title,description,price,quantity\n"A","d",5.5,3\n', encoding="utf-8")
+    monkeypatch.setattr(csvtools, "CSV_PATH", csv_path)
+    monkeypatch.setenv("ETSY_EMAIL", "a@b.c")
+    monkeypatch.setenv("ETSY_PASSWORD", "x")
+    monkeypatch.setattr(tasks, "run_uploader", lambda headless=False: "ok")
+    started = client.post("/uploader/run", data={"confirm": "on", "mode": "headless"}, follow_redirects=False)
+    assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
+    job_id = started.headers["location"].rsplit("/", 1)[-1]
+
+    data = client.get(f"/jobs/{job_id}/api").json()
+    assert data["id"] == job_id and data["status"] == "done"
+    assert isinstance(data.get("log"), list)
+    assert client.get("/jobs/neexistuje/api").status_code == 404
