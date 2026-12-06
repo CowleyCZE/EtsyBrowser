@@ -672,3 +672,65 @@ def test_queue_order_and_selected_solo(client, tmp_path, monkeypatch):
             break
         time.sleep(0.05)
     assert calls[-1] is None
+
+
+def test_products_bulk_actions(client, tmp_path, monkeypatch):
+    """V-3: hromadná akce (ZIP / draft) nad vybranými produkty jako jedna úloha."""
+    from gui import products as warehouse
+    from gui import tasks
+
+    singles = tmp_path / "Singles"
+    for name in ("SP-1_Test", "SP-2_Test"):
+        (singles / name).mkdir(parents=True)
+    monkeypatch.setattr(warehouse, "KINDS", {"single": ("Single", singles), "bundle": ("Bundle", tmp_path / "nic")})
+
+    calls = []
+
+    def fake_zip(product_dir):
+        calls.append(product_dir)
+        return product_dir + ".zip"
+
+    monkeypatch.setattr(tasks, "prepare_archive_zip", fake_zip)
+
+    empty = client.post("/products/bulk", data={"action": "zip"}, follow_redirects=False)
+    assert empty.status_code == 303 and empty.headers["location"].startswith("/products")
+
+    missing = client.post("/products/bulk", data={"action": "zip", "pick": "single|Neexistuje"},
+                          follow_redirects=False)
+    assert missing.status_code == 404
+
+    started = client.post("/products/bulk", data={"action": "zip", "pick": ["single|SP-1_Test", "single|SP-2_Test"]},
+                          follow_redirects=False)
+    assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
+    for _ in range(100):
+        if len(calls) >= 2:
+            break
+        time.sleep(0.05)
+    assert len(calls) == 2
+    assert all(d.endswith(("SP-1_Test", "SP-2_Test")) for d in calls)
+
+    job_id = started.headers["location"].rsplit("/", 1)[-1]
+    for _ in range(100):
+        job = jobs.get_manager().get(job_id)
+        if job and job.status in ("done", "failed", "cancelled"):
+            break
+        time.sleep(0.05)
+    assert job.status == "done" and "Hotovo 2, selhalo 0" in job.result
+
+    def fake_draft(product_dir):
+        raise RuntimeError("chybí klíče")
+
+    monkeypatch.setattr(tasks, "publish_draft", fake_draft)
+    with pytest.raises(RuntimeError):
+        tasks.bulk_action(["single|SP-1_Test", "single|SP-2_Test"], "draft")
+
+    def flaky_draft(product_dir):
+        if "SP-1" in product_dir:
+            raise RuntimeError("chybí klíče")
+        return "ok"
+
+    monkeypatch.setattr(tasks, "publish_draft", flaky_draft)
+    summary = tasks.bulk_action(["single|SP-1_Test", "single|SP-2_Test"], "draft")
+    assert "Hotovo 1, selhalo 1" in summary and "SP-1_Test" in summary
+    with pytest.raises(RuntimeError):
+        tasks.bulk_action(["single|SP-1_Test"], "neznámá")

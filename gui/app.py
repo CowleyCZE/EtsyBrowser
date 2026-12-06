@@ -715,6 +715,25 @@ def products_page(request: Request, q: str = "", status: str = ""):
     return render(request, "products.html", items=products.list_products(q, status), q=q, status=status)
 
 
+@app.post("/products/bulk")
+async def products_bulk(request: Request):
+    """V-3: hromadná akce (ZIP / draft na Etsy) nad vybranými produkty jako jedna úloha."""
+    form = await request.form()
+    action = str(form.get("action", ""))
+    items = [str(v) for v in form.getlist("pick") if str(v)]
+    if not items:
+        return redirect("/products", "Nejsou vybrány žádné produkty.", "warn")
+    for item in items:
+        kind, _, folder = item.partition("|")
+        try:
+            products.product_dir(kind, folder)
+        except FileNotFoundError:
+            return _not_found(request)
+    label = "Příprava ZIPů ke stažení" if action == "zip" else "Nahrání draftů na Etsy"
+    job = _start_job(f"{label} ({len(items)} produktů)", tasks.bulk_action, (items, action))
+    return redirect(f"/jobs/{job.id}")
+
+
 @app.get("/health", response_class=HTMLResponse)
 def health_page(request: Request):
     """V-5: přehled nekompletních produktů (varování, chybějící části)."""

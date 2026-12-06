@@ -17,22 +17,32 @@
 </form>
 
 {% if items %}
-<div class="grid">
-  {% for p in items %}
-  <a class="product" href="/products/{{ p.kind }}/{{ p.folder | urlencode }}">
-    {% if p.thumb %}
-      <img src="/media/{{ p.kind }}/{{ p.folder | urlencode }}/{{ p.thumb | urlencode }}" alt="" loading="lazy">
-    {% else %}
-      <div class="noimg">bez náhledu</div>
-    {% endif %}
-    <div class="pinfo">
-      <strong>{{ p.title }}</strong>
-      <span class="muted">{{ p.kind_label }} · {{ p.sku or p.folder }}</span>
-      <span class="muted">{{ p.status }} · {{ p.date }}</span>
+<form method="post" action="/products/bulk">
+  <div class="grid">
+    {% for p in items %}
+    <div class="product">
+      <label class="pick"><input type="checkbox" name="pick" value="{{ p.kind }}|{{ p.folder }}"> vybrat</label>
+      <a href="/products/{{ p.kind }}/{{ p.folder | urlencode }}">
+        {% if p.thumb %}
+          <img src="/media/{{ p.kind }}/{{ p.folder | urlencode }}/{{ p.thumb | urlencode }}" alt="" loading="lazy">
+        {% else %}
+          <div class="noimg">bez náhledu</div>
+        {% endif %}
+        <div class="pinfo">
+          <strong>{{ p.title }}</strong>
+          <span class="muted">{{ p.kind_label }} · {{ p.sku or p.folder }}</span>
+          <span class="muted">{{ p.status }} · {{ p.date }}</span>
+        </div>
+      </a>
     </div>
-  </a>
-  {% endfor %}
-</div>
+    {% endfor %}
+  </div>
+  <div class="bulkbar">
+    <button class="btn" type="submit" name="action" value="zip">Připravit ZIP ke stažení</button>
+    <button class="btn secondary" type="submit" name="action" value="draft"
+            onclick="return confirm('Nahrát vybrané produkty na Etsy jako drafty?')">Nahrát jako draft</button>
+  </div>
+</form>
 {% else %}
 <p class="muted">Nic nenalezeno. Produkty se objeví po vygenerování (<code>automation/02_Warehouse</code>).</p>
 {% endif %}

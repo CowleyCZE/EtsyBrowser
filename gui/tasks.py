@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.progress import check_cancel, report  # průběh/rušení úloh (mimo GUI fronta nic nedělají)
+
 from . import core
 
 MAX_UPLOAD_BYTES = 80 * 1024 * 1024
@@ -114,6 +116,38 @@ def publish_draft(product_dir: str):
 def activate_listing(product_dir: str):
     """Zveřejní dříve nahraný draft."""
     return _robot().activate_etsy_listing(product_dir)
+
+
+def bulk_action(items: List[str], action: str):
+    """V-3: hromadná akce nad vybranými produkty ("kind|folder") jako jedna úloha.
+
+    Chyba jednoho produktu nezastaví dávku; souhrn vrací zprávu, při úplném selhání
+    vyhodí výjimku (úloha skončí jako failed).
+    """
+    from . import products
+
+    fn = {"zip": prepare_archive_zip, "draft": publish_draft}.get(action)
+    if fn is None:
+        raise RuntimeError(f"Neznámá hromadná akce: {action}")
+    total = len(items)
+    ok, failed = 0, 0
+    errors: List[str] = []
+    for i, item in enumerate(items):
+        check_cancel()
+        report(100.0 * i / max(total, 1), f"Produkt {i + 1}/{total}: {item}")
+        kind, _, folder = item.partition("|")
+        try:
+            fn(str(products.product_dir(kind, folder)))
+            ok += 1
+        except Exception as exc:  # noqa: BLE001 - selhání jednoho produktu nesmí zastavit dávku
+            failed += 1
+            errors.append(f"{folder or kind}: {exc}")
+    if failed and not ok:
+        raise RuntimeError(f"Všech {failed} produktů selhalo. " + "; ".join(errors))
+    summary = f"Hotovo {ok}, selhalo {failed}."
+    if errors:
+        summary += " Chyby: " + "; ".join(errors)
+    return summary
 
 
 def run_uploader(headless: bool = False):
