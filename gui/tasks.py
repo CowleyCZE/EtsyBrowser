@@ -73,9 +73,18 @@ def run_market_research(theme: str = ""):
     return f"Průzkum je uložen (id {research['research_id']}): {_market().summary_line(research)}"
 
 
-def process_queue():
-    """Zpracuje obrázky z _To_Edit na Single produkty (při selhání všech vyhodí výjimku, ne "hotovo")."""
-    result = _robot().run_solo_mode(interactive=False) or {}
+def process_queue(only_files=None):
+    """Zpracuje obrázky z _To_Edit na Single produkty (při selhání všech vyhodí výjimku, ne "hotovo").
+
+    only_files (V-11): jen vybrané soubory fronty, v uvedeném pořadí; None = celá fronta.
+    """
+    selected = None
+    if only_files:
+        in_queue = {item["name"] for item in queue_files()}
+        selected = [f for f in only_files if f in in_queue]
+        if not selected:
+            raise RuntimeError("Vybrané soubory už nejsou ve frontě.")
+    result = _robot().run_solo_mode(interactive=False, only_files=selected) or {}
     if result.get("failed") and not result.get("ok"):
         raise RuntimeError(f"Nepodařilo se zpracovat žádný obrázek ({result['failed']} selhalo). Podrobnosti jsou v logu úlohy.")
     return f"Vytvořeno {result.get('ok', 0)} produktů, selhalo {result.get('failed', 0)}."
@@ -291,7 +300,10 @@ def save_topics_from_form(form) -> int:
 
 
 def queue_files() -> List[Dict[str, Any]]:
-    """Obrázky čekající ve vstupní frontě (včetně podsložek Batch_*) a jejich téma pro SEO."""
+    """Obrázky čekající ve vstupní frontě (včetně podsložek Batch_*) a jejich téma pro SEO.
+
+    Pořadí respektuje uložené řazení (V-11, queue_order.json); nové soubory se zařadí na konec.
+    """
     base = core.TO_EDIT_DIR
     topics = load_topics()
     items: List[Dict[str, Any]] = []
@@ -301,7 +313,46 @@ def queue_files() -> List[Dict[str, Any]]:
                 rel = path.relative_to(base)
                 items.append({"name": str(rel), "mb": round(path.stat().st_size / 1048576, 2),
                               "topic": topics.get(rel.as_posix(), "")})
+    rank = {name: i for i, name in enumerate(load_queue_order())}
+    items.sort(key=lambda it: (rank.get(it["name"], len(rank)), it["name"]))
     return items
+
+
+def queue_order_path() -> Path:
+    """Uložené pořadí fronty (V-11); leží vedle topics.json."""
+    return core.TO_EDIT_DIR.parent / "queue_order.json"
+
+
+def load_queue_order() -> List[str]:
+    try:
+        data = json.loads(queue_order_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(x).replace("\\", "/") for x in data]
+
+
+def save_queue_order(names: List[str]) -> None:
+    target = queue_order_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(json.dumps(list(names), ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(target)
+
+
+def move_queue_file(name: str, direction: str) -> bool:
+    """V-11: posune soubor ve frontě o pozici výš/níž. Vrací True, pokud se posunul."""
+    names = [item["name"] for item in queue_files()]
+    if name not in names:
+        return False
+    i = names.index(name)
+    j = i - 1 if direction == "up" else i + 1
+    if not (0 <= j < len(names)):
+        return False
+    names[i], names[j] = names[j], names[i]
+    save_queue_order(names)
+    return True
 
 
 def queue_thumbnail(name: str, max_side: int = 200) -> Optional[bytes]:

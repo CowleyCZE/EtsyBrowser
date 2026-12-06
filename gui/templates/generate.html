@@ -187,6 +187,7 @@
     <ul class="queue-list">
       {% for f in queue %}
       <li class="queue-item">
+        <input type="checkbox" name="sel_{{ loop.index0 }}" title="Zpracovat jen tento soubor">
         <img class="queue-thumb" src="/generate/queue/thumbnail?name={{ f.name | urlencode }}" alt="" loading="lazy">
         <div class="queue-info">
         <input type="hidden" name="file_{{ loop.index0 }}" value="{{ f.name }}">
@@ -194,7 +195,11 @@
         <input type="text" name="topic_{{ loop.index0 }}" value="{{ f.topic }}" maxlength="300" placeholder="téma / klíčová slova (nepovinné), např. misty forest, fog, pine trees">
         <div class="queue-crops" data-crops="{{ f.name | urlencode }}"></div>
         </div>
+        <div class="queue-btns">
+        <button class="btn secondary btn-small" type="submit" form="up-{{ loop.index0 }}" title="Posunout výš">↑</button>
+        <button class="btn secondary btn-small" type="submit" form="down-{{ loop.index0 }}" title="Posunout níž">↓</button>
         <button class="btn secondary btn-small" type="submit" form="del-{{ loop.index0 }}">Odebrat</button>
+        </div>
       </li>
       {% endfor %}
     </ul>
@@ -205,6 +210,12 @@
   </form>
   <form method="post" action="/generate/archive"><button class="btn secondary" type="submit">Archivovat frontu bez zpracování</button></form>
   {% for f in queue %}
+  <form id="up-{{ loop.index0 }}" method="post" action="/generate/queue/order">
+    <input type="hidden" name="name" value="{{ f.name }}"><input type="hidden" name="dir" value="up">
+  </form>
+  <form id="down-{{ loop.index0 }}" method="post" action="/generate/queue/order">
+    <input type="hidden" name="name" value="{{ f.name }}"><input type="hidden" name="dir" value="down">
+  </form>
   <form id="del-{{ loop.index0 }}" method="post" action="/generate/queue/delete" onsubmit="return confirm('Odebrat tento soubor z fronty? Soubor na disku bude smazán.');">
     <input type="hidden" name="name" value="{{ f.name }}">
   </form>

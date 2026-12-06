@@ -2157,8 +2157,12 @@ def run_generation_mode(theme=None, interactive=True, research=None):
         offer_publish_cli(bundle_dir, os.path.basename(bundle_dir).split("_")[0])
     return bundle_dir
 
-def run_solo_mode(interactive=True):
-    """Zpracuje obrázky z 00_Input_Queue/_To_Edit/ a vytvoří Singles produkty"""
+def run_solo_mode(interactive=True, only_files=None):
+    """Zpracuje obrázky z 00_Input_Queue/_To_Edit/ a vytvoří Singles produkty.
+
+    only_files (V-11): volitelný seznam relativních cest — zpracují se jen tyto soubory
+    v uvedeném pořadí (neznámé cesty se přeskočí); None = celá fronta.
+    """
     emit("super_robot", logging.INFO, f"\n🛠️ SPUŠTĚNÍ SOLO ÚPRAV")
     ensure_dirs()
     _ensure_project_config()
@@ -2178,7 +2182,11 @@ def run_solo_mode(interactive=True):
         for name in names
         if name.lower().endswith(('.png', '.jpg', '.jpeg'))
     )
-    
+
+    if only_files is not None:
+        allowed = set(files)
+        files = [rel for rel in dict.fromkeys(str(f).replace("\\", "/") for f in only_files) if rel in allowed]
+
     if not files:
         emit("super_robot", logging.WARNING, "⚠️ Ve složce nejsou žádné obrázky.")
         return {"ok": 0, "failed": 0}

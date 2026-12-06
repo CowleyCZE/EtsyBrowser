@@ -275,13 +275,32 @@ async def queue_delete(request: Request):
     return redirect("/generate", f"Soubor {name} byl odebrán z fronty.")
 
 
+@app.post("/generate/queue/order")
+async def generate_queue_order(request: Request):
+    """V-11: posune soubor ve frontě výš/níž."""
+    form = await request.form()
+    direction = "up" if str(form.get("dir", "")) == "up" else "down"
+    if not tasks.move_queue_file(str(form.get("name", "")), direction):
+        return redirect("/generate", "Soubor se nepodařilo posunout.", "warn")
+    return redirect("/generate", "Pořadí fronty bylo upraveno.")
+
+
 @app.post("/generate/solo")
 async def generate_solo(request: Request):
     form = await request.form()
     tasks.save_topics_from_form(form)  # témata z formuláře fronty se uloží před spuštěním
     if not tasks.queue_files():
         return redirect("/generate", "Fronta je prázdná.", "warn")
-    job = _start_job("Zpracování fronty obrázků (SOLO)", tasks.process_queue)
+    try:
+        count = min(int(str(form.get("n", "0")) or 0), 500)
+    except ValueError:
+        count = 0
+    selected = [str(form.get(f"file_{i}", "")).replace("\\", "/") for i in range(count) if form.get(f"sel_{i}")]
+    if selected:
+        job = _start_job(f"Zpracování fronty obrázků (SOLO, {len(selected)} vybráno)",
+                         tasks.process_queue, (selected,))
+    else:
+        job = _start_job("Zpracování fronty obrázků (SOLO)", tasks.process_queue)
     return redirect(f"/jobs/{job.id}")
 
 

@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 
 import pytest
 
@@ -626,3 +627,48 @@ def test_health_page_lists_incomplete_products(client, tmp_path, monkeypatch):
     assert "Nekompletni" in page.text and "Ořez přesáhl 30 % obrazu." in page.text
     assert "nenahrály" in page.text and "Bundle bez odkazu" in page.text
     assert "Dobry" not in page.text
+
+
+def test_queue_order_and_selected_solo(client, tmp_path, monkeypatch):
+    """V-11: změna pořadí fronty a zpracování jen vybraných souborů."""
+    from gui import tasks
+
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    for name in ("a.png", "b.png", "c.png"):
+        (queue / name).write_bytes(b"png")
+    monkeypatch.setattr(core, "TO_EDIT_DIR", queue)
+
+    moved = client.post("/generate/queue/order", data={"name": "b.png", "dir": "up"}, follow_redirects=False)
+    assert moved.status_code == 303
+    assert [i["name"] for i in tasks.queue_files()] == ["b.png", "a.png", "c.png"]
+
+    assert tasks.move_queue_file("c.png", "up") is True
+    assert tasks.move_queue_file("neexistuje.png", "up") is False
+    assert client.post("/generate/queue/order", data={"name": "c.png", "dir": "sideways"},
+                       follow_redirects=False).status_code == 303
+
+    calls = []
+
+    class FakeRobot:
+        def run_solo_mode(self, interactive=True, only_files=None):
+            calls.append(only_files)
+            return {"ok": 1, "failed": 0}
+
+    monkeypatch.setattr(tasks, "_robot", lambda: FakeRobot())
+    started = client.post("/generate/solo", data={
+        "n": "2", "file_0": "b.png", "topic_0": "les", "sel_0": "on", "file_1": "a.png",
+    }, follow_redirects=False)
+    assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
+    for _ in range(100):
+        if calls:
+            break
+        time.sleep(0.05)
+    assert calls == [["b.png"]]
+
+    client.post("/generate/solo", data={"n": "1", "file_0": "b.png"}, follow_redirects=False)
+    for _ in range(100):
+        if len(calls) > 1:
+            break
+        time.sleep(0.05)
+    assert calls[-1] is None
