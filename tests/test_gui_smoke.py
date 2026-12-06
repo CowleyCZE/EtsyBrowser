@@ -447,3 +447,10 @@ def test_product_publish_preview_shows_issues_and_ready(client, tmp_path, monkey
     incomplete = client.get("/products/single/SP-1-S")
     assert "Před odesláním doplň" in incomplete.text
     assert "Chybí titulek" in incomplete.text and "Chybí tagy" in incomplete.text
+
+
+def test_jobs_page_has_error_filter_and_live_refresh(client):
+    """GUI-13: stránka Úlohy obsahuje filtr chyb a živé obnovování přes /jobs/api (bez reloadu)."""
+    html = client.get("/jobs").text
+    assert 'data-filter="failed"' in html and 'data-filter="active"' in html
+    assert "/jobs/api" in html and "setInterval" in html

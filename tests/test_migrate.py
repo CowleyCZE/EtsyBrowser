@@ -65,3 +65,31 @@ def test_apply_migrates_once_and_remembers(setup):
     again = mp.run_migration(str(source), str(target), dry_run=False, state_path=str(state))
     assert again["to_migrate"] == 0 and again["skipped"] == 2  # podruhé se nic nekopíruje
     assert len(list((target / "Singles").iterdir())) == 1
+
+
+def test_migrate_page_and_run(tmp_path, monkeypatch):
+    """GUI-12: stránka /migrate ukáže plán, /migrate/run spustí migraci jako úlohu (bez zápisu do reálných dat)."""
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from gui import app as gui_app, tasks
+    from src import jobs
+
+    source = tmp_path / "old"
+    (source / "SeAForest").mkdir(parents=True)
+    (source / "SeAForest" / "Art.png").write_bytes(b"png")
+    monkeypatch.setattr(jobs, "_manager", jobs.JobManager(history_path=tmp_path / "history.json", log_dir=tmp_path / "logs"))
+    monkeypatch.setattr(tasks, "run_migration", lambda src: "stub")
+
+    client = TestClient(gui_app.app, base_url="http://127.0.0.1:8080")
+    html = client.get("/migrate", params={"source": str(source)}).text
+    assert "SeAForest" in html
+
+    unconfirmed = client.post("/migrate/run", data={"source": str(source)}, follow_redirects=False)
+    assert unconfirmed.status_code == 303 and "/migrate" in unconfirmed.headers["location"]
+    missing = client.post("/migrate/run", data={"source": str(tmp_path / "nic"), "confirm": "on"}, follow_redirects=False)
+    assert missing.status_code == 303 and "/migrate" in missing.headers["location"]
+
+    started = client.post("/migrate/run", data={"source": str(source), "confirm": "on"}, follow_redirects=False)
+    assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
