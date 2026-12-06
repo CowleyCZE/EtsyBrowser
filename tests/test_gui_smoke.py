@@ -130,6 +130,53 @@ def test_uploader_csv_editor_and_run(client, tmp_path, monkeypatch):
     assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
 
 
+def test_uploader_warehouse_import_and_recorder(client, tmp_path, monkeypatch):
+    import csv
+
+    from gui import csvtools, products as warehouse, tasks
+
+    csv_path = tmp_path / "products.csv"
+    csv_path.write_text("title,price\n\"Jiny produkt\",4\n", encoding="utf-8")
+    monkeypatch.setattr(csvtools, "CSV_PATH", csv_path)
+
+    singles = tmp_path / "Singles"
+    folder = singles / "S001_Test"
+    (folder / "02_Marketing_Assets").mkdir(parents=True)
+    (folder / "04_Delivery").mkdir()
+    (folder / "03_Metadata").mkdir()
+    (folder / "02_Marketing_Assets" / "thumb.jpg").write_bytes(b"jpg")
+    (folder / "04_Delivery" / "print.pdf").write_bytes(b"pdf")
+    (folder / "04_Delivery" / "virus.exe").write_bytes(b"x")
+    (folder / "03_Metadata" / "listing_data.json").write_text(json.dumps({
+        "title": "Test Art Wall Print", "description_generated": "Popis", "seo_tags": ["wall art", "print"],
+        "pricing": {"amount": 5.5, "currency": "EUR"}, "sku": "S001",
+    }), encoding="utf-8")
+    monkeypatch.setattr(warehouse, "KINDS", {"single": ("Single", singles), "bundle": ("Bundle", tmp_path / "nic")})
+
+    assert "Digitální soubory" in client.get("/uploader").text
+
+    first = client.post("/uploader/import", follow_redirects=False)
+    assert first.status_code == 303 and "kind=ok" in first.headers["location"]
+    with open(csv_path, encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [r["title"] for r in rows] == ["Jiny produkt", "Test Art Wall Print"]
+    assert rows[1]["image_paths"].endswith("thumb.jpg")
+    assert rows[1]["digital_files"].endswith("print.pdf") and "exe" not in rows[1]["digital_files"]
+    assert rows[1]["price"] == "5.5" and rows[1]["tags"] == "wall art, print"
+
+    second = client.post("/uploader/import", follow_redirects=False)
+    assert second.status_code == 303 and "kind=warn" in second.headers["location"]  # už v CSV je
+
+    no_confirm = client.post("/uploader/recorder", data={"mode": "headless"}, follow_redirects=False)
+    assert no_confirm.status_code == 303 and "kind=warn" in no_confirm.headers["location"]
+    bad_url = client.post("/uploader/recorder", data={"confirm": "on", "url": "ftp://x"}, follow_redirects=False)
+    assert bad_url.status_code == 303 and "kind=bad" in bad_url.headers["location"]
+
+    monkeypatch.setattr(tasks, "run_selector_recorder", lambda url, headless=False: "ok")
+    started = client.post("/uploader/recorder", data={"confirm": "on", "mode": "headless"}, follow_redirects=False)
+    assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
+
+
 def test_migrate_page_and_run(client, tmp_path, monkeypatch):
     from gui import tasks
 

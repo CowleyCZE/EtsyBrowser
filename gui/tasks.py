@@ -131,6 +131,30 @@ def run_uploader(headless: bool = False):
     return summary
 
 
+def run_selector_recorder(url: str, headless: bool = False):
+    """Spustí Selector Recorder (automatická detekce) a uloží nalezené selektory do src/selectors.json."""
+    os.chdir(core.PROJECT_ROOT)
+    from src.selector_recorder import SelectorRecorder  # těžký import (selenium) až tady
+
+    recorder = SelectorRecorder(url=url, headless=headless)
+    try:
+        recorder.start()
+        results = recorder.run_auto_mode()
+        recorder.save_selectors(str(core.PROJECT_ROOT / "src" / "selectors.json"))
+    finally:  # i při zrušení nebo chybě zavřít okno prohlížeče
+        driver = getattr(recorder, "driver", None)
+        if driver is not None:
+            try:
+                driver.quit()
+            except Exception:  # noqa: BLE001 - už může být zavřený
+                pass
+    found, total = len(results.get("found", [])), len(results.get("found", [])) + len(results.get("not_found", []))
+    summary = f"Recorder: nalezeno {found} z {total} elementů, uloženo do src/selectors.json."
+    if found == 0:
+        raise RuntimeError(summary + " Zkontroluj, že jsi na stránce obchodu a je si přihlášený.")
+    return summary
+
+
 def run_migration(source: str):
     """Zmigruje staré produkty ze zdrojové složky do skladu (automation/02_Warehouse)."""
     from automation import migrate_products
