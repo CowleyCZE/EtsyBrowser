@@ -534,3 +534,26 @@ def test_job_api_endpoint(client, tmp_path, monkeypatch):
     assert data["id"] == job_id and data["status"] == "done"
     assert isinstance(data.get("log"), list)
     assert client.get("/jobs/neexistuje/api").status_code == 404
+
+
+def test_products_export_csv(client, tmp_path, monkeypatch):
+    """V-9: přehled produktů ke stažení jako CSV."""
+    import csv
+
+    from gui import products as warehouse
+
+    singles = tmp_path / "Singles"
+    folder = singles / "SP-1_Test"
+    (folder / "03_Metadata").mkdir(parents=True)
+    (folder / "03_Metadata" / "listing_data.json").write_text(json.dumps({
+        "title": "Test Art Wall Print", "sku": "SP-1", "seo_tags": ["wall art", "print"],
+        "pricing": {"amount": 5.5, "currency": "EUR"}, "etsy": {"state": "draft", "listing_id": 123},
+    }), encoding="utf-8")
+    monkeypatch.setattr(warehouse, "KINDS", {"single": ("Single", singles), "bundle": ("Bundle", tmp_path / "nic")})
+
+    response = client.get("/products/export.csv")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "attachment" in response.headers["content-disposition"]
+    rows = list(csv.reader(io.StringIO(response.text)))
+    assert rows[0][0] == "typ" and ["Single", "SP-1_Test", "SP-1", "Test Art Wall Print", "5.5", "EUR", "draft na Etsy", "wall art, print", "123"] == rows[1][:9]

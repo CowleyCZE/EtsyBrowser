@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote, urlparse
@@ -689,6 +690,17 @@ def _not_found(request: Request):
 @app.get("/products", response_class=HTMLResponse)
 def products_page(request: Request, q: str = "", status: str = ""):
     return render(request, "products.html", items=products.list_products(q, status), q=q, status=status)
+
+
+@app.get("/products/export.csv")
+def products_export():
+    """V-9: přehled všech produktů ke stažení jako CSV."""
+    stamp = datetime.now().strftime("%Y%m%d")
+    return Response(
+        products.export_csv(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="produkty_{stamp}.csv"'},
+    )
 
 
 @app.get("/products/{kind}/{folder}", response_class=HTMLResponse)

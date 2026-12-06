@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 import shutil
@@ -59,6 +61,8 @@ def list_products(query: str = "", status: str = "") -> List[Dict[str, Any]]:
                 continue
             meta = _read_meta(folder)
             etsy = meta.get("etsy") or {}
+            pricing = meta.get("pricing") or {}
+            tags = meta.get("seo_tags")
             item_status = core.STATUS_LABELS.get(etsy.get("state"), "nový")
             title = meta.get("title") or folder.name
             if status and item_status != status:
@@ -74,6 +78,10 @@ def list_products(query: str = "", status: str = "") -> List[Dict[str, Any]]:
                     "sku": meta.get("sku", ""),
                     "title": title,
                     "status": item_status,
+                    "price": pricing.get("amount", ""),
+                    "currency": pricing.get("currency", "EUR"),
+                    "tags": [str(t) for t in tags] if isinstance(tags, list) else [],
+                    "listing_id": etsy.get("listing_id"),
                     "thumb": images[0] if images else None,
                     "mtime": folder.stat().st_mtime,
                     "date": datetime.fromtimestamp(folder.stat().st_mtime).strftime("%d.%m.%Y"),
@@ -236,6 +244,19 @@ def delete_product(kind: str, folder: str) -> None:
     """Smaže složku produktu včetně metadat (lokálně; listing na Etsy zůstává)."""
     path = product_dir(kind, folder)
     shutil.rmtree(path)
+
+
+def export_csv() -> str:
+    """V-9: přehled všech produktů jako CSV (utf-8) pro obchodní/daňové výpisy."""
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(["typ", "slozka", "sku", "titulek", "cena", "mena", "stav", "tagy", "listing_id", "zmeneno"])
+    for p in list_products():
+        writer.writerow([
+            p["kind_label"], p["folder"], p["sku"], p["title"], p["price"], p["currency"], p["status"],
+            ", ".join(p["tags"]), p["listing_id"] or "", datetime.fromtimestamp(p["mtime"]).strftime("%d.%m.%Y %H:%M"),
+        ])
+    return buffer.getvalue()
 
 
 def delivery_file_path(kind: str, folder: str, filename: str) -> Path:
