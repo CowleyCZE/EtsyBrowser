@@ -28,3 +28,8 @@
     - Všech 8 obrázků (`01_Main_Thumbnail.jpg` až `08_Lifestyle_2.jpg`) nahráno úspěšně.
     - Úloha skončila s varováním: `⚠️ Draft 4633694877 vznikl, ale digitální soubory se nenahrály - NEZVEŘEJŇUJ ho; dokonči ho ručně na Etsy nebo ho smaž.` (`RESULT: False`).
   - **Logy:** `logs/etsy_uploader.log` obsahoval pouze záznamy z `fill_csv` testů.
+  - **Dodatečný pokus o nahrání `Part2.zip`:** Opakované volání `EtsyClient.upload_listing_file('4633694877', '.../SP-261123-02-S_Print_Files_Part2.zip', rank=2)` rovněž selhalo po 3 pokusech na `TimeoutError('The write operation timed out')` (`UPLOAD_OK: False`).
+
+## Kontrola kvality před commitem
+- `ruff check . --select E9,F63,F7,F82` -> `All checks passed!`
+- `python -m pytest tests -q` -> `140 passed, 1 warning in 28.47s`
