@@ -557,3 +557,26 @@ def test_products_export_csv(client, tmp_path, monkeypatch):
     assert "attachment" in response.headers["content-disposition"]
     rows = list(csv.reader(io.StringIO(response.text)))
     assert rows[0][0] == "typ" and ["Single", "SP-1_Test", "SP-1", "Test Art Wall Print", "5.5", "EUR", "draft na Etsy", "wall art, print", "123"] == rows[1][:9]
+
+
+def test_similar_product_prefills_theme(client, tmp_path, monkeypatch):
+    """V-10: tlačítko Vytvořit podobný produkt předvyplní téma na stránce Generovat."""
+    from gui import products as warehouse
+
+    singles = tmp_path / "Singles"
+    folder = singles / "SP-1_Test"
+    (folder / "03_Metadata").mkdir(parents=True)
+    (folder / "03_Metadata" / "listing_data.json").write_text(json.dumps({
+        "title": "Melnik Wall Art", "research": {"bundle_theme": "Japandi minimalist botanicals"},
+    }), encoding="utf-8")
+    monkeypatch.setattr(warehouse, "KINDS", {"single": ("Single", singles), "bundle": ("Bundle", tmp_path / "nic")})
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "none.env")
+    monkeypatch.setattr(core, "CONFIG_PATH", tmp_path / "none.json")
+
+    page = client.get("/products/single/SP-1_Test")
+    assert page.status_code == 200
+    assert "/generate?theme=Japandi%20minimalist%20botanicals" in page.text
+
+    generate = client.get("/generate", params={"theme": "Japandi minimalist botanicals"})
+    assert generate.status_code == 200
+    assert 'value="Japandi minimalist botanicals"' in generate.text

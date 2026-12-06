@@ -137,21 +137,22 @@ def _start_job(name: str, func, args: tuple = ()):
 
 
 def _generate_page(request: Request, research_id: str = "", import_text: str = "", import_errors=None,
-                   prompt_theme: str = "", status_code: int = 200):
+                   prompt_theme: str = "", status_code: int = 200, theme_value: str = ""):
     preview = tasks.get_research(research_id) if research_id else None
     ctx = dict(queue=tasks.queue_files(), active=jobs.get_manager().active_count(),
                missing_bundle=tasks.missing_keys(GENERATE_KEYS), list_info=tasks.prompts_summary(),
                researches=tasks.list_researches(), preview=preview, preview_id=research_id if preview else "",
                preview_missing=tasks.missing_keys(tasks.build_required_keys(preview)) if preview else [],
                import_text=import_text, import_errors=import_errors or [],
-               ai_prompt=tasks.ai_prompt(prompt_theme), prompt_theme=prompt_theme,
+               ai_prompt=tasks.ai_prompt(prompt_theme), prompt_theme=prompt_theme, theme_value=theme_value,
                etsy_data=tasks.etsy_data_available(), status_code=status_code)
     return render(request, "generate.html", **ctx)
 
 
 @app.get("/generate", response_class=HTMLResponse)
-def generate_page(request: Request, research: str = "", prompt_theme: str = ""):
-    return _generate_page(request, research_id=research, prompt_theme=" ".join(prompt_theme.split())[:100])
+def generate_page(request: Request, research: str = "", prompt_theme: str = "", theme: str = ""):
+    return _generate_page(request, research_id=research, prompt_theme=" ".join(prompt_theme.split())[:100],
+                          theme_value=" ".join(theme.split())[:100])
 
 
 @app.get("/generate/prompts", response_class=HTMLResponse)

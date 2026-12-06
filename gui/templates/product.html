@@ -79,6 +79,11 @@
   {% else %}
     <p class="muted">Listing je zveřejněn na Etsy.</p>
   {% endif %}
+  {% if p.similar_theme %}
+  <div class="actions">
+    <a class="btn secondary" href="/generate?theme={{ p.similar_theme | urlencode }}">Vytvořit podobný produkt (téma: {{ p.similar_theme }})</a>
+  </div>
+  {% endif %}
 </div>
 {% endif %}
 

@@ -95,6 +95,8 @@ def get_product(kind: str, folder: str) -> Dict[str, Any]:
     path = product_dir(kind, folder)
     meta = _read_meta(path)
     etsy = meta.get("etsy") or {}
+    research = meta.get("research") or {}
+    similar_theme = str(research.get("bundle_theme") or meta.get("title") or "") if isinstance(research, dict) else ""
     return {
         "kind": kind,
         "kind_label": KINDS[kind][0],
@@ -116,6 +118,7 @@ def get_product(kind: str, folder: str) -> Dict[str, Any]:
         "external_delivery": kind == "bundle",
         "zip_ready": any(path.glob("04_Delivery/*_Full_Print_Files.zip")),
         "delivery_files": _delivery_files(path),
+        "similar_theme": " ".join(similar_theme.split())[:100],
         "preview": _publish_preview(kind, path, meta),
     }
 
