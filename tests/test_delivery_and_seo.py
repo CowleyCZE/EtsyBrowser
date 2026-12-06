@@ -252,6 +252,20 @@ def test_solo_uses_topic_for_seo_and_archives_source(solo, tmp_path, monkeypatch
     assert len(list((tmp_path / "w" / "Singles").iterdir())) == 1
 
 
+def test_solo_reports_step_progress(solo, monkeypatch):
+    """S-8: průběh SOLO se hlásí i po krocích (tisky, mockupy, metadata), ne jen po souborech."""
+    monkeypatch.setattr(sr, "GROQ_API_KEY", None)
+    monkeypatch.setattr(sr, "process_high_quality_print", lambda *a, **k: None)
+    seen = []
+    monkeypatch.setattr(sr, "report", lambda pct, msg: seen.append((pct, msg)))
+
+    assert sr.run_solo_mode(interactive=False) == {"ok": 1, "failed": 0}
+    msgs = " | ".join(m for _p, m in seen)
+    assert "tiskové soubory" in msgs and "mockupy" in msgs and "metadata a SEO" in msgs
+    pcts = [p for p, _ in seen]
+    assert pcts == sorted(pcts) and seen[-1][0] == 100
+
+
 def test_solo_without_groq_falls_back_to_generic_seo(solo, tmp_path, monkeypatch):
     monkeypatch.setattr(sr, "GROQ_API_KEY", None)
     monkeypatch.setattr(sr, "process_high_quality_print", lambda *a, **k: None)

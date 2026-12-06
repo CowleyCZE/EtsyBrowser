@@ -2158,7 +2158,13 @@ def run_solo_mode(interactive=True):
 
     for file_index, filename in enumerate(files):
         check_cancel()
-        report(100 * file_index / len(files), f"Zpracovávám {filename} ({file_index + 1}/{len(files)})")
+        slot = 100.0 / len(files)
+        base = 100.0 * file_index / len(files)  # S-8: průběh i po krocích uvnitř souboru
+
+        def _step(fraction, message):
+            report(base + slot * fraction, f"{filename}: {message}")
+
+        report(base, f"Zpracovávám {filename} ({file_index + 1}/{len(files)})")
         emit("super_robot", logging.INFO, f"\n--- Zpracovávám: {filename} ---")
         file_path = os.path.join(SOLO_INPUT_DIR, filename)
         base_name = os.path.splitext(os.path.basename(filename))[0]
@@ -2181,15 +2187,18 @@ def run_solo_mode(interactive=True):
                 
                 # 3. HQ Printy do 01_Print_Files
                 print_dir = os.path.join(product_dir, "01_Print_Files")
+                _step(0.15, "tiskové soubory")
                 process_high_quality_print(img, print_dir, sku)
                 
                 # 4. Mockupy do 02_Marketing_Assets (8 mockupů pro Etsy listing)
                 marketing_dir = os.path.join(product_dir, "02_Marketing_Assets")
+                _step(0.5, "mockupy")
                 emit("super_robot", logging.INFO, f"   🎨 Generuji {len(SINGLE_MOCKUP_NAMES)} mockupů...")
                 _done, failed_mockups = make_mockups([img], SINGLE_MOCKUP_NAMES, marketing_dir)
                 
                 # 5. Metadata do 03_Metadata
                 metadata_dir = os.path.join(product_dir, "03_Metadata")
+                _step(0.85, "metadata a SEO")
                 seo = {}
                 if client:
                     try:
