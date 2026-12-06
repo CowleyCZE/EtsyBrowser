@@ -37,6 +37,7 @@ NAV = [
     ("/", "Přehled"),
     ("/generate", "Generovat"),
     ("/products", "Sklad produktů"),
+    ("/health", "Co doplnit"),
     ("/mockups", "Mockupy"),
     ("/uploader", "Selenium upload"),
     ("/migrate", "Migrace"),
@@ -693,6 +694,12 @@ def _not_found(request: Request):
 @app.get("/products", response_class=HTMLResponse)
 def products_page(request: Request, q: str = "", status: str = ""):
     return render(request, "products.html", items=products.list_products(q, status), q=q, status=status)
+
+
+@app.get("/health", response_class=HTMLResponse)
+def health_page(request: Request):
+    """V-5: přehled nekompletních produktů (varování, chybějící části)."""
+    return render(request, "health.html", items=products.health_report())
 
 
 @app.get("/products/export.csv")

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Zdravotní přehled – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>Co je potřeba dokončit</h1>
+<p class="muted">Výpis produktů s varováními nebo chybějícími částmi (SEO, mockupy, digitální soubory, odkaz bundlu). Produkty bez potíží zde nejsou.</p>
+
+{% if items %}
+<table>
+  <thead><tr><th>Produkt</th><th>Typ</th><th>Co doplnit</th></tr></thead>
+  <tbody>
+  {% for p in items %}
+    <tr>
+      <td><a href="/products/{{ p.kind }}/{{ p.folder | urlencode }}">{{ p.title }}</a></td>
+      <td>{{ p.kind_label }}</td>
+      <td><ul>{% for issue in p.issues %}<li>{{ issue }}</li>{% endfor %}</ul></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Všechny produkty jsou kompletní, nic k dořešení.</p>
+{% endif %}
+{% endblock %}

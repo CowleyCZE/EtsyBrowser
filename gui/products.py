@@ -249,6 +249,40 @@ def delete_product(kind: str, folder: str) -> None:
     shutil.rmtree(path)
 
 
+def health_report() -> List[Dict[str, Any]]:
+    """V-5: produkty, které nejsou zcela hotové (SEO, varování, chybějící soubory, odkaz bundlu)."""
+    items: List[Dict[str, Any]] = []
+    for kind_key, (kind_label, base) in KINDS.items():
+        if not base.is_dir():
+            continue
+        for folder in base.iterdir():
+            if not folder.is_dir():
+                continue
+            meta = _read_meta(folder)
+            etsy = meta.get("etsy") or {}
+            issues: List[str] = []
+            if meta and meta.get("seo_generated") is False:
+                issues.append("Obecné SEO (nevygenerované) — před publikací uprav titulek, popis a tagy.")
+            warnings = meta.get("warnings")
+            if isinstance(warnings, list):
+                issues.extend(str(w) for w in warnings if w)
+            if etsy.get("state") and not etsy.get("files_uploaded"):
+                issues.append("Digitální soubory se na Etsy nenahrály — draft nelze zveřejnit.")
+            if not _marketing_images(folder):
+                issues.append("Produkt nemá žádné mockup obrázky (02_Marketing_Assets).")
+            if kind_key == "bundle" and meta and not (meta.get("delivery") or {}).get("download_url"):
+                issues.append("Bundle nemá odkaz ke stažení — draft se nevytvoří.")
+            if issues:
+                items.append({
+                    "kind": kind_key,
+                    "kind_label": kind_label,
+                    "folder": folder.name,
+                    "title": meta.get("title") or folder.name,
+                    "issues": issues,
+                })
+    return items
+
+
 def export_csv() -> str:
     """V-9: přehled všech produktů jako CSV (utf-8) pro obchodní/daňové výpisy."""
     buffer = io.StringIO(newline="")

@@ -596,3 +596,33 @@ def test_generation_estimate_shown_on_generate_page(client, tmp_path, monkeypatc
 
     page = client.get("/generate")
     assert page.status_code == 200 and "Odhad rozsahu" in page.text
+
+
+def test_health_page_lists_incomplete_products(client, tmp_path, monkeypatch):
+    """V-5: stránka Co doplnit agreguje varování a nekompletní produkty."""
+    from gui import products as warehouse
+
+    singles = tmp_path / "Singles"
+    bad = singles / "SP-1_Bad"
+    (bad / "03_Metadata").mkdir(parents=True)
+    (bad / "03_Metadata" / "listing_data.json").write_text(json.dumps({
+        "title": "Nekompletni", "seo_generated": False,
+        "warnings": ["Ořez přesáhl 30 % obrazu."],
+        "etsy": {"state": "draft", "files_uploaded": False},
+    }), encoding="utf-8")
+    good = singles / "SP-2_Good"
+    (good / "03_Metadata").mkdir(parents=True)
+    (good / "03_Metadata" / "listing_data.json").write_text(json.dumps({"title": "Dobry"}), encoding="utf-8")
+    (good / "02_Marketing_Assets").mkdir()
+    (good / "02_Marketing_Assets" / "01_Main_Thumbnail.jpg").write_bytes(b"jpg")
+    bundles = tmp_path / "Bundles"
+    no_url = bundles / "SP-3_Bundle"
+    (no_url / "03_Metadata").mkdir(parents=True)
+    (no_url / "03_Metadata" / "listing_data.json").write_text(json.dumps({"title": "Bundle bez odkazu"}), encoding="utf-8")
+    monkeypatch.setattr(warehouse, "KINDS", {"single": ("Single", singles), "bundle": ("Bundle", bundles)})
+
+    page = client.get("/health")
+    assert page.status_code == 200
+    assert "Nekompletni" in page.text and "Ořez přesáhl 30 % obrazu." in page.text
+    assert "nenahrály" in page.text and "Bundle bez odkazu" in page.text
+    assert "Dobry" not in page.text
