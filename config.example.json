@@ -17,6 +17,12 @@
     "single": 5.90,
     "bundle": 9.90
   },
+  "paths": {
+    "_comment": "Volitelne presmerovani slozek (GUI-3). Prazdne/chybejici = vychozi cesty v automation/. Relativni cesty se resi vuci koreni projektu. Upravuj pres GUI: Nastaveni -> Cesty ke slozkam.",
+    "input_queue": "",
+    "warehouse": "",
+    "archive": ""
+  },
   "image": {
     "width": 1536,
     "height": 2048,

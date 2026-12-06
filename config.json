@@ -12,5 +12,6 @@
     "model": "openai/gpt-oss-120b",
     "timeout": 60,
     "max_retries": 3
-  }
+  },
+  "prices": {}
 }

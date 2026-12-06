@@ -134,6 +134,33 @@ def write_config(cfg: Dict[str, Any]) -> None:
     tmp.replace(CONFIG_PATH)
 
 
+PATH_FIELDS = [
+    ("input_queue", "Vstupní fronta (kořen 00_Input_Queue, _To_Edit se odvozuje)"),
+    ("warehouse", "Sklad produktů (kořen 02_Warehouse, Singles/Bundles se odvozují)"),
+    ("archive", "Archiv (03_Archive)"),
+]
+
+
+def apply_paths(cfg: Dict[str, Any]) -> None:
+    """Přebinduje cesty GUI podle config.json (sekce paths, GUI-3). Relativní cesty k PROJECT_ROOT."""
+    global WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, TO_EDIT_DIR
+    paths = cfg.get("paths", {})
+    if not isinstance(paths, dict):
+        paths = {}
+
+    def _resolve(key: str, default: Path) -> Path:
+        raw = str(paths.get(key, "") or "").strip()
+        if not raw:
+            return default
+        p = Path(raw)
+        return p if p.is_absolute() else PROJECT_ROOT / p
+
+    WAREHOUSE_DIR = _resolve("warehouse", PROJECT_ROOT / "automation" / "02_Warehouse")
+    SINGLES_DIR = WAREHOUSE_DIR / "Singles"
+    BUNDLES_DIR = WAREHOUSE_DIR / "Bundles"
+    TO_EDIT_DIR = _resolve("input_queue", PROJECT_ROOT / "automation" / "00_Input_Queue") / "_To_Edit"
+
+
 def settings_view() -> Dict[str, Any]:
     """Data pro stránku Nastavení (tajné hodnoty jen maskovaně)."""
     cfg = read_config()
@@ -151,12 +178,37 @@ def settings_view() -> Dict[str, Any]:
                 "is_set": bool(value),
             }
         )
+    saved_paths = cfg.get("paths", {})
+    if not isinstance(saved_paths, dict):
+        saved_paths = {}
+    path_rows = []
+    for key, label in PATH_FIELDS:
+        raw = str(saved_paths.get(key, "") or "").strip()
+        p = Path(raw) if raw else _default_path(key)
+        path_rows.append(
+            {
+                "name": f"paths__{key}",
+                "label": label,
+                "value": raw,
+                "effective": str(p if p.is_absolute() else PROJECT_ROOT / p),
+            }
+        )
     return {
         "fields": fields,
         "prices": cfg.get("prices", {}),
         "groq": cfg.get("groq", {}),
+        "paths": path_rows,
         "cfg": cfg,
     }
+
+
+def _default_path(key: str) -> Path:
+    defaults = {
+        "input_queue": PROJECT_ROOT / "automation" / "00_Input_Queue",
+        "warehouse": PROJECT_ROOT / "automation" / "02_Warehouse",
+        "archive": PROJECT_ROOT / "automation" / "03_Archive",
+    }
+    return defaults.get(key, PROJECT_ROOT)
 
 
 def _num(form, name: str, kind, minimum, errors: List[str], label: str):
@@ -202,6 +254,20 @@ def apply_settings(form) -> List[str]:
     if errors:
         return errors
 
+    saved_paths = cfg.get("paths", {})
+    if not isinstance(saved_paths, dict):
+        saved_paths = {}
+    for key, label in PATH_FIELDS:
+        raw = str(form.get(f"paths__{key}", "")).strip().replace("\\", "/")
+        if raw:
+            saved_paths[key] = raw
+        else:
+            saved_paths.pop(key, None)  # prázdné pole = výchozí cesta
+    if saved_paths:
+        cfg["paths"] = saved_paths
+    else:
+        cfg.pop("paths", None)
+
     prices = cfg.setdefault("prices", {})
     if price_single is not None:
         prices["single"] = price_single
@@ -226,6 +292,7 @@ def apply_settings(form) -> List[str]:
     if groq_retries is not None:
         groq["max_retries"] = groq_retries
     write_config(cfg)
+    apply_paths(cfg)
 
     updates: Dict[str, Dict[str, str]] = {"env": {}, "oauth": {}}
     for file_key, key, _label, secret in ENV_FIELDS:

@@ -309,6 +309,42 @@ def test_queue_delete_removes_file_topic_and_empty_batch_dir(client, tmp_path, m
     assert client.post("/generate/queue/delete", data={"name": "neexistuje.png"}, follow_redirects=False).status_code == 404
 
 
+def test_settings_paths_save_and_apply(client, tmp_path, monkeypatch):
+    """GUI-3: cesty ke složkám se ukládají do config.json a přebindují GUI i super_robot."""
+    warehouse = tmp_path / "sklad"
+    queue = tmp_path / "fronta"
+    response = client.post(
+        "/settings",
+        data={"paths__warehouse": str(warehouse), "paths__input_queue": str(queue)},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    cfg = core.read_config()
+    assert cfg["paths"]["warehouse"] == str(warehouse)
+    assert cfg["paths"]["input_queue"] == str(queue)
+    assert core.WAREHOUSE_DIR == warehouse
+    assert core.TO_EDIT_DIR == queue / "_To_Edit"
+
+    page = client.get("/settings")
+    assert "Cesty ke složkám" in page.text and str(warehouse) in page.text
+
+    # super_robot aplikuje stejné cesty přes reload_config (GUI úlohy zůstávají konzistentní)
+    from automation import super_robot as sr
+
+    sr.reload_config()
+    assert str(sr.WAREHOUSE_DIR) == str(warehouse)
+    assert sr.TO_EDIT_DIR == str(queue / "_To_Edit")
+
+    # prázdné pole = návrat na výchozí cestu
+    response = client.post("/settings", data={"paths__warehouse": "", "paths__input_queue": ""}, follow_redirects=False)
+    assert response.status_code == 303
+    assert "paths" not in core.read_config()
+    assert core.WAREHOUSE_DIR == core.PROJECT_ROOT / "automation" / "02_Warehouse"
+    assert core.TO_EDIT_DIR == core.PROJECT_ROOT / "automation" / "00_Input_Queue" / "_To_Edit"
+    assert "paths" not in sr._load_project_config()
+
+
 def test_jobs_api_returns_items(client):
     response = client.get("/jobs/api")
     assert response.status_code == 200

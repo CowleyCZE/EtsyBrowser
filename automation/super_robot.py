@@ -85,6 +85,32 @@ GROQ_TIMEOUT = 60.0
 GROQ_MAX_RETRIES = 3
 
 
+def _apply_paths(paths: dict) -> None:
+    """Přebinduje cesty ke složkám podle config.json (sekce paths, GUI-3).
+
+    Hodnota může být absolutní cesta nebo relativní k PROJECT_ROOT.
+    Sklad (warehouse) = kořen 02_Warehouse, Singles/Bundles se odvozují.
+    Vstupní fronta (input_queue) = kořen 00_Input_Queue, _To_Edit se odvozuje.
+    """
+    global INPUT_QUEUE_DIR, TO_EDIT_DIR, WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, ARCHIVE_ROOT_DIR, OUTPUT_DIR
+
+    def _resolve(key: str, default: str) -> str:
+        raw = str(paths.get(key, "") or "").strip()
+        if not raw:
+            return default
+        if os.path.isabs(raw):
+            return os.path.normpath(raw)
+        return os.path.normpath(os.path.join(PROJECT_ROOT, raw))
+
+    INPUT_QUEUE_DIR = _resolve("input_queue", _DEFAULT_INPUT_QUEUE_DIR)
+    TO_EDIT_DIR = os.path.join(INPUT_QUEUE_DIR, "_To_Edit")
+    WAREHOUSE_DIR = _resolve("warehouse", _DEFAULT_WAREHOUSE_DIR)
+    SINGLES_DIR = os.path.join(WAREHOUSE_DIR, "Singles")
+    BUNDLES_DIR = os.path.join(WAREHOUSE_DIR, "Bundles")
+    ARCHIVE_ROOT_DIR = _resolve("archive", _DEFAULT_ARCHIVE_ROOT_DIR)
+    OUTPUT_DIR = SINGLES_DIR
+
+
 def _apply_project_config() -> None:
     """Nacte config.json a z nej ceny a Groq nastaveni (volano lazne nebo z reload_config)."""
     global _PROJECT_CONFIG, DEFAULT_PRICE_SINGLE, DEFAULT_PRICE_BUNDLE
@@ -97,6 +123,7 @@ def _apply_project_config() -> None:
     GROQ_MODEL = _GROQ_CONFIG.get("model", "openai/gpt-oss-120b")
     GROQ_TIMEOUT = float(_GROQ_CONFIG.get("timeout", 60))
     GROQ_MAX_RETRIES = int(_GROQ_CONFIG.get("max_retries", 3))
+    _apply_paths(_PROJECT_CONFIG.get("paths", {}) if isinstance(_PROJECT_CONFIG.get("paths", {}), dict) else {})
 
 
 def _ensure_project_config() -> dict:
@@ -182,6 +209,12 @@ ARCHIVE_ROOT_DIR = os.path.join(PROJECT_ROOT, "automation", "03_Archive")
 
 # Legacy aliases (zpětná kompatibilita)
 OUTPUT_DIR = SINGLES_DIR  # Staré OUTPUT_DIR nyní ukazuje na Singles
+
+# Výchozí cesty (config.json → sekce paths je může přepsat, viz _apply_paths)
+_DEFAULT_INPUT_QUEUE_DIR = INPUT_QUEUE_DIR
+_DEFAULT_TO_EDIT_DIR = TO_EDIT_DIR
+_DEFAULT_WAREHOUSE_DIR = WAREHOUSE_DIR
+_DEFAULT_ARCHIVE_ROOT_DIR = ARCHIVE_ROOT_DIR
 
 
 def ensure_dirs() -> None:

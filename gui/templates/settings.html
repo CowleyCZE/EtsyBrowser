@@ -25,7 +25,7 @@
   </div>
 
   <div class="card">
-    <h2>Ceny (USD)</h2>
+    <h2>Ceny (EUR)</h2>
     <label>Single <input type="text" name="price_single" value="{{ s.prices.get('single', '') }}"></label>
     <label>Bundle <input type="text" name="price_bundle" value="{{ s.prices.get('bundle', '') }}"></label>
   </div>
@@ -37,6 +37,16 @@
     <label>Max. produktů za hodinu <input type="text" name="max_products_per_hour" value="{{ s.cfg.get('max_products_per_hour', '') }}"></label>
     <label>URL správy obchodu <input type="text" name="etsy_url" value="{{ s.cfg.get('etsy_url', '') }}"></label>
     <label class="check"><input type="checkbox" name="headless" {% if s.cfg.get('headless') %}checked{% endif %}> Spouštět prohlížeč bez okna (headless)</label>
+  </div>
+
+  <div class="card">
+    <h2>Cesty ke složkám</h2>
+    <p class="muted">Prázdné pole = výchozí cesta v repozitáři. Relativní cesty se řeší vůči kořeni projektu. Změna se projeví ve skladu, frontě i úlohách.</p>
+    {% for p in s.paths %}
+    <label>{{ p.label }}
+      <input type="text" name="{{ p.name }}" value="{{ p.value }}" placeholder="výchozí: {{ p.effective }}">
+    </label>
+    {% endfor %}
   </div>
 
   <div class="card">

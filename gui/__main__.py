@@ -36,6 +36,11 @@ def main() -> None:
         print("Chybí závislosti GUI. Spusť: pip install -r requirements.txt")
         raise SystemExit(1)
 
+    from gui import core
+
+    core.apply_paths(core.read_config())  # cesty ze sekce paths v config.json (GUI-3)
+    core.reload_env()
+
     preferred_port = int(os.getenv("GUI_PORT", "8080"))
     port = _find_available_port(preferred_port, "127.0.0.1")
     if port != preferred_port:
