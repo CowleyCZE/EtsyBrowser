@@ -53,6 +53,10 @@ label textarea { display: block; width: 100%; margin-top: 4px; padding: 8px 10px
 .mockup-preview { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
 .art-thumb { max-height: 160px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 12px; display: block; }
 .warn-text { color: var(--warn); }
+.queue-crops { display: flex; gap: 6px; flex-wrap: wrap; }
+.crop-preview { height: 56px; border: 1px solid var(--line); border-radius: 4px; display: block; }
+.crop-preview.warn { border-color: var(--warn); border-width: 2px; }
+.check-grid { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .diag-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .diag { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
 .diag.ok strong { color: var(--ok); }

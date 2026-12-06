@@ -687,3 +687,50 @@ def test_print_sizes_follow_source_orientation_and_mockup_sets():
     assert sr.print_sizes_for((1536, 1536)) == sr.SQUARE_SIZES
     assert len(sr.SINGLE_MOCKUP_NAMES) == 8 and len(set(sr.SINGLE_MOCKUP_NAMES)) == 8
     assert len(sr.BUNDLE_MOCKUP_NAMES) >= 8
+
+
+# --- S-7: výběr vyráběných velikostí a grafický náhled ořezů ---
+
+def test_print_sizes_selection_and_config_filter():
+    """S-7: výběr vyráběných velikostí (config print_sizes) omezuje sadu tisků."""
+    from src import print_sizes as ps
+
+    assert ps.print_sizes_for((1536, 2048)) == ps.PORTRAIT_SIZES
+    filtered = ps.print_sizes_for((1536, 2048), only={"15x20", "12x12"})
+    assert [s["name"] for s in filtered] == ["15x20-4500x6000", "12x12-3600x3600"]
+    assert ps.print_sizes_for((1536, 2048), only=set()) == ps.PORTRAIT_SIZES
+    assert ps.print_sizes_for((1536, 2048), only={"20x15"}) == ps.PORTRAIT_SIZES  # nic vhodného = celá sada
+    tokens = [row["token"] for row in ps.catalogue()]
+    assert tokens[:5] == ["15x20", "16x20", "12x18", "11x14", "12x12"] and "20x20" in tokens
+
+    old_config = sr._PROJECT_CONFIG
+    sr._PROJECT_CONFIG = {"print_sizes": ["15x20"]}
+    try:
+        assert [s["name"] for s in sr.print_sizes_for((1536, 2048))] == ["15x20-4500x6000"]
+        assert sr.print_sizes_for((1536, 1536)) == sr.SQUARE_SIZES  # fallback, aby generování nezůstalo bez tisků
+    finally:
+        sr._PROJECT_CONFIG = old_config
+
+
+def test_queue_crop_preview_endpoint(client, tmp_path, monkeypatch):
+    """S-7: náhledy ořezů — /crops vrací velikosti se ztrátou, /crop-preview JPEG miniaturu."""
+    import io
+
+    from PIL import Image
+
+    queue_dir = tmp_path / "in" / "_To_Edit"
+    queue_dir.mkdir(parents=True)
+    Image.new("RGB", (1536, 2048), "blue").save(queue_dir / "portret.png")
+    monkeypatch.setattr(core, "TO_EDIT_DIR", queue_dir)
+
+    info = client.get("/generate/queue/crops", params={"name": "portret.png"}).json()
+    assert [s["token"] for s in info["sizes"]] == ["15x20", "16x20", "12x18", "11x14", "12x12"]
+    assert all(s["loss_pct"] <= 30 and not s["warn"] for s in info["sizes"])
+    assert client.get("/generate/queue/crops", params={"name": "neexistuje.png"}).status_code == 404
+
+    response = client.get("/generate/queue/crop-preview", params={"name": "portret.png", "size": "12x12"})
+    assert response.status_code == 200 and response.headers["content-type"].startswith("image/jpeg")
+    preview = Image.open(io.BytesIO(response.content))
+    assert max(preview.size) <= 320 and preview.size[0] == preview.size[1]
+    assert client.get("/generate/queue/crop-preview", params={"name": "portret.png", "size": "20x15"}).status_code == 404
+    assert client.get("/generate/queue/crop-preview", params={"name": "neexistuje.png", "size": "12x12"}).status_code == 404

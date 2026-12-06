@@ -60,6 +60,12 @@
     <label>Upscaler cesta <input type="text" name="image_upscaler_path" value="{{ s.image.get('upscaler_path', '') }}"></label>
     <label>Upscaler timeout (s) <input type="text" name="image_upscaler_timeout" value="{{ s.image.get('upscaler_timeout', '') }}"></label>
     <label>Upscaler GPU ID <input type="text" name="image_upscaler_gpu" value="{{ s.image.get('upscaler_gpu', '') }}" placeholder="prázdné = automaticky"></label>
+    <p class="muted">Vyráběné tiskové velikosti (nic nezaškrtnuto = vše podle orientace zdroje).</p>
+    <div class="check-grid">
+      {% for t in s.print_sizes.catalogue %}
+      <label class="check"><input type="checkbox" name="print_size" value="{{ t.token }}" {% if t.token in s.print_sizes.selected %}checked{% endif %}> {{ t.token }} ({{ t.group }})</label>
+      {% endfor %}
+    </div>
   </div>
 
   <div class="card">

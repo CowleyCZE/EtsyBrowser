@@ -153,6 +153,11 @@ python src/uploader.py --mode single --product-id 1
 - **Mockup generátor**: Vytváří profesionální mockupy pro prezentaci
 - **SEO optimalizace**: Generuje titulek, popis a tagy
 - **Automatické nahrávání**: Nahrává drafty na Etsy prostřednictvím API
+- **Hromadné akce ve skladu**: Zaškrtnutí více produktů → hromadná příprava ZIPů nebo nahrání draftů jako jedna úloha
+- **Watchdog fronty (opt-in)**: Automatické zpracování nových obrázků ve frontě `_To_Edit` (přepínač v Nastavení)
+- **Synchronizace s Etsy**: Stavy, titulky a ceny listingů se z Etsy zpětně aktualizují do lokálních produktů (stránka Etsy, tabulka rozdílů)
+- **Diagnostika**: Stránka `/diagnostics` — kontrola klíčů, Etsy tokenu, upscaleru a volného místa na disku před generováním
+- **Náhledy ořezů**: Fronta na stránce Generovat ukáže miniaturu středového ořezu pro každou tiskovou velikost; v Nastavení lze vybrat vyráběné velikosti (varování při ořezu >30 % obrazu)
 
 ### Selenium Uploader
 

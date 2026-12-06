@@ -142,6 +142,15 @@ PATH_FIELDS = [
 FX_CODES = ["USD", "GBP", "CAD", "AUD", "CHF"]
 
 
+def print_sizes_settings(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """S-7: katalog tiskových velikostí a aktuálně vybrané vyráběné velikosti (config print_sizes)."""
+    from src.print_sizes import catalogue
+
+    raw = cfg.get("print_sizes")
+    selected = [str(t) for t in raw] if isinstance(raw, list) else []
+    return {"selected": selected, "catalogue": catalogue()}
+
+
 def apply_paths(cfg: Dict[str, Any]) -> None:
     """Přebinduje cesty GUI podle config.json (sekce paths, GUI-3). Relativní cesty k PROJECT_ROOT."""
     global WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, TO_EDIT_DIR
@@ -203,6 +212,7 @@ def settings_view() -> Dict[str, Any]:
         "auto_queue": bool(cfg.get("auto_queue", False)),
         "image": cfg.get("image", {}) if isinstance(cfg.get("image"), dict) else {},
         "research": cfg.get("research", {}) if isinstance(cfg.get("research"), dict) else {},
+        "print_sizes": print_sizes_settings(cfg),
     }
 
 
@@ -343,6 +353,13 @@ def apply_settings(form) -> List[str]:
         research["fx_to_eur"] = fx
     else:
         research.pop("fx_to_eur", None)
+
+    valid_tokens = {row["token"] for row in print_sizes_settings(cfg)["catalogue"]}
+    chosen = list(dict.fromkeys(str(v).strip() for v in form.getlist("print_size") if str(v).strip() in valid_tokens))
+    if chosen and len(chosen) < len(valid_tokens):
+        cfg["print_sizes"] = chosen
+    else:
+        cfg.pop("print_sizes", None)  # nic (nebo vše) vybráno = výchozí sada podle orientace
 
     prices = cfg.setdefault("prices", {})
     if price_single is not None:

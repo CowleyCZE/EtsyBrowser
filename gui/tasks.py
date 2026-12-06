@@ -426,8 +426,8 @@ def queue_thumbnail(name: str, max_side: int = 200) -> Optional[bytes]:
         return None
 
 
-def queue_crop_warnings(name: str) -> Optional[List[str]]:
-    """S-7: varování ořezu (>30 % obrazu) pro tiskové velikosti obrázku z fronty (None, pokud soubor není obrázek)."""
+def _queue_image_path(name: str) -> Optional[Path]:
+    """Bezpečně vyřeší obrázek z fronty _To_Edit (ochrana traversal); None pokud není obrázek."""
     base = core.TO_EDIT_DIR
     try:
         path = (base / name).resolve()
@@ -435,6 +435,14 @@ def queue_crop_warnings(name: str) -> Optional[List[str]]:
     except (OSError, ValueError):
         return None
     if not path.is_file() or path.suffix.lower() not in core.IMAGE_EXTS:
+        return None
+    return path
+
+
+def queue_crop_warnings(name: str) -> Optional[List[str]]:
+    """S-7: varování ořezu (>30 % obrazu) pro tiskové velikosti obrázku z fronty (None, pokud soubor není obrázek)."""
+    path = _queue_image_path(name)
+    if path is None:
         return None
     try:
         from PIL import Image, ImageOps
@@ -444,6 +452,58 @@ def queue_crop_warnings(name: str) -> Optional[List[str]]:
     except Exception:  # noqa: BLE001 - poškozený obrázek = žádná varování
         return None
     return _robot().crop_warnings_for(size)
+
+
+def queue_crop_info(name: str) -> Optional[Dict[str, Any]]:
+    """S-7: přehled tiskových velikostí obrázku z fronty (ztráta ořezu, varování) pro GUI nástěnku."""
+    path = _queue_image_path(name)
+    if path is None:
+        return None
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as img:
+            size = ImageOps.exif_transpose(img).size
+    except Exception:  # noqa: BLE001 - poškozený obrázek = žádný přehled
+        return None
+    from src import print_sizes as ps
+
+    sizes = []
+    for size_def in ps.base_print_sizes_for(size):
+        loss = ps.crop_loss_fraction(size, size_def["w"], size_def["h"])
+        sizes.append({"token": ps.size_token(size_def), "loss_pct": round(loss * 100),
+                      "warn": loss > ps.CROP_WARNING_FRACTION})
+    return {"warnings": ps.crop_warnings_for(size), "sizes": sizes}
+
+
+def queue_crop_preview(name: str, token: str) -> Optional[bytes]:
+    """S-7: miniatura (JPEG ~320 px) středového ořezu obrázku z fronty pro danou tiskovou velikost."""
+    path = _queue_image_path(name)
+    if path is None:
+        return None
+    from PIL import Image, ImageOps
+
+    from src import print_sizes as ps
+
+    try:
+        with Image.open(path) as src:
+            img = ImageOps.exif_transpose(src)
+            target = next((s for s in ps.base_print_sizes_for(img.size) if ps.size_token(s) == token), None)
+            if target is None:
+                return None
+            src_w, src_h = img.size
+            scale = max(target["w"] / src_w, target["h"] / src_h)
+            new_w, new_h = round(src_w * scale), round(src_h * scale)
+            left = (new_w - target["w"]) / 2
+            top = (new_h - target["h"]) / 2
+            box = (left / scale, top / scale, (left + target["w"]) / scale, (top + target["h"]) / scale)
+            preview = img.crop(tuple(int(round(v)) for v in box))
+            preview.thumbnail((320, 320))
+            buf = io.BytesIO()
+            preview.convert("RGB").save(buf, "JPEG", quality=85)
+            return buf.getvalue()
+    except Exception:  # noqa: BLE001 - poškozený obrázek = žádný náhled
+        return None
 
 
 def delete_queue_file(name: str) -> bool:

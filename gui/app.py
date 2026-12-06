@@ -269,11 +269,20 @@ def queue_thumbnail(name: str = ""):
 
 @app.get("/generate/queue/crops")
 def queue_crops(name: str = ""):
-    """Varování ořezu (>30 % obrazu) pro tiskové velikosti souboru z fronty (S-7)."""
-    warnings = tasks.queue_crop_warnings(name)
-    if warnings is None:
+    """S-7: přehled ořezů (>30 % obrazu = varování) pro tiskové velikosti souboru z fronty."""
+    info = tasks.queue_crop_info(name)
+    if info is None:
         return Response(status_code=404)
-    return JSONResponse({"warnings": warnings})
+    return JSONResponse(info)
+
+
+@app.get("/generate/queue/crop-preview")
+def queue_crop_preview(name: str = "", size: str = ""):
+    """S-7: miniatura středového ořezu pro danou tiskovou velikost."""
+    data = tasks.queue_crop_preview(name, size) if name and size else None
+    if data is None:
+        return Response(status_code=404)
+    return Response(data, media_type="image/jpeg")
 
 
 @app.post("/generate/queue/delete")

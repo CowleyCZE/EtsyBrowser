@@ -472,54 +472,33 @@ ETSY_ROOT = os.environ.get("ETSY_BROWSE_ROOT", os.path.join(os.path.expanduser("
 ETSY_BROWSE_ROOT = ETSY_ROOT
 
 # Požadované výstupní formáty pro Etsy (vysoká kvalita dle upravapic.md)
-# Tiskové formáty podle orientace zdroje (dosud se vše ořízlo na 5 širokých/portrétních bez ohledu na obrázek):
-# našívání 3:4 portrétu na 16:9 zahazovalo ~70 % obrazu.
-def _size(label: str):
-    dims = label.split("-")[1]
-    w, h = dims.split("x")
-    return {"name": label, "w": int(w), "h": int(h)}
+# Tiskové formáty podle orientace zdroje; katalog velikostí a logika ořezů je v src/print_sizes.py (S-7),
+# odtud se jen re-exportuje kvůli zpětné kompatibilitě testů a staršího kódu.
+from src import print_sizes as print_size_defs  # noqa: E402
+from src.print_sizes import (  # noqa: E402,F401
+    CROP_WARNING_FRACTION,
+    LANDSCAPE_SIZES,
+    PORTRAIT_SIZES,
+    SQUARE_SIZES,
+    crop_loss_fraction,
+    crop_warnings_for,
+)
 
-
-PORTRAIT_SIZES = [_size(s) for s in ("15x20-4500x6000", "16x20-4800x6000", "12x18-4000x6000", "11x14-3300x4200", "12x12-3600x3600")]
-LANDSCAPE_SIZES = [_size(s) for s in ("20x15-6000x4500", "20x16-6000x4800", "18x12-6000x4000", "14x11-4200x3300", "12x12-3600x3600")]
-SQUARE_SIZES = [_size(s) for s in ("12x12-3600x3600", "16x16-4800x4800", "20x20-6000x6000")]
 PRINT_SIZES = PORTRAIT_SIZES  # zpětná kompatibilita (výchozí sada)
 
 
+def _configured_print_sizes():
+    """Vyráběné velikosti z config.json (S-7, výběr v Nastavení); None/prázdné = vše podle orientace."""
+    cfg = _ensure_project_config().get("print_sizes")
+    if not isinstance(cfg, list):
+        return None
+    tokens = {str(t).strip() for t in cfg if str(t).strip()}
+    return tokens or None
+
+
 def print_sizes_for(size):
-    """Vrátí sadu tiskových velikostí podle poměru stran zdroje (šířka, výška)."""
-    w, h = size
-    aspect = w / h if h else 1.0
-    if 0.9 <= aspect <= 1.1:
-        return SQUARE_SIZES
-    return LANDSCAPE_SIZES if aspect > 1 else PORTRAIT_SIZES
-
-
-CROP_WARNING_FRACTION = 0.30  # S-7: varovani, kdyz stredovy orez ztrati vic nez 30 % obrazu
-
-
-def crop_loss_fraction(img_size, target_w, target_h):
-    """Podíl plochy obrazu ztracený středovým orezem na poměr cílové tiskové velikosti (0.0–1.0)."""
-    w, h = img_size
-    if not w or not h or not target_w or not target_h:
-        return 0.0
-    src_aspect = w / h
-    target_aspect = target_w / target_h
-    if abs(src_aspect - target_aspect) < 0.01:
-        return 0.0
-    if src_aspect > target_aspect:  # orez po šířce
-        return 1.0 - (h * target_aspect) / w
-    return 1.0 - (w / target_aspect) / h
-
-
-def crop_warnings_for(img_size):
-    """S-7: varování pro tiskové velikosti, kde by středový orez ztratil více než CROP_WARNING_FRACTION obrazu."""
-    warnings = []
-    for size in print_sizes_for(img_size):
-        loss = crop_loss_fraction(img_size, size["w"], size["h"])
-        if loss > CROP_WARNING_FRACTION:
-            warnings.append(f"{size['name']}: ořez ztratí ~{round(loss * 100)} % obrazu.")
-    return warnings
+    """Vrátí sadu tiskových velikostí podle orientace zdroje, omezenou na vyráběné velikosti (S-7)."""
+    return print_size_defs.print_sizes_for(size, only=_configured_print_sizes())
 
 
 def _all_size_tokens():

@@ -170,7 +170,17 @@
         fetch('/generate/queue/crops?name=' + el.dataset.crops)
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (d) {
-            if (d && d.warnings && d.warnings.length) {
+            if (d && d.sizes && d.sizes.length) {
+              var parts = [];
+              d.sizes.forEach(function (s) {
+                var title = s.token + ' — ořez ~' + s.loss_pct + ' %' + (s.warn ? ' ⚠️' : '');
+                parts.push('<img class="crop-preview' + (s.warn ? ' warn' : '') + '" loading="lazy" alt="" title="' + title + '" src="/generate/queue/crop-preview?name=' + el.dataset.crops + '&size=' + encodeURIComponent(s.token) + '">');
+              });
+              el.innerHTML = parts.join('');
+              if (d.warnings && d.warnings.length) {
+                el.classList.add('crop-warn');
+              }
+            } else if (d && d.warnings && d.warnings.length) {
               el.textContent = '⚠️ Ořez: ' + d.warnings.join(' ');
               el.classList.add('crop-warn');
             }

@@ -856,3 +856,24 @@ def test_sync_listings_from_etsy(client, tmp_path, monkeypatch):
     monkeypatch.setattr("automation.etsy_api.EtsyClient.from_env", classmethod(lambda cls: (_ for _ in ()).throw(EtsyAuthError("offline"))))
     started = client.post("/etsy/sync", follow_redirects=False)
     assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
+
+
+def test_settings_print_sizes_selection(client, tmp_path, monkeypatch):
+    """S-7: výběr vyráběných tiskových velikostí v Nastavení se ukládá do config.json."""
+    monkeypatch.setattr(core, "CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.setattr(core, "ENV_PATH", tmp_path / "none.env")
+
+    saved = client.post("/settings", content="print_size=15x20&print_size=12x12",
+                        headers={"content-type": "application/x-www-form-urlencoded"}, follow_redirects=False)
+    assert saved.status_code == 303
+    assert core.read_config()["print_sizes"] == ["15x20", "12x12"]
+
+    page = client.get("/settings")
+    assert "Vyráběné tiskové velikosti" in page.text and "15x20 (Portrét)" in page.text
+
+    all_tokens = "&".join(f"print_size={token}" for token in
+                          ("15x20", "16x20", "12x18", "11x14", "12x12", "20x15", "20x16", "18x12",
+                           "14x11", "12x12", "16x16", "20x20"))
+    client.post("/settings", content=all_tokens,
+                headers={"content-type": "application/x-www-form-urlencoded"}, follow_redirects=False)
+    assert "print_sizes" not in core.read_config()
