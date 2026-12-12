@@ -1,14 +1,32 @@
 # EtsyBrowser - Kompletní automatizační systém pro Etsy
 
-Automatizační nástroj pro generování, úpravu a nahrávání digitálního umění (Wall Art) na Etsy. Systém kombinuje AI generování (Flux, Groq, Gemini) s automatizovaným nahráváním prostřednictvím Selenium.
+Lokální systém pro digitální obchod StorkVisionArt: výkonné jádro EtsyBrowser
+(generování a úprava wall-art, mockupy, sklad, Etsy API) a nad ním řídicí
+vrstva AI Etsy Manager (`manager/`, lokální SQLite) pro evidenci příležitostí,
+schvalování, ceny, analytiku a plánování. Hlavní cesta na Etsy je oficiální
+API; Selenium zůstává jen omezený, měřený fallback bez stealth chování.
 
-## 📌 Systémy
+## 📌 Části systému
 
-### 1. **Auto Etsy (AI Generování)**
-Automatizovaný systém pro generování kompletních produktů od průzkumu trhu až po nahrání draftu.
+### 1. **EtsyBrowser (výkonné jádro)**
+Průzkum trhu, AI generování, tiskové soubory, mockupy, sklad produktů,
+synchronizace a drafty přes oficiální Etsy API. Živé akce na Etsy se
+neprovádějí bez potvrzení majitele.
 
-### 2. **Selenium Uploader**
-Automatizace nahrávání produktů na Etsy bez použití oficiálního API.
+### 2. **AI Etsy Manager (řídicí vrstva)**
+Balíček `manager/` nad SQLite databází `data/manager.db` (cestu lze přepsat
+`MANAGER_DB_PATH`). Eviduje produkty, příležitosti a skóre, schválení a audit,
+náklady a ceny, objednávky/návštěvnost z exportů, experimenty, sezónní a
+marketingový plán, checklisty nových typů produktů, lokalizace a verze
+listingů. Návrh: [docs/navrh-ridici-vrstvy.md](./docs/navrh-ridici-vrstvy.md),
+datový slovník: [docs/datovy-slovnik.md](./docs/datovy-slovnik.md).
+
+### 3. **Selenium Uploader (jen fallback)**
+Používá se jen tehdy, když API cesta pro konkrétní úkon selže nebo není
+dostupná. Bez stealth knihovny, přepisu user agenta, skrývání automatizace
+i napodobování člověka; každé skutečné použití se zapisuje do
+`logs/selenium_fallback_usage.jsonl`. Audit a přijaté riziko:
+[docs/audit-api-vs-selenium.md](./docs/audit-api-vs-selenium.md).
 
 ---
 
@@ -30,7 +48,19 @@ python -m gui
 
 Pak otevři v prohlížeči **http://127.0.0.1:8080** (GUI běží jen lokálně; port jde změnit přes `GUI_PORT`, při obsazení zvolí skript další volný). Klíče a hesla se do prohlížeče neposílají – nastavíš je na stránce **Nastavení** (uloží se do `.env` / `config.json`).
 
-Přehled stránek: Dashboard (`/`), Generovat (`/generate`), Úlohy (`/jobs`), Sklad produktů (`/products`), Mockupy (`/mockups`), Uploader a CSV (`/uploader`), Migrace (`/migrate`), Etsy (`/etsy`), Nastavení (`/settings`).
+Přehled stránek: Přehled (`/`), Generovat (`/generate`), Sklad produktů
+(`/products`), Řídicí vrstva (`/manager`), Příležitosti
+(`/manager/opportunities`), Schválení (`/manager/approvals`), Analytika
+(`/manager/analytics`, včetně importu CSV exportů), Monitoring
+(`/manager/monitoring`), Co doplnit
+(`/health`), Diagnostika (`/diagnostics`), Mockupy (`/mockups`), Selenium
+upload (`/uploader`), Migrace (`/migrate`), Úlohy (`/jobs`), Etsy připojení
+(`/etsy`) a Nastavení (`/settings`). Schválení bran a import CSV jdou
+přímo z GUI; ostatní zápisy do databáze provádějí funkce balíčku
+`manager/`. Pokud databáze ještě neexistuje, stránky to vysvětlí místo
+chyby; GET přehledy migraci nespouští, migrace běží při zápisových
+akcích (před migrací
+vznikne záloha).
 
 Stránka **Mockupy** umožňuje vyzkoušet šablonu s vlastním obrázkem (nahrání souboru, obrázek z fronty `_To_Edit` nebo zdrojový obrázek produktu ze skladu), náhled vykreslí stejná funkce jako při generování produktů a výsledný mockup lze stáhnout nebo uložit přímo do `02_Marketing_Assets` vybraného produktu.
 
@@ -40,14 +70,32 @@ Stránka **Mockupy** umožňuje vyzkoušet šablonu s vlastním obrázkem (nahr�
 pip install -r requirements.txt
 ```
 
+### Řídicí vrstva a testy
+
+Řídicí vrstva nemá vlastní CLI; používá se z GUI přehledů a funkcí balíčku
+`manager/` (importy, skórování, brány, kalkulace, zálohy). Ověření celého
+projektu běží offline:
+
+```bash
+python -m pytest tests
+ruff check . --select E9,F63,F7,F82
+```
+
+Testy nesmí volat živé Etsy/Groq/Pollinations API; `tests/conftest.py`
+blokuje síť. Strategie a baseline: [docs/testovaci-strategie.md](./docs/testovaci-strategie.md).
+
 ### Auto Etsy (AI Systém)
 
 #### Konfigurace
 Přejmenujte soubor `.env.example` na `.env` a doplňte své údaje:
-- **GROQ_API_KEY**: Pro generování promptů a SEO textů (Llama 3)
-- **GEMINI_GEN_API_KEY**: (Volitelné) Pro pokročilou analýzu
-- **ETSY_API_KEY / SHOP_ID**: Vaše údaje z Etsy Developer Console
-- **ETSY_ACCESS_TOKEN**: Váš OAuth2 Access Token pro nahrávání
+- **GROQ_API_KEY**: generování promptů a SEO textů
+- **POLLINATIONS_API_KEY**: generování obrázků
+- **ETSY_API_KEY / ETSY_SHOP_ID**: údaje z Etsy Developer Console
+- **ETSY_ACCESS_TOKEN**: OAuth2 token pro Etsy API
+- volitelně **ETSY_TAXONOMY_ID** a přihlašovací údaje pro Selenium fallback
+
+Tajemství patří jen do lokálního `.env` / `oauth/.env`, nikdy do gitu ani
+do databáze řídicí vrstvy.
 
 #### Spuštění
 
@@ -83,11 +131,20 @@ python automation/super_robot.py
 7. **Archivovat staré soubory**
    - Přesune zpracované vstupy do složky `automation/03_Archive` podle měsíce
 
-### Selenium Uploader
+### Selenium Uploader (fallback)
+
+Nejdřív vždy ověřte cestu přes Etsy API. Fallback spouštějte jen s důvodem,
+který se zapíše do logu využití, a nikdy jím neobcházejte schvalovací brány.
+Dry-run validuje CSV bez prohlížeče a bez nahrávání:
+
+```bash
+python -m src.uploader --mode bulk --dry-run
+```
 
 #### Konfigurace
 
-Upravte `config.json` s vašimi přihlašovacími údaji:
+`config.json` je lokální soubor mimo git (vzor `config.example.json`).
+Vyplňte jen údaje potřebné pro fallback:
 
 ```json
 {
@@ -109,10 +166,10 @@ python src/selector_recorder.py \
 
 ```bash
 # Hromadné nahrávání
-python src/uploader.py --mode bulk
+python -m src.uploader --mode bulk
 
 # Jeden produkt (testování)
-python src/uploader.py --mode single --product-id 1
+python -m src.uploader --mode single --product-id 1
 ```
 
 ---
@@ -157,7 +214,7 @@ python src/uploader.py --mode single --product-id 1
 - **Watchdog fronty (opt-in)**: Automatické zpracování nových obrázků ve frontě `_To_Edit` (přepínač v Nastavení)
 - **Synchronizace s Etsy**: Stavy, titulky a ceny listingů se z Etsy zpětně aktualizují do lokálních produktů (stránka Etsy, tabulka rozdílů)
 - **Diagnostika**: Stránka `/diagnostics` — kontrola klíčů, Etsy tokenu, upscaleru a volného místa na disku před generováním
-- **Řídicí vrstva (AI Etsy Manager)**: Lokální SQLite databáze (`manager/`) nad skladem produktů — import produktů/výzkumů, přehled na stránce `/manager`, fronta produktových příležitostí se skórováním 100 bodů na stránce `/manager/opportunities`, schvalovací brány a audit, kalkulace poplatků a čistého příspěvku ze sazeb `fee_rates` potvrzených majitelem pro ČR/EUR 12. 12. 2026 (`seed_confirmed_fee_rates_cz`; listing 0,20 USD se přepočte jen dodaným kurzem), evidence nákladů, simulace ceny/slevy, oddělená tržní vs. interní doporučená cena, import objednávek a návštěvnosti z exportů Shop Manageru, KPI dashboard na stránce `/manager/analytics`, týdenní report a diagnostické hypotézy (chybějící data zůstávají neznámá); návrh v `docs/navrh-ridici-vrstvy.md`, plán vývoje ve `vyvoj.md`
+- **Řídicí vrstva (AI Etsy Manager)**: Lokální SQLite databáze (`manager/`) nad skladem produktů — import produktů/výzkumů, přehled na stránce `/manager`, fronta produktových příležitostí se skórováním 100 bodů na stránce `/manager/opportunities`, schvalovací brány a audit, kalkulace poplatků a čistého příspěvku ze sazeb `fee_rates` potvrzených majitelem pro ČR/EUR 12. 12. 2026 (`seed_confirmed_fee_rates_cz`; listing 0,20 USD se přepočte jen dodaným kurzem), evidence nákladů, simulace ceny/slevy, oddělená tržní vs. interní doporučená cena, import objednávek a návštěvnosti z exportů Shop Manageru, KPI dashboard na stránce `/manager/analytics`, provozní monitoring na stránce `/manager/monitoring` (offline kontroly databáze, záloh, disku a přítomnosti klíčů), týdenní report a diagnostické hypotézy, evidence experimentů (bez výchozího stavu nelze uzavřít), sezónní kalendář podle země se zpětnými termíny výroby/publikace, marketingový plánovač obsahu navázaný na listingy a vyhodnocení kanálů z naměřených výsledků (chybějící data zůstávají neznámá), výrobní checklisty nových typů produktů (PDF plánovače, Canva šablony s kontrolou přístupového odkazu, grafické prvky s povinnou licenční evidencí), evidence lokalizací s lidskou kontrolou a historie verzí listingů s návratem; návrh v `docs/navrh-ridici-vrstvy.md`, plán vývoje ve `vyvoj.md`
 - **Náhledy ořezů**: Fronta na stránce Generovat ukáže miniaturu středového ořezu pro každou tiskovou velikost; v Nastavení lze vybrat vyráběné velikosti (varování při ořezu >30 % obrazu)
 
 ### Selenium Uploader
@@ -165,8 +222,13 @@ python src/uploader.py --mode single --product-id 1
 - **Selector Recorder**: Automatická detekce a konfigurace CSS selektorů
 - **Režim jednoho produktu**: Nahrání jednoho produktu pro testování
 - **Hromadný režim**: Nahrání všech produktů z CSV souboru
-- **Automatizace podobná lidskému modelu**: Náhodná zpoždění, scrollování, pohyby myši
-- **Dynamické selektory**: Snadná aktualizace při změnách Etsy UI
+- **Bez stealth chování**: žádná stealth knihovna, přepis user agenta,
+  skrývání automatizace ani napodobování lidských pauz/pohybů; jen pevné
+  zdvořilostní pauzy a obyčejné posunutí stránky
+- **Měření využití**: skutečné spuštění se zapisuje s důvodem do
+  `logs/selenium_fallback_usage.jsonl`
+- **Selektory**: `src/selectors.json` je zatím prázdný, používají se výchozí
+  selektory; reálné selektory čekají na ruční Selector Recorder majitele
 
 ---
 
@@ -174,23 +236,29 @@ python src/uploader.py --mode single --product-id 1
 
 | Soubor | Popis |
 |--------|-------|
-| [setup.md](./setup.md) | Kompletní návod k instalaci |
-| [manual.md](./manual.md) | Podrobný návod k použití Selenium Uploaderu |
+| [setup.md](./setup.md) | Instalace a konfigurace |
+| [manual.md](./manual.md) | Provoz GUI, řídicí vrstvy a fallbacku |
 | [SELECTOR_RECORDER.md](./SELECTOR_RECORDER.md) | Dokumentace Selector Recorderu |
+| [docs/navrh-ridici-vrstvy.md](./docs/navrh-ridici-vrstvy.md) | Návrh řídicí vrstvy, brány, bezpečnost |
+| [docs/datovy-slovnik.md](./docs/datovy-slovnik.md) | Tabulky, pole, zdroje a typy informací |
+| [docs/provozni-runbook.md](./docs/provozni-runbook.md) | Zálohy, obnova, rotace klíčů, chyby |
+| [docs/zalohovani-databaze.md](./docs/zalohovani-databaze.md) | Zálohování a obnova SQLite databáze |
+| [docs/audit-api-vs-selenium.md](./docs/audit-api-vs-selenium.md) | API vs. Selenium fallback |
+| [docs/testovaci-strategie.md](./docs/testovaci-strategie.md) | Offline testy a baseline |
+| [docs/changelog-systemu.md](./docs/changelog-systemu.md) | Verzování dokumentu systému |
+| [vyvoj.md](./vyvoj.md) | Vývojový plán a stav bodů |
 
 ---
 
 ## 🔧 Technický stack
 
-- **Python 3.10+**
-- **Selenium 4.15.2** - Prohlížečová automatizace
-- **WebDriver Manager 4.0.1** - Správa ChromeDriver
-- **Pandas 2.1.4** - Práce s CSV
-- **Pillow 10.1.0** - Zpracování obrázků
-- **Selenium Stealth 1.0.6** - Ochrana před detekcí botů
-- **Requests** - HTTP požadavky pro API
-- **Groq** - AI model pro generování textů
-- **Pillow/Numpy** - Zpracování obrázků
+- **Python 3.10+** (projektové instrukce uvádějí Python 3.12)
+- **FastAPI + Uvicorn + Jinja2** – lokální GUI (`python -m gui`, port 8080)
+- **SQLite** (standardní knihovna) – databáze řídicí vrstvy, verzované migrace
+- **Selenium 4.15.2 + WebDriver Manager 4.0.1** – jen fallback
+- **Pandas 2.1.4, Pillow 10.1.0, NumPy 1.26.2** – data a obrázky
+- **Requests, Groq SDK, python-dotenv** – API a konfigurace
+- **pytest + httpx, ruff** – offline testy a lint
 
 ---
 
@@ -244,9 +312,10 @@ Spusťte Selector Recorder znovu:
 python src/selector_recorder.py --url "URL" --mode both
 ```
 
-### Detekce botů
-- Zvyšte `delay_min` a `delay_max` v config.json
-- Vypněte headless režim
+### Fallback narazí na ochranu Etsy
+- Nepřidávejte stealth ani napodobování člověka a ochranu neobcházejte.
+- Zastavte fallback, použijte oficiální API, nebo úkon proveďte ručně.
+- Důvod a výsledek zapište; využití fallbacku se měří pro rozhodnutí o jeho vyřazení.
 
 ### Captcha
 - Řešte manuálně v prohlížeči
@@ -256,12 +325,22 @@ python src/selector_recorder.py --url "URL" --mode both
 
 ## 🛡️ Bezpečnostní upozornění
 
-⚠️ Tento nástroj může být v rozporu s podmínkami služby Etsy. Používejte na vlastní riziko.
-
-Doporučení:
-- Používejte nižší rychlosti nahrávání
-- Pravidelně kontrolujte svůj účet
-- Neprohrávejte příliš mnoho produktů za hodinu
+Hlavní cesta je oficiální Etsy API. Selenium fallback je zdokumentovaná
+výjimka s přijatým rizikem (přihlášení heslem, křehké selektory), ne způsob
+obcházení ochran Etsy. Schvalovací brány vynucují funkce balíčku
+`manager/` a GUI: zveřejnění (aktivace) z GUI projde publikační bránou
+`manager.publication.assert_can_publish` (úplná licenční evidence +
+schválení publikace majitelem; bez záznamu v databázi se odmítne)
+a mazání produktu evidovaného v databázi vyžaduje schválení typu
+deletion. Brány ověřují i přímé API cesty v `automation/etsy_api.py`
+(aktivace, mazání draftu, změna ceny, draft evidovaného produktu;
+neevidovaná položka projde s varováním, nečitelná databáze blokuje).
+Schválení platí 30 dní a je jednorázové. Selenium uploader
+s `publish_listings: true` bránu technicky neověřuje – takové použití
+je zakázané pravidly projektu a vyžaduje výslovné potvrzení majitele.
+POST akce GUI chrání CSRF token vedle kontroly Host/Origin.
+Co čeká na majitele, eviduje `vyvoj.md` jako manuální body (mimo jiné
+zneplatnění uniklého klíče, rotace údajů a živá ověření na Etsy).
 
 ---
 

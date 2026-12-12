@@ -43,7 +43,14 @@ def test_klicove_slovo_bez_dat_je_neznamy_a_crud(conn):
         opp.update_keyword(conn, keyword_id, search_volume=10)  # bez zdroje/data
     opp.update_keyword(conn, keyword_id, category="wedding")
     assert opp.list_keywords(conn)[0]["category"] == "wedding"
-    opp.delete_keyword(conn, keyword_id)
+    # Smazání vyžaduje schválení majitele (brána deletion).
+    with pytest.raises(PermissionError):
+        opp.delete_keyword(conn, keyword_id)
+    approval_id = audit.request_approval(
+        conn, approval_type="deletion", entity_type="keywords",
+        entity_id=keyword_id)
+    audit.decide_approval(conn, approval_id, decision="approved")
+    opp.delete_keyword(conn, keyword_id, approval_id=approval_id)
     assert opp.list_keywords(conn) == []
 
 
@@ -182,3 +189,59 @@ def test_seed_testovacich_produktu_bez_vymyslenych_dat(conn):
     # Idempotence: druhý seed nic nevytvoří.
     again = opp.seed_test_product_ideas(conn)
     assert again["created"] == [] and len(again["existing"]) == 4
+
+
+# --- Opravy: brány a validace ---
+
+def test_create_idea_nesmi_zalozit_in_production(conn):
+    with pytest.raises(PermissionError):
+        opp.create_idea(conn, title="Rovnou do výroby", status="in_production")
+    assert opp.list_opportunity_queue(conn) == []
+
+
+def test_update_keyword_validace(conn):
+    keyword_id = opp.add_keyword(conn, term="wildflower wedding")
+    for fields in ({"term": "  "}, {"term": ""},
+                   {"search_volume": -1, "source": "x",
+                    "measured_at": "2026-12-12"},
+                   {"competition": float("nan"), "source": "x",
+                    "measured_at": "2026-12-12"},
+                   {"neznamy_sloupec": 1}):
+        with pytest.raises(ValueError):
+            opp.update_keyword(conn, keyword_id, **fields)
+    assert opp.list_keywords(conn)[0]["term"] == "wildflower wedding"
+
+
+def test_delete_keyword_vyzaduje_schvaleni_a_audit(conn):
+    keyword_id = opp.add_keyword(conn, term="ke smazání")
+    with pytest.raises(PermissionError):
+        opp.delete_keyword(conn, keyword_id)
+    assert len(opp.list_keywords(conn)) == 1
+    approval_id = audit.request_approval(
+        conn, approval_type="deletion", entity_type="keywords",
+        entity_id=keyword_id)
+    audit.decide_approval(conn, approval_id, decision="approved")
+    opp.delete_keyword(conn, keyword_id)
+    assert opp.list_keywords(conn) == []
+    log = conn.execute(
+        "SELECT field, old_value, approval_id FROM change_log "
+        "WHERE entity_type = 'keywords' AND field = 'deleted'").fetchall()
+    assert [tuple(r) for r in log] == [("deleted", "ke smazání", approval_id)]
+
+
+def test_snapshot_mena_velka_pismena_a_zaporna_cena(conn):
+    listing = _listing(990)
+    listing["price"] = {"amount": 990, "divisor": 100, "currency_code": "eur"}
+    report = opp.import_competitor_snapshots(
+        conn, [listing], snapshot_at="2026-12-01")
+    assert report["created"] == 1
+    row = conn.execute("SELECT price, currency FROM competitor_listings").fetchone()
+    assert tuple(row) == (9.9, "EUR")
+    negative = _listing(-500)
+    negative["url"] = "https://www.etsy.com/listing/456"
+    report = opp.import_competitor_snapshots(
+        conn, [negative], snapshot_at="2026-12-02")
+    assert report["created"] == 0 and report["skipped"] == 1
+    assert conn.execute(
+        "SELECT COUNT(*) FROM competitor_listings WHERE price < 0"
+    ).fetchone()[0] == 0

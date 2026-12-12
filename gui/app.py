@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import secrets
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -39,7 +40,9 @@ NAV = [
     ("/products", "Sklad produktů"),
     ("/manager", "Řídicí vrstva"),
     ("/manager/opportunities", "Příležitosti"),
+    ("/manager/approvals", "Schválení"),
     ("/manager/analytics", "Analytika"),
+    ("/manager/monitoring", "Monitoring"),
     ("/health", "Co doplnit"),
     ("/diagnostics", "Diagnostika"),
     ("/mockups", "Mockupy"),
@@ -67,6 +70,13 @@ def redirect(path: str, msg: Optional[str] = None, kind: str = "ok") -> Redirect
 
 
 # --- Ochrana lokální aplikace (DNS rebinding / cizí weby posílající POST) ---
+# CSRF: double-submit token. GET nastaví cookie csrf_token, formuláře
+# ji přes JS v base.html pošlou jako skryté pole csrf_token (nebo
+# hlavičku X-CSRF-Token); POST bez shody se odmítne. Cookie není
+# HttpOnly právě proto, aby ji JS mohl přečíst; SameSite=Strict.
+CSRF_COOKIE = "csrf_token"
+
+
 @app.middleware("http")
 async def local_only(request: Request, call_next):
     host = request.headers.get("host", "").rsplit(":", 1)[0].strip("[]")
@@ -76,7 +86,31 @@ async def local_only(request: Request, call_next):
         origin = request.headers.get("origin")
         if origin and urlparse(origin).hostname not in LOCAL_HOSTS:
             return PlainTextResponse("Neplatný původ požadavku.", status_code=403)
-    return await call_next(request)
+        cookie_token = request.cookies.get(CSRF_COOKIE, "")
+        sent_token = request.headers.get("x-csrf-token", "")
+        if not sent_token:
+            # Tělo přečíst a přehrát dál, aby handler viděl formulář.
+            body = await request.body()
+
+            async def receive():
+                return {"type": "http.request", "body": body,
+                        "more_body": False}
+
+            request._receive = receive
+            form = await request.form()
+            sent_token = str(form.get("csrf_token", ""))
+            request._receive = receive
+        if not cookie_token or not secrets.compare_digest(
+                cookie_token, sent_token):
+            return PlainTextResponse(
+                "Chybí nebo nesouhlasí CSRF token; obnov stránku "
+                "a akci zopakuj.", status_code=403)
+    response = await call_next(request)
+    if request.method == "GET" and not request.cookies.get(CSRF_COOKIE):
+        response.set_cookie(
+            CSRF_COOKIE, secrets.token_urlsafe(32), path="/",
+            samesite="strict", httponly=False)
+    return response
 
 
 @app.exception_handler(Exception)
@@ -97,21 +131,164 @@ def dashboard(request: Request):
     return render(request, "dashboard.html", d=core.dashboard_data(), jobs=jobs.get_manager().list(5))
 
 
-# --- Řídicí vrstva: přehled produktů z databáze (bod 26) ---
+# --- Řídicí vrstva: přehledy z databáze (body 26, 33, 44, 46, 75, 77) ---
+# Poškozená databáze ani neplatné období nesmí skončit 500 s textem
+# výjimky: dotazy vrací db_error/period_error a stránka je ukáže
+# srozumitelně (chybová stránka, resp. upozornění nad formulářem).
+_MANAGER_DB_ERROR = (
+    "Databázi řídicí vrstvy se nepodařilo přečíst – soubor může být "
+    "poškozený nebo nepřístupný. Obnov ji ze zálohy podle "
+    "docs/zalohovani-databaze.md, případně zkontroluj cestu "
+    "MANAGER_DB_PATH. Stav ověří stránka Monitoring."
+)
+
+
+def _manager_error_page(request: Request, message: str):
+    return HTMLResponse(
+        templates.get_template("error.html").render(
+            request=request, nav=NAV, path=request.url.path, flash=None,
+            flash_kind="ok", message=message,
+        ),
+        status_code=200,
+    )
+
+
+def _manager_render(request: Request, name: str, data: dict, **ctx):
+    """Vykreslí stránku řídicí vrstvy; db_error = chybová stránka,
+    period_error = upozornění (flash) nad stránkou."""
+    if data.get("db_error"):
+        return _manager_error_page(request, data["db_error"])
+    ctx.update(d=data, nav=NAV, path=request.url.path,
+               flash=data.get("period_error") or request.query_params.get("msg"),
+               flash_kind="warn" if data.get("period_error")
+               else request.query_params.get("kind", "ok"))
+    return templates.TemplateResponse(request, name, ctx)
+
+
 @app.get("/manager", response_class=HTMLResponse)
 def manager_page(request: Request, category: str = "", status: str = "", period: str = ""):
     from manager import queries as manager_queries
-    data = manager_queries.overview(category=category, status=status, period=period)
-    return render(request, "manager.html", d=data, category=category,
-                  status=status, period=period)
+    try:
+        data = manager_queries.overview(category=category, status=status, period=period)
+    except Exception:  # noqa: BLE001 - stránka nesmí spadnout na výjimce
+        logger.exception("Přehled řídicí vrstvy selhal")
+        return _manager_error_page(request, _MANAGER_DB_ERROR)
+    return _manager_render(request, "manager.html", data, category=category,
+                           status=status, period=period)
 
 
 # --- Řídicí vrstva: fronta příležitostí podle skóre (bod 33) ---
 @app.get("/manager/opportunities", response_class=HTMLResponse)
 def manager_opportunities_page(request: Request):
     from manager import queries as manager_queries
-    data = manager_queries.opportunity_queue()
-    return render(request, "opportunities.html", d=data)
+    try:
+        data = manager_queries.opportunity_queue()
+    except Exception:  # noqa: BLE001 - stránka nesmí spadnout na výjimce
+        logger.exception("Fronta příležitostí selhala")
+        return _manager_error_page(request, _MANAGER_DB_ERROR)
+    return _manager_render(request, "opportunities.html", data)
+
+
+# --- Řídicí vrstva: schvalovací akce majitele (vylepšení 1) ---
+@app.get("/manager/approvals", response_class=HTMLResponse)
+def manager_approvals_page(request: Request):
+    from manager import queries as manager_queries
+    try:
+        data = manager_queries.pending_approvals()
+    except Exception:  # noqa: BLE001 - stránka nesmí spadnout na výjimce
+        logger.exception("Stránka schválení selhala")
+        return _manager_error_page(request, _MANAGER_DB_ERROR)
+    return _manager_render(request, "approvals.html", data)
+
+
+@app.post("/manager/approvals/{approval_id}/decide")
+async def manager_approval_decide(request: Request, approval_id: int):
+    """Rozhodnutí majitele; zápisová akce, migrace smí běžet zde."""
+    from manager import audit, db as manager_db, queries as manager_queries
+    form = await request.form()
+    decision = str(form.get("decision", ""))
+    note = str(form.get("note", "")).strip() or None
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return redirect("/manager/approvals",
+                        "Databáze řídicí vrstvy zatím neexistuje.", "bad")
+    try:
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            audit.decide_approval(conn, approval_id, decision=decision,
+                                  decided_by="owner", note=note)
+        finally:
+            conn.close()
+    except (ValueError, PermissionError) as exc:
+        return redirect("/manager/approvals", str(exc), "bad")
+    except Exception:  # noqa: BLE001 - srozumitelná chyba místo 500
+        logger.exception("Rozhodnutí o schválení %s selhalo", approval_id)
+        return redirect("/manager/approvals", _MANAGER_DB_ERROR, "bad")
+    label = "schváleno" if decision == "approved" else "zamítnuto"
+    return redirect("/manager/approvals",
+                    f"Schválení #{approval_id} bylo {label}.")
+
+
+# --- Řídicí vrstva: import CSV z GUI (vylepšení 4) ---
+async def _manager_csv_import(request: Request, kind: str):
+    """Nahrání CSV exportu (návštěvnost/objednávky) do řídicí vrstvy."""
+    import tempfile
+
+    from manager import analytics, db as manager_db, queries as manager_queries
+    form = await request.form()
+    upload = form.get("file")
+    source = str(form.get("source", "")).strip() or (
+        "etsy_stats_export" if kind == "traffic" else "shop_manager_export")
+    filename = getattr(upload, "filename", "") or ""
+    if upload is None or not filename.lower().endswith(".csv"):
+        return redirect("/manager/analytics",
+                        "Vyber CSV soubor exportu z Etsy.", "bad")
+    content = await upload.read()
+    if not content or len(content) > 20 * 1024 * 1024:
+        return redirect("/manager/analytics",
+                        "CSV soubor je prázdný nebo větší než 20 MB.", "bad")
+    db_path = manager_queries.manager_db_path()
+    tmp_path = None
+    try:
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            with tempfile.NamedTemporaryFile(
+                    "wb", suffix=".csv", delete=False) as tmp:
+                tmp.write(content)
+                tmp_path = tmp.name
+            if kind == "traffic":
+                report = analytics.import_traffic_csv(conn, tmp_path,
+                                                      source=source)
+            else:
+                report = analytics.import_orders_csv(conn, tmp_path,
+                                                     source=source)
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 - srozumitelná chyba místo 500
+        logger.exception("Import CSV (%s) selhal", kind)
+        return redirect(
+            "/manager/analytics",
+            f"Import CSV se nezdařil: {type(exc).__name__}. "
+            "Zkontroluj formát exportu a stránku Monitoring.", "bad")
+    finally:
+        if tmp_path:
+            Path(tmp_path).unlink(missing_ok=True)
+    summary = ", ".join(f"{key}: {value}" for key, value in report.items())
+    label = "návštěvnosti" if kind == "traffic" else "objednávek"
+    return redirect("/manager/analytics",
+                    f"Import {label} hotový ({summary}).")
+
+
+@app.post("/manager/analytics/import-traffic")
+async def manager_import_traffic(request: Request):
+    return await _manager_csv_import(request, "traffic")
+
+
+@app.post("/manager/analytics/import-orders")
+async def manager_import_orders(request: Request):
+    return await _manager_csv_import(request, "orders")
 
 
 # --- Řídicí vrstva: KPI dashboard a diagnostika (body 44 a 46) ---
@@ -119,8 +296,28 @@ def manager_opportunities_page(request: Request):
 def manager_analytics_page(request: Request, period_start: str = "",
                            period_end: str = ""):
     from manager import queries as manager_queries
-    data = manager_queries.analytics_dashboard(period_start, period_end)
-    return render(request, "analytics.html", d=data)
+    try:
+        data = manager_queries.analytics_dashboard(period_start, period_end)
+    except Exception:  # noqa: BLE001 - stránka nesmí spadnout na výjimce
+        logger.exception("Analytika řídicí vrstvy selhala")
+        return _manager_error_page(request, _MANAGER_DB_ERROR)
+    return _manager_render(request, "analytics.html", data)
+
+
+# --- Řídicí vrstva: provozní monitoring (body 75 a 77) ---
+@app.get("/manager/monitoring", response_class=HTMLResponse)
+def manager_monitoring_page(request: Request):
+    from manager import monitoring
+    try:
+        data = monitoring.run_monitoring(token_file=core.TOKEN_FILE)
+    except Exception:  # noqa: BLE001 - monitoring nesmí spadnout
+        logger.exception("Monitoring řídicí vrstvy selhal")
+        return _manager_error_page(
+            request,
+            "Provozní monitoring se nepodařilo provést. Podrobnosti "
+            "najdeš v konzoli, kde GUI běží; zkontroluj databázi "
+            "a složku záloh.")
+    return render(request, "monitoring.html", d=data)
 
 
 # --- GUI-2: Připojení k Etsy ---
@@ -701,6 +898,156 @@ def job_log(request: Request, job_id: str):
     return PlainTextResponse("\n".join(job.to_dict(with_log=True)["log"]))
 
 
+# --- Brány řídicí vrstvy pro aktivaci/mazání z GUI (bod 57) ---
+# Složka produktu se na záznam v databázi mapuje přes
+# etsy.listing_id v listing_data.json (listings.etsy_listing_id),
+# jinak přes products.product_folder_path, název složky nebo SKU.
+# Aktivace (zveřejnění) bez průchodu publikační bránou
+# (manager.publication.assert_can_publish: úplná licenční evidence
+# + schválení publikace majitelem) se odmítne – samotný checkbox
+# nestačí. Mazání produktu evidovaného v databázi vyžaduje schválení
+# typu deletion; neevidovaná složka (bez záznamu v DB) se maže jen
+# po potvrzení checkboxem, protože k ní žádná evidence neexistuje.
+def _manager_product_and_listing(path: Path, folder: str):
+    """(conn, product_id, listing_id) pro složku produktu, nebo
+    (None, None, None), když databáze neexistuje. Volající zavírá conn.
+    Při poškozené databázi vyhodí výjimku (ošetří volající)."""
+    import json as _json
+    import sqlite3 as _sqlite3
+
+    from manager import db as manager_db
+    from manager import queries as manager_queries
+
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return None, None, None
+    manager_db.migrate(db_path)
+    conn = manager_db.connect(db_path)
+    try:
+        listing_id = None
+        product_id = None
+        try:
+            meta = _json.loads(
+                (path / "03_Metadata" / "listing_data.json")
+                .read_text(encoding="utf-8"))
+            etsy_id = (meta.get("etsy") or {}).get("listing_id")
+        except (OSError, ValueError, AttributeError):
+            etsy_id = None
+        if etsy_id:
+            row = conn.execute(
+                "SELECT id, product_id FROM listings "
+                "WHERE etsy_listing_id = ?", (etsy_id,)).fetchone()
+            if row:
+                listing_id, product_id = row[0], row[1]
+        if product_id is None:
+            sku = folder.split("_")[0]
+            for row in conn.execute(
+                    "SELECT id, sku, product_folder_path FROM products"):
+                folder_path = row[2] or ""
+                if (folder_path and Path(folder_path).name == folder) \
+                        or row[1] == sku:
+                    product_id = row[0]
+                    break
+        if product_id is not None and listing_id is None:
+            row = conn.execute(
+                "SELECT id FROM listings WHERE product_id = ? "
+                "ORDER BY (etsy_listing_id IS NULL), updated_at DESC, id DESC "
+                "LIMIT 1", (product_id,)).fetchone()
+            listing_id = row[0] if row else None
+        return conn, product_id, listing_id
+    except _sqlite3.Error:
+        conn.close()
+        raise
+
+
+def _publication_gate_error(path: Path, folder: str) -> Optional[str]:
+    """None = aktivace smí pokračovat; jinak český důvod odmítnutí."""
+    from manager import publication
+
+    try:
+        conn, product_id, listing_id = _manager_product_and_listing(path, folder)
+    except Exception:  # noqa: BLE001 - brána při chybě DB nepustí dál
+        logger.exception("Publikační brána: databázi nelze přečíst")
+        return ("Zveřejnění odmítnuto: databázi řídicí vrstvy nelze "
+                "přečíst, publikační bránu proto nelze ověřit. "
+                "Zkontroluj stránku Monitoring.")
+    if conn is None:
+        return ("Zveřejnění odmítnuto: databáze řídicí vrstvy zatím "
+                "neexistuje, takže chybí licenční evidence i schválení "
+                "publikace. Nejdřív importuj produkty do řídicí vrstvy.")
+    try:
+        if product_id is None or listing_id is None:
+            return ("Zveřejnění odmítnuto: produkt/listing není v evidenci "
+                    "řídicí vrstvy, takže chybí licenční evidence "
+                    "i schválení publikace. Nejdřív importuj produkty "
+                    "do řídicí vrstvy.")
+        try:
+            publication.assert_can_publish(conn, listing_id)
+        except PermissionError as exc:
+            return f"Zveřejnění odmítnuto publikační bránou: {exc}"
+        return None
+    finally:
+        conn.close()
+
+
+def _deletion_gate_error(path: Path, folder: str) -> Optional[str]:
+    """None = mazání smí pokračovat; jinak český důvod odmítnutí.
+
+    Brána platí pro produkty evidované v databázi (schválení typu
+    deletion pro daný produkt); bez databáze/záznamu stačí checkbox.
+    """
+    from manager import audit
+
+    try:
+        conn, product_id, _listing_id = _manager_product_and_listing(path, folder)
+    except Exception:  # noqa: BLE001 - evidenci nelze ověřit, nemazat
+        logger.exception("Mazací brána: databázi nelze přečíst")
+        return ("Smazání odmítnuto: databázi řídicí vrstvy nelze přečíst, "
+                "schválení mazání proto nelze ověřit. Zkontroluj stránku "
+                "Monitoring.")
+    if conn is None or product_id is None:
+        if conn is not None:
+            conn.close()
+        return None
+    try:
+        if audit.has_approval(conn, approval_type="deletion",
+                              entity_type="products", entity_id=product_id):
+            return None
+        return ("Smazání odmítnuto: produkt je evidovaný v řídicí vrstvě "
+                "a chybí platné schválení mazání majitelem (approval typu "
+                "deletion; expirované/spotřebované nestačí). "
+                "Samotný checkbox nestačí.")
+    finally:
+        conn.close()
+
+
+def _consume_deletion_approval(path: Path, folder: str) -> None:
+    """Po úspěšném smazání spotřebuje schválení mazání evidovaného produktu."""
+    from manager import audit
+    try:
+        conn, product_id, _listing_id = _manager_product_and_listing(path, folder)
+    except Exception:  # noqa: BLE001 - produkt už je smazaný
+        logger.exception("Spotřebování schválení mazání: DB nelze přečíst")
+        return
+    if conn is None or product_id is None:
+        if conn is not None:
+            conn.close()
+        return
+    try:
+        approval_id = audit.available_approval(
+            conn, approval_type="deletion", entity_type="products",
+            entity_id=product_id)
+        if approval_id is not None:
+            audit.consume_approval(
+                conn, approval_id, actor="owner", entity_type="products",
+                entity_id=product_id, field="deleted", old_value=folder,
+                reason="Produkt smazán z GUI po schválení majitele.")
+    except Exception:  # noqa: BLE001 - produkt už je smazaný
+        logger.exception("Spotřebování schválení mazání selhalo")
+    finally:
+        conn.close()
+
+
 # --- GUI-10: Publikace na Etsy (z detailu produktu) ---
 @app.post("/products/{kind}/{folder}/delivery-url")
 async def product_delivery_url(request: Request, kind: str, folder: str):
@@ -744,6 +1091,9 @@ async def product_activate(request: Request, kind: str, folder: str):
     form = await request.form()
     if form.get("confirm") != "on":
         return redirect(f"/products/{quote(kind)}/{quote(folder)}", "Zveřejnění je nutné potvrdit zaškrtnutím políčka.", "warn")
+    gate_error = _publication_gate_error(path, folder)
+    if gate_error:
+        return redirect(f"/products/{quote(kind)}/{quote(folder)}", gate_error, "bad")
     job = _start_job(f"Zveřejnění listingu na Etsy: {folder}", tasks.activate_listing, (str(path),))
     return redirect(f"/jobs/{job.id}")
 
@@ -834,9 +1184,17 @@ async def product_delete(request: Request, kind: str, folder: str):
     if form.get("confirm") != "on":
         return redirect(f"/products/{quote(kind)}/{quote(folder)}", "Smazání je nutné potvrdit zaškrtnutím políčka.", "warn")
     try:
+        path = products.product_dir(kind, folder)
+    except FileNotFoundError:
+        return _not_found(request)
+    gate_error = _deletion_gate_error(path, folder)
+    if gate_error:
+        return redirect(f"/products/{quote(kind)}/{quote(folder)}", gate_error, "bad")
+    try:
         products.delete_product(kind, folder)
     except FileNotFoundError:
         return _not_found(request)
+    _consume_deletion_approval(path, folder)
     return redirect("/products", f"Produkt {folder} byl smazán.")
 
 

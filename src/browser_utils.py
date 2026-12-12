@@ -1,7 +1,10 @@
-"""Browser utilities for Etsy Browser Bulk Uploader."""
+"""Browser utilities pro Selenium fallback uploader (bod 13/60).
+
+Bez stealth úprav: žádná stealth knihovna, žádný přepis user agenta,
+žádné napodobování lidského chování. Fallback se neskrývá před Etsy.
+"""
 
 import os
-import random
 import time
 from pathlib import Path
 from typing import Optional
@@ -10,13 +13,11 @@ from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
-from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.common.exceptions import TimeoutException, WebDriverException
 from webdriver_manager.chrome import ChromeDriverManager
-from selenium_stealth import stealth
 
 from src.logger import setup_logger
 
@@ -40,20 +41,8 @@ def _fix_driver_path(path: str) -> str:
     return path
 
 
-def build_user_agent(browser_version: str) -> str:
-    """Sestaví user agent s hlavní verzí skutečného Chrome (např. '158.0.8127.36' -> Chrome/158.0.0.0)."""
-    major = (browser_version or "").split(".")[0]
-    if not major.isdigit():
-        major = "120"
-    return (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        f"Chrome/{major}.0.0.0 Safari/537.36"
-    )
-
-
 def create_driver(headless: bool = False) -> webdriver.Chrome:
-    """Create Chrome WebDriver with stealth settings.
+    """Vytvoří Chrome WebDriver bez stealth úprav (fallback, bod 60).
     
     Args:
         headless: Run browser in headless mode
@@ -66,17 +55,14 @@ def create_driver(headless: bool = False) -> webdriver.Chrome:
     if headless:
         options.add_argument("--headless=new")
     
-    # Essential options for stealth
+    # Základní volby prohlížeče (bez skrývání automatizace)
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
-    options.add_argument("--disable-blink-features=AutomationControlled")
     options.add_argument("--disable-extensions")
     options.add_argument("--disable-gpu")
     
     # Window size
     options.add_argument("--window-size=1920,1080")
-    
-    # User agent se nastavuje až po startu (podle skutečné verze Chrome), viz níže
     
     # Primárně Selenium Manager (součást Selenium, vybere ovladač podle nainstalovaného Chromu),
     # záložně webdriver-manager s opravenou cestou k ovladači.
@@ -87,87 +73,25 @@ def create_driver(headless: bool = False) -> webdriver.Chrome:
         service = Service(_fix_driver_path(ChromeDriverManager().install()))
         driver = webdriver.Chrome(service=service, options=options)
     
-    # User agent podle skutečné hlavní verze Chrome (pevná stará verze by s ovladačem neseděla).
-    # Musí se předat i do stealth(): ten jinak UA znovu přepíše (původním UA prohlížeče, na Linuxu
-    # s "X11; Linux" a platformou Win32), čímž by předchozí přepis přestal platit.
-    user_agent = None
-    try:
-        user_agent = build_user_agent(driver.capabilities.get("browserVersion", ""))
-        driver.execute_cdp_cmd("Network.setUserAgentOverride", {"userAgent": user_agent, "platform": "Win32"})
-    except Exception as exc:  # noqa: BLE001 - bez přepisu UA poběží i další
-        logger.warning(f"Nepodařilo se nastavit user agent: {exc}")
-        user_agent = None
-
-    # Apply selenium-stealth
-    stealth(
-        driver,
-        user_agent=user_agent,
-        languages=["en-US", "en"],
-        vendor="Google Inc.",
-        platform="Win32",
-        webgl_vendor="Intel Inc.",
-        renderer="Intel Iris OpenGL Engine",
-        fix_hairline=True,
-    )
-    
-    logger.info("Chrome driver created successfully")
+    logger.info("Chrome driver created successfully (fallback, bez stealth)")
     return driver
 
 
-def random_delay(min_seconds: float = 2, max_seconds: float = 10) -> None:
-    """Wait for random duration to mimic human behavior.
-    
-    Args:
-        min_seconds: Minimum delay in seconds
-        max_seconds: Maximum delay in seconds
+def polite_delay(min_seconds: float = 2, max_seconds: float = 10) -> None:
+    """Pevná zdvořilostní pauza mezi kroky.
+
+    Náhodné napodobování člověka je zakázané (bod 60); čeká se jen
+    dolní mez, aby se server nezahltil.
     """
-    delay = random.uniform(min_seconds, max_seconds)
-    time.sleep(delay)
+    time.sleep(max(0.0, min_seconds))
 
 
-def human_like_scroll(driver, direction: str = "down", steps: int = 3) -> None:
-    """Scroll in a human-like manner.
-    
-    Args:
-        driver: Selenium WebDriver instance
-        direction: "up" or "down"
-        steps: Number of scroll steps
-    """
-    scroll_amount = random.randint(200, 500)
-    
+def scroll_page(driver, direction: str = "down", steps: int = 3) -> None:
+    """Obyčejné posunutí stránky o pevný krok (bez napodobování člověka)."""
+    amount = 400 if direction == "down" else -400
     for _ in range(steps):
-        if direction == "down":
-            driver.execute_script(f"window.scrollBy(0, {scroll_amount});")
-        else:
-            driver.execute_script(f"window.scrollBy(0, -{scroll_amount});")
-        time.sleep(random.uniform(0.3, 0.8))
+        driver.execute_script(f"window.scrollBy(0, {amount});")
 
-
-def human_like_mouse_move(driver, element=None) -> None:
-    """Move mouse in human-like pattern.
-    
-    Args:
-        driver: Selenium WebDriver instance
-        element: Optional element to move to
-    """
-    actions = ActionChains(driver)
-    
-    # Random starting position
-    start_x = random.randint(100, 500)
-    start_y = random.randint(100, 500)
-    
-    # Move to starting position
-    actions.move_by_offset(start_x, start_y)
-    
-    if element:
-        # Move to element with offset
-        actions.move_to_element_with_offset(
-            element, 
-            random.randint(-10, 10), 
-            random.randint(-10, 10)
-        )
-    
-    actions.perform()
 
 
 def wait_for_element(
@@ -224,7 +148,7 @@ def safe_click(driver, element, retry_count: int = 3) -> bool:
                 return True
             except Exception as js_e:
                 logger.error(f"JavaScript click failed: {js_e}")
-                random_delay(1, 2)
+                polite_delay(1, 2)
     
     return False
 

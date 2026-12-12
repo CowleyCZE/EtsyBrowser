@@ -27,7 +27,6 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from webdriver_manager.chrome import ChromeDriverManager
-from selenium_stealth import stealth
 
 from src.logger import setup_logger
 
@@ -128,7 +127,7 @@ COMMON_ETSY_ELEMENTS = {
 
 
 def create_driver(headless: bool = False, user_data_dir: Optional[str] = None) -> webdriver.Chrome:
-    """Vytvoří Chrome WebDriver se stealth nastavením.
+    """Vytvoří Chrome WebDriver bez stealth úprav (fallback, bod 60).
     
     Args:
         headless: Spustit prohlížeč bez GUI
@@ -142,21 +141,12 @@ def create_driver(headless: bool = False, user_data_dir: Optional[str] = None) -
     if headless:
         options.add_argument("--headless=new")
     
-    # Důležité option pro stealth
+    # Základní volby prohlížeče
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
-    options.add_argument("--disable-blink-features=AutomationControlled")
     options.add_argument("--disable-extensions")
     options.add_argument("--disable-gpu")
     options.add_argument("--window-size=1920,1080")
-    
-    # User agent
-    user_agent = (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    )
-    options.add_argument(f"user-agent={user_agent}")
     
     # Použít existující profil pokud je zadán
     if user_data_dir:
@@ -165,17 +155,6 @@ def create_driver(headless: bool = False, user_data_dir: Optional[str] = None) -
     # Vytvořit driver
     service = Service(ChromeDriverManager().install())
     driver = webdriver.Chrome(service=service, options=options)
-    
-    # Aplikovat selenium-stealth
-    stealth(
-        driver,
-        languages=["en-US", "en"],
-        vendor="Google Inc.",
-        platform="Win32",
-        webgl_vendor="Intel Inc.",
-        renderer="Intel Iris OpenGL Engine",
-        fix_hairline=True,
-    )
     
     logger.info("Chrome driver vytvořen")
     return driver

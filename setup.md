@@ -1,13 +1,14 @@
 # EtsyBrowser - Instalace
 
-Automatizační nástroj pro hromadné nahrávání produktů na Etsy bez použití API.
+Lokální EtsyBrowser + řídicí vrstva AI Etsy Manager. Hlavní cesta na Etsy
+je oficiální API; Selenium je jen omezený fallback bez stealth chování.
 
 ## Požadavky
 
 | Požadavek | Verze |
 |-----------|-------|
-| Python | 3.10+ |
-| Google Chrome | Nejnovější |
+| Python | 3.10+ (projektové instrukce uvádějí 3.12) |
+| Google Chrome | jen pro Selenium fallback / Selector Recorder |
 | pip | Aktuální |
 
 ## Kroky instalace
@@ -19,25 +20,37 @@ git clone https://github.com/CowleyCZE/EtsyBrowser.git
 cd EtsyBrowser
 ```
 
-### 2. Instalace Python závislostí
+### 2. Instalace a spuštění GUI
+
+Nejjednodušší cesta vytvoří `.venv`, nainstaluje závislosti a spustí GUI:
+
+```bash
+bash start.sh
+```
+
+Pak otevřete `http://127.0.0.1:8080` (port lze změnit přes `GUI_PORT`;
+při obsazení se zvolí další volný). Ruční instalace:
 
 ```bash
 pip install -r requirements.txt
+python -m gui
 ```
 
-Nainstalují se tyto balíčky:
-- `selenium==4.15.2` - Prohlížečová automatizace
-- `webdriver-manager==4.0.1` - Automatická správa ChromeDriver
-- `pandas==2.1.4` - Práce s CSV soubory
-- `pillow==10.1.0` - Zpracování obrázků
-- `selenium-stealth==1.0.6` - Ochrana před detekcí botů
-- `python-dotenv==1.0.0` - Práce s proměnnými prostředí
+Závislosti zahrnují FastAPI/Uvicorn/Jinja2 pro GUI, Selenium a
+webdriver-manager jen pro fallback, pandas/Pillow/NumPy, Groq SDK,
+requests a python-dotenv. Žádná stealth knihovna se neinstaluje ani
+nepoužívá. SQLite je součástí standardní knihovny Pythonu.
 
 ### 3. Konfigurace
 
-#### Upravte `config.json`
+Klíče nastavte na stránce **Nastavení** v GUI, nebo lokálně v `.env`
+(vzor `.env.example`): `GROQ_API_KEY`, `POLLINATIONS_API_KEY`,
+`ETSY_API_KEY`, `ETSY_SHOP_ID`, `ETSY_ACCESS_TOKEN`, volitelně
+`ETSY_TAXONOMY_ID`. OAuth údaje patří do `oauth/.env`. Tajemství nikdy
+necommitujte a neukládejte do databáze řídicí vrstvy.
 
-Otevřete soubor `config.json` a vyplňte vaše údaje:
+`config.json` je lokální soubor mimo git; vytvořte ho z
+`config.example.json` a vyplňte jen potřebné údaje:
 
 ```json
 {
@@ -58,8 +71,8 @@ Otevřete soubor `config.json` a vyplňte vaše údaje:
 | `email` | Email účtu Etsy |
 | `password` | Heslo účtu Etsy |
 | `headless` | `true` = bez GUI, `false` = s GUI (doporučeno) |
-| `delay_min` | Minimální zpoždění mezi akcemi (sekundy) |
-| `delay_max` | Maximální zpoždění mezi akcemi (sekundy) |
+| `delay_min` | Dolní mez zdvořilostní pauzy fallbacku (sekundy) |
+| `delay_max` | Horní mez v konfiguraci; napodobování člověka se nepoužívá |
 | `max_products_per_hour` | Maximální počet produktů za hodinu |
 | `csv_file` | Cesta k CSV souboru s produkty |
 
@@ -108,14 +121,27 @@ Více v sekci [Selector Recorder](./manual.md#selector-recorder).
 
 ## Ověření instalace
 
-### Test konfigurace
+Offline testy a lint (nesmí volat živá API):
 
 ```bash
-# Spustit v testovacím režimu (jeden produkt)
-python src/uploader.py --mode single --product-id 1
+python -m pytest tests
+ruff check . --select E9,F63,F7,F82
 ```
 
-Pokud se otevře prohlížeč a začne proces nahrávání, instalace je úspěšná.
+Validace CSV bez prohlížeče a bez nahrávání:
+
+```bash
+python -m src.uploader --mode bulk --dry-run
+```
+
+Databáze řídicí vrstvy vznikne importem/migrací funkcemi balíčku
+`manager/` jako `data/manager.db` (nebo cesta z `MANAGER_DB_PATH`);
+přehledy jsou na `/manager`, `/manager/opportunities`,
+`/manager/approvals` (schvalovací akce), `/manager/analytics`
+(včetně importu CSV exportů) a provozní monitoring na
+`/manager/monitoring`
+(offline kontroly databáze, záloh, disku a přítomnosti klíčů; klíče se
+hledají v prostředí i v `.env` / `oauth/.env`). Zálohy: [docs/zalohovani-databaze.md](./docs/zalohovani-databaze.md).
 
 ---
 
@@ -149,4 +175,5 @@ pip install --upgrade pip
 
 ## Další kroky
 
-Po úspěšné instalaci pokračujte do [Manual](./manual.md) pro použití nástroje.
+Po úspěšné instalaci pokračujte do [manuálu](./manual.md). Stav vývoje a
+manuální body pro majitele eviduje [vyvoj.md](./vyvoj.md).

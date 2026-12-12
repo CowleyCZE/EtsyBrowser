@@ -8,8 +8,8 @@ Před aplikací čekajících migrací na existující databázi se vytvoří z�
 
 from __future__ import annotations
 
-import shutil
 import sqlite3
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -396,6 +396,593 @@ ALTER TABLE traffic_analytics_v4 RENAME TO traffic_analytics;
 CREATE INDEX idx_traffic_listing ON traffic_analytics(listing_id);
 """
 
+# Body 47–50: stav experimentu, sezónní kalendář a vazba obsahu na
+# listing včetně měřených výsledků (prokliky, návštěvy).
+_SCHEMA_V5 = """
+ALTER TABLE experiments ADD COLUMN status TEXT NOT NULL DEFAULT 'planned';
+ALTER TABLE campaigns ADD COLUMN listing_id INTEGER REFERENCES listings(id);
+ALTER TABLE content_items ADD COLUMN listing_id INTEGER REFERENCES listings(id);
+ALTER TABLE content_items ADD COLUMN channel TEXT;
+ALTER TABLE content_items ADD COLUMN status TEXT NOT NULL DEFAULT 'planned';
+ALTER TABLE content_items ADD COLUMN clicks INTEGER;
+ALTER TABLE content_items ADD COLUMN visits INTEGER;
+ALTER TABLE content_items ADD COLUMN favorites INTEGER;
+ALTER TABLE content_items ADD COLUMN orders_count INTEGER;
+ALTER TABLE content_items ADD COLUMN results_source TEXT;
+ALTER TABLE content_items ADD COLUMN measured_at TEXT;
+CREATE TABLE seasonal_events (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    country TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    category TEXT,
+    lead_days_production INTEGER NOT NULL DEFAULT 45,
+    lead_days_publish INTEGER NOT NULL DEFAULT 30,
+    source TEXT,
+    info_type TEXT NOT NULL DEFAULT 'observation',
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (name, country, event_date)
+);
+CREATE INDEX idx_seasonal_country_date ON seasonal_events(country, event_date);
+CREATE INDEX idx_content_listing ON content_items(listing_id);
+CREATE INDEX idx_experiments_listing ON experiments(listing_id);
+"""
+
+# Body 51–56: výrobní checklisty nových typů produktů, lokalizace
+# listingů s lidskou kontrolou a historie verzí listingů.
+_SCHEMA_V6 = """
+CREATE TABLE production_checklists (
+    id INTEGER PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    product_type TEXT NOT NULL CHECK (product_type IN
+        ('pdf_planner', 'canva_template', 'graphic_elements')),
+    status TEXT NOT NULL DEFAULT 'in_progress'
+        CHECK (status IN ('in_progress', 'ready')),
+    access_url TEXT,
+    access_ok INTEGER,
+    access_checked_at TEXT,
+    access_note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (product_id, product_type)
+);
+CREATE TABLE checklist_items (
+    id INTEGER PRIMARY KEY,
+    checklist_id INTEGER NOT NULL REFERENCES production_checklists(id),
+    item_key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    required INTEGER NOT NULL DEFAULT 1,
+    done INTEGER NOT NULL DEFAULT 0,
+    evidence TEXT,
+    checked_by TEXT,
+    checked_at TEXT,
+    UNIQUE (checklist_id, item_key)
+);
+CREATE TABLE listing_localizations (
+    id INTEGER PRIMARY KEY,
+    listing_id INTEGER NOT NULL REFERENCES listings(id),
+    language TEXT NOT NULL,
+    title TEXT,
+    description TEXT,
+    tags TEXT,
+    status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'human_reviewed', 'approved')),
+    demand_evidence TEXT,
+    economics_note TEXT,
+    reviewed_by TEXT,
+    reviewed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (listing_id, language)
+);
+CREATE TABLE listing_versions (
+    id INTEGER PRIMARY KEY,
+    listing_id INTEGER NOT NULL REFERENCES listings(id),
+    version INTEGER NOT NULL,
+    title TEXT,
+    description TEXT,
+    tags TEXT,
+    price REAL,
+    currency TEXT,
+    language TEXT,
+    change_reason TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (listing_id, version)
+);
+CREATE INDEX idx_checklist_items_checklist ON checklist_items(checklist_id);
+CREATE INDEX idx_localizations_listing ON listing_localizations(listing_id);
+CREATE INDEX idx_listing_versions_listing ON listing_versions(listing_id, version);
+"""
+
+
+# Vylepšení 2, 5 a 6 (kontrola 12. 12. 2026): expirace/spotřebování
+# schválení, CHECK constrainty a unikátní indexy proti duplicitám.
+# Tabulky se přestavují oficiálním SQLite postupem (rename, create,
+# copy, drop) s vypnutými cizími klíči a legacy_alter_table — viz
+# marker na prvním řádku a obsluhu v migrate(). Data se zachovávají;
+# řádky porušující nové CHECKy migraci zastaví (transakce se vrátí,
+# záloha před migrací zůstává) místo tichého přepisu dat.
+_SCHEMA_V7 = """
+-- manager:rebuild-foreign-keys-off
+ALTER TABLE niches RENAME TO niches_v6;
+CREATE TABLE niches (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT,
+    country TEXT,
+    language TEXT,
+    category TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    score REAL,
+    review_date TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (score IS NULL OR (score >= 0 AND score <= 100))
+);
+INSERT INTO niches (id, name, description, country, language, category, status, score, review_date, created_at, updated_at) SELECT id, name, description, country, language, category, status, score, review_date, created_at, updated_at FROM niches_v6;
+DROP TABLE niches_v6;
+ALTER TABLE keywords RENAME TO keywords_v6;
+CREATE TABLE keywords (
+    id INTEGER PRIMARY KEY,
+    niche_id INTEGER REFERENCES niches(id),
+    term TEXT NOT NULL,
+    language TEXT,
+    country TEXT,
+    category TEXT,
+    search_volume REAL,
+    competition REAL,
+    source TEXT,
+    period TEXT,
+    measured_at TEXT,
+    info_type TEXT NOT NULL DEFAULT 'unknown',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (search_volume IS NULL OR search_volume >= 0),
+    CHECK (competition IS NULL OR competition >= 0),
+    CHECK (info_type IN ('measured','observation','calculation','estimate','hypothesis','unknown'))
+);
+INSERT INTO keywords (id, niche_id, term, language, country, category, search_volume, competition, source, period, measured_at, info_type, created_at, updated_at) SELECT id, niche_id, term, language, country, category, search_volume, competition, source, period, measured_at, info_type, created_at, updated_at FROM keywords_v6;
+DROP TABLE keywords_v6;
+ALTER TABLE competitor_listings RENAME TO competitor_listings_v6;
+CREATE TABLE competitor_listings (
+    id INTEGER PRIMARY KEY,
+    competitor_id INTEGER REFERENCES competitors(id),
+    niche_id INTEGER REFERENCES niches(id),
+    url TEXT,
+    title TEXT,
+    price REAL,
+    currency TEXT,
+    reviews_count INTEGER,
+    tags TEXT,
+    snapshot_at TEXT NOT NULL,
+    source TEXT,
+    info_type TEXT NOT NULL DEFAULT 'observation',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (price IS NULL OR price >= 0),
+    CHECK (reviews_count IS NULL OR reviews_count >= 0)
+);
+INSERT INTO competitor_listings (id, competitor_id, niche_id, url, title, price, currency, reviews_count, tags, snapshot_at, source, info_type, created_at) SELECT id, competitor_id, niche_id, url, title, price, currency, reviews_count, tags, snapshot_at, source, info_type, created_at FROM competitor_listings_v6;
+DROP TABLE competitor_listings_v6;
+ALTER TABLE product_ideas RENAME TO product_ideas_v6;
+CREATE TABLE product_ideas (
+    id INTEGER PRIMARY KEY,
+    niche_id INTEGER REFERENCES niches(id),
+    title TEXT NOT NULL,
+    customer TEXT,
+    problem TEXT,
+    solution TEXT,
+    package_contents TEXT,
+    score_total REAL,
+    score_demand REAL,
+    score_competition REAL,
+    score_profit REAL,
+    score_trend REAL,
+    score_differentiation REAL,
+    score_effort REAL,
+    effort_estimate TEXT,
+    risks TEXT,
+    status TEXT NOT NULL DEFAULT 'idea',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    score_evidence TEXT,
+    score_unknown TEXT,
+    CHECK (score_total IS NULL OR (score_total >= 0 AND score_total <= 100)),
+    CHECK (score_demand IS NULL OR (score_demand >= 0 AND score_demand <= 25)),
+    CHECK (score_competition IS NULL OR (score_competition >= 0 AND score_competition <= 20)),
+    CHECK (score_profit IS NULL OR (score_profit >= 0 AND score_profit <= 20)),
+    CHECK (score_trend IS NULL OR (score_trend >= 0 AND score_trend <= 15)),
+    CHECK (score_differentiation IS NULL OR (score_differentiation >= 0 AND score_differentiation <= 15)),
+    CHECK (score_effort IS NULL OR (score_effort >= 0 AND score_effort <= 5))
+);
+INSERT INTO product_ideas (id, niche_id, title, customer, problem, solution, package_contents, score_total, score_demand, score_competition, score_profit, score_trend, score_differentiation, score_effort, effort_estimate, risks, status, created_at, updated_at, score_evidence, score_unknown) SELECT id, niche_id, title, customer, problem, solution, package_contents, score_total, score_demand, score_competition, score_profit, score_trend, score_differentiation, score_effort, effort_estimate, risks, status, created_at, updated_at, score_evidence, score_unknown FROM product_ideas_v6;
+DROP TABLE product_ideas_v6;
+ALTER TABLE product_files RENAME TO product_files_v6;
+CREATE TABLE product_files (
+    id INTEGER PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    file_name TEXT NOT NULL,
+    file_type TEXT,
+    path TEXT NOT NULL,
+    size_bytes INTEGER,
+    version TEXT,
+    quality_check TEXT,
+    is_final INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (product_id, path),
+    CHECK (size_bytes IS NULL OR size_bytes >= 0),
+    CHECK (is_final IN (0, 1))
+);
+INSERT INTO product_files (id, product_id, file_name, file_type, path, size_bytes, version, quality_check, is_final, created_at, updated_at) SELECT id, product_id, file_name, file_type, path, size_bytes, version, quality_check, is_final, created_at, updated_at FROM product_files_v6;
+DROP TABLE product_files_v6;
+ALTER TABLE listings RENAME TO listings_v6;
+CREATE TABLE listings (
+    id INTEGER PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    etsy_listing_id INTEGER,
+    url TEXT,
+    title TEXT,
+    description TEXT,
+    tags TEXT,
+    language TEXT,
+    price REAL,
+    currency TEXT,
+    state TEXT NOT NULL DEFAULT 'draft',
+    published_at TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (etsy_listing_id),
+    CHECK (price IS NULL OR price >= 0),
+    CHECK (version >= 1)
+);
+INSERT INTO listings (id, product_id, etsy_listing_id, url, title, description, tags, language, price, currency, state, published_at, version, created_at, updated_at) SELECT id, product_id, etsy_listing_id, url, title, description, tags, language, price, currency, state, published_at, version, created_at, updated_at FROM listings_v6;
+DROP TABLE listings_v6;
+ALTER TABLE prices_costs RENAME TO prices_costs_v6;
+CREATE TABLE prices_costs (
+    id INTEGER PRIMARY KEY,
+    product_id INTEGER REFERENCES products(id),
+    listing_id INTEGER REFERENCES listings(id),
+    cost_type TEXT NOT NULL,
+    amount REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'EUR',
+    cost_date TEXT,
+    source TEXT,
+    is_recurring INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    recurrence_period TEXT,
+    note TEXT,
+    CHECK (amount >= 0),
+    CHECK (is_recurring IN (0, 1))
+);
+INSERT INTO prices_costs (id, product_id, listing_id, cost_type, amount, currency, cost_date, source, is_recurring, created_at, recurrence_period, note) SELECT id, product_id, listing_id, cost_type, amount, currency, cost_date, source, is_recurring, created_at, recurrence_period, note FROM prices_costs_v6;
+DROP TABLE prices_costs_v6;
+ALTER TABLE orders RENAME TO orders_v6;
+CREATE TABLE orders (
+    id INTEGER PRIMARY KEY,
+    etsy_receipt_id INTEGER,
+    order_date TEXT,
+    currency TEXT,
+    gross_amount REAL,
+    discounts REAL,
+    fees REAL,
+    refunds REAL,
+    net_income REAL,
+    import_source TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (etsy_receipt_id),
+    CHECK (gross_amount IS NULL OR gross_amount >= 0),
+    CHECK (discounts IS NULL OR discounts >= 0),
+    CHECK (fees IS NULL OR fees >= 0),
+    CHECK (refunds IS NULL OR refunds >= 0)
+);
+INSERT INTO orders (id, etsy_receipt_id, order_date, currency, gross_amount, discounts, fees, refunds, net_income, import_source, created_at, updated_at) SELECT id, etsy_receipt_id, order_date, currency, gross_amount, discounts, fees, refunds, net_income, import_source, created_at, updated_at FROM orders_v6;
+DROP TABLE orders_v6;
+ALTER TABLE order_items RENAME TO order_items_v6;
+CREATE TABLE order_items (
+    id INTEGER PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES orders(id),
+    listing_id INTEGER REFERENCES listings(id),
+    quantity INTEGER NOT NULL DEFAULT 1,
+    unit_price REAL,
+    discount REAL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    title TEXT,
+    external_key TEXT,
+    CHECK (quantity > 0),
+    CHECK (unit_price IS NULL OR unit_price >= 0),
+    CHECK (discount IS NULL OR discount >= 0)
+);
+INSERT INTO order_items (id, order_id, listing_id, quantity, unit_price, discount, created_at, title, external_key) SELECT id, order_id, listing_id, quantity, unit_price, discount, created_at, title, external_key FROM order_items_v6;
+DROP TABLE order_items_v6;
+ALTER TABLE traffic_analytics RENAME TO traffic_analytics_v6;
+CREATE TABLE traffic_analytics (
+    id INTEGER PRIMARY KEY,
+    listing_id INTEGER REFERENCES listings(id),
+    period_start TEXT NOT NULL,
+    period_end TEXT NOT NULL,
+    visits INTEGER,
+    views INTEGER,
+    favorites INTEGER,
+    conversion_rate REAL,
+    traffic_source TEXT NOT NULL DEFAULT '',
+    source TEXT,
+    imported_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (listing_id, period_start, period_end, source, traffic_source),
+    CHECK (visits IS NULL OR visits >= 0),
+    CHECK (views IS NULL OR views >= 0),
+    CHECK (favorites IS NULL OR favorites >= 0),
+    CHECK (conversion_rate IS NULL OR conversion_rate >= 0),
+    CHECK (period_end >= period_start)
+);
+INSERT INTO traffic_analytics (id, listing_id, period_start, period_end, visits, views, favorites, conversion_rate, traffic_source, source, imported_at) SELECT id, listing_id, period_start, period_end, visits, views, favorites, conversion_rate, traffic_source, source, imported_at FROM traffic_analytics_v6;
+DROP TABLE traffic_analytics_v6;
+ALTER TABLE campaigns RENAME TO campaigns_v6;
+CREATE TABLE campaigns (
+    id INTEGER PRIMARY KEY,
+    product_id INTEGER REFERENCES products(id),
+    platform TEXT NOT NULL,
+    name TEXT,
+    country TEXT,
+    starts_at TEXT,
+    ends_at TEXT,
+    budget REAL,
+    url TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    listing_id INTEGER REFERENCES listings(id),
+    CHECK (budget IS NULL OR budget >= 0),
+    CHECK (starts_at IS NULL OR ends_at IS NULL OR ends_at >= starts_at)
+);
+INSERT INTO campaigns (id, product_id, platform, name, country, starts_at, ends_at, budget, url, created_at, updated_at, listing_id) SELECT id, product_id, platform, name, country, starts_at, ends_at, budget, url, created_at, updated_at, listing_id FROM campaigns_v6;
+DROP TABLE campaigns_v6;
+ALTER TABLE content_items RENAME TO content_items_v6;
+CREATE TABLE content_items (
+    id INTEGER PRIMARY KEY,
+    campaign_id INTEGER REFERENCES campaigns(id),
+    content_type TEXT,
+    file_path TEXT,
+    text TEXT,
+    planned_at TEXT,
+    published_at TEXT,
+    results TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    listing_id INTEGER REFERENCES listings(id),
+    channel TEXT,
+    status TEXT NOT NULL DEFAULT 'planned',
+    clicks INTEGER,
+    visits INTEGER,
+    favorites INTEGER,
+    orders_count INTEGER,
+    results_source TEXT,
+    measured_at TEXT,
+    CHECK (clicks IS NULL OR clicks >= 0),
+    CHECK (visits IS NULL OR visits >= 0),
+    CHECK (favorites IS NULL OR favorites >= 0),
+    CHECK (orders_count IS NULL OR orders_count >= 0)
+);
+INSERT INTO content_items (id, campaign_id, content_type, file_path, text, planned_at, published_at, results, created_at, updated_at, listing_id, channel, status, clicks, visits, favorites, orders_count, results_source, measured_at) SELECT id, campaign_id, content_type, file_path, text, planned_at, published_at, results, created_at, updated_at, listing_id, channel, status, clicks, visits, favorites, orders_count, results_source, measured_at FROM content_items_v6;
+DROP TABLE content_items_v6;
+ALTER TABLE experiments RENAME TO experiments_v6;
+CREATE TABLE experiments (
+    id INTEGER PRIMARY KEY,
+    listing_id INTEGER REFERENCES listings(id),
+    hypothesis TEXT NOT NULL,
+    change_description TEXT,
+    starts_at TEXT,
+    ends_at TEXT,
+    metrics_before TEXT,
+    metrics_after TEXT,
+    conclusion TEXT,
+    decision TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    status TEXT NOT NULL DEFAULT 'planned',
+    CHECK (starts_at IS NULL OR ends_at IS NULL OR ends_at >= starts_at)
+);
+INSERT INTO experiments (id, listing_id, hypothesis, change_description, starts_at, ends_at, metrics_before, metrics_after, conclusion, decision, created_at, updated_at, status) SELECT id, listing_id, hypothesis, change_description, starts_at, ends_at, metrics_before, metrics_after, conclusion, decision, created_at, updated_at, status FROM experiments_v6;
+DROP TABLE experiments_v6;
+ALTER TABLE ai_recommendations RENAME TO ai_recommendations_v6;
+CREATE TABLE ai_recommendations (
+    id INTEGER PRIMARY KEY,
+    entity_type TEXT,
+    entity_id INTEGER,
+    area TEXT,
+    recommendation TEXT NOT NULL,
+    evidence TEXT,
+    assumptions TEXT,
+    confidence REAL,
+    info_type TEXT NOT NULL DEFAULT 'hypothesis',
+    approval_status TEXT NOT NULL DEFAULT 'pending',
+    outcome TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
+    CHECK (info_type IN ('measured','observation','calculation','estimate','hypothesis','unknown'))
+);
+INSERT INTO ai_recommendations (id, entity_type, entity_id, area, recommendation, evidence, assumptions, confidence, info_type, approval_status, outcome, created_at, updated_at) SELECT id, entity_type, entity_id, area, recommendation, evidence, assumptions, confidence, info_type, approval_status, outcome, created_at, updated_at FROM ai_recommendations_v6;
+DROP TABLE ai_recommendations_v6;
+ALTER TABLE approvals RENAME TO approvals_v6;
+CREATE TABLE approvals (
+    id INTEGER PRIMARY KEY,
+    approval_type TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id INTEGER NOT NULL,
+    requested_by TEXT,
+    decided_by TEXT,
+    decision TEXT NOT NULL DEFAULT 'pending',
+    decided_at TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    expires_at TEXT,
+    consumed_at TEXT,
+    CHECK (approval_type IN ('production','publication','price_change','deletion')),
+    CHECK (decision IN ('pending','approved','rejected')),
+    CHECK (expires_at IS NULL OR decided_at IS NULL OR expires_at >= decided_at),
+    CHECK (consumed_at IS NULL OR decided_at IS NULL OR consumed_at >= decided_at)
+);
+INSERT INTO approvals (id, approval_type, entity_type, entity_id, requested_by, decided_by, decision, decided_at, note, created_at) SELECT id, approval_type, entity_type, entity_id, requested_by, decided_by, decision, decided_at, note, created_at FROM approvals_v6;
+DROP TABLE approvals_v6;
+ALTER TABLE fee_rates RENAME TO fee_rates_v6;
+CREATE TABLE fee_rates (
+    id INTEGER PRIMARY KEY,
+    fee_type TEXT NOT NULL,
+    country TEXT,
+    rate_percent REAL,
+    fixed_amount REAL,
+    currency TEXT NOT NULL DEFAULT 'EUR',
+    valid_from TEXT NOT NULL,
+    valid_to TEXT,
+    source TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (rate_percent IS NULL OR (rate_percent >= 0 AND rate_percent <= 100)),
+    CHECK (fixed_amount IS NULL OR fixed_amount >= 0),
+    CHECK (valid_to IS NULL OR valid_to >= valid_from)
+);
+INSERT INTO fee_rates (id, fee_type, country, rate_percent, fixed_amount, currency, valid_from, valid_to, source, created_at) SELECT id, fee_type, country, rate_percent, fixed_amount, currency, valid_from, valid_to, source, created_at FROM fee_rates_v6;
+DROP TABLE fee_rates_v6;
+ALTER TABLE seasonal_events RENAME TO seasonal_events_v6;
+CREATE TABLE seasonal_events (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    country TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    category TEXT,
+    lead_days_production INTEGER NOT NULL DEFAULT 45,
+    lead_days_publish INTEGER NOT NULL DEFAULT 30,
+    source TEXT,
+    info_type TEXT NOT NULL DEFAULT 'observation',
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (name, country, event_date),
+    CHECK (lead_days_production >= 0),
+    CHECK (lead_days_publish >= 0)
+);
+INSERT INTO seasonal_events (id, name, country, event_date, category, lead_days_production, lead_days_publish, source, info_type, notes, created_at) SELECT id, name, country, event_date, category, lead_days_production, lead_days_publish, source, info_type, notes, created_at FROM seasonal_events_v6;
+DROP TABLE seasonal_events_v6;
+ALTER TABLE production_checklists RENAME TO production_checklists_v6;
+CREATE TABLE production_checklists (
+    id INTEGER PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    product_type TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'in_progress',
+    access_url TEXT,
+    access_ok INTEGER,
+    access_checked_at TEXT,
+    access_note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (product_id, product_type),
+    CHECK (product_type IN ('pdf_planner','canva_template','graphic_elements')),
+    CHECK (status IN ('in_progress','ready')),
+    CHECK (access_ok IS NULL OR access_ok IN (0, 1))
+);
+INSERT INTO production_checklists (id, product_id, product_type, status, access_url, access_ok, access_checked_at, access_note, created_at, updated_at) SELECT id, product_id, product_type, status, access_url, access_ok, access_checked_at, access_note, created_at, updated_at FROM production_checklists_v6;
+DROP TABLE production_checklists_v6;
+ALTER TABLE checklist_items RENAME TO checklist_items_v6;
+CREATE TABLE checklist_items (
+    id INTEGER PRIMARY KEY,
+    checklist_id INTEGER NOT NULL REFERENCES production_checklists(id),
+    item_key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    required INTEGER NOT NULL DEFAULT 1,
+    done INTEGER NOT NULL DEFAULT 0,
+    evidence TEXT,
+    checked_by TEXT,
+    checked_at TEXT,
+    UNIQUE (checklist_id, item_key),
+    CHECK (required IN (0, 1)),
+    CHECK (done IN (0, 1))
+);
+INSERT INTO checklist_items (id, checklist_id, item_key, label, required, done, evidence, checked_by, checked_at) SELECT id, checklist_id, item_key, label, required, done, evidence, checked_by, checked_at FROM checklist_items_v6;
+DROP TABLE checklist_items_v6;
+ALTER TABLE listing_localizations RENAME TO listing_localizations_v6;
+CREATE TABLE listing_localizations (
+    id INTEGER PRIMARY KEY,
+    listing_id INTEGER NOT NULL REFERENCES listings(id),
+    language TEXT NOT NULL,
+    title TEXT,
+    description TEXT,
+    tags TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    demand_evidence TEXT,
+    economics_note TEXT,
+    reviewed_by TEXT,
+    reviewed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (listing_id, language),
+    CHECK (status IN ('draft','human_reviewed','approved'))
+);
+INSERT INTO listing_localizations (id, listing_id, language, title, description, tags, status, demand_evidence, economics_note, reviewed_by, reviewed_at, created_at, updated_at) SELECT id, listing_id, language, title, description, tags, status, demand_evidence, economics_note, reviewed_by, reviewed_at, created_at, updated_at FROM listing_localizations_v6;
+DROP TABLE listing_localizations_v6;
+ALTER TABLE listing_versions RENAME TO listing_versions_v6;
+CREATE TABLE listing_versions (
+    id INTEGER PRIMARY KEY,
+    listing_id INTEGER NOT NULL REFERENCES listings(id),
+    version INTEGER NOT NULL,
+    title TEXT,
+    description TEXT,
+    tags TEXT,
+    price REAL,
+    currency TEXT,
+    language TEXT,
+    change_reason TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (listing_id, version),
+    CHECK (price IS NULL OR price >= 0),
+    CHECK (version >= 1)
+);
+INSERT INTO listing_versions (id, listing_id, version, title, description, tags, price, currency, language, change_reason, created_by, created_at) SELECT id, listing_id, version, title, description, tags, price, currency, language, change_reason, created_by, created_at FROM listing_versions_v6;
+DROP TABLE listing_versions_v6;
+UPDATE approvals SET expires_at = datetime(COALESCE(decided_at, created_at), '+30 days')
+WHERE decision = 'approved' AND expires_at IS NULL;
+UPDATE approvals SET consumed_at = (
+    SELECT MIN(c.created_at) FROM change_log c
+    WHERE c.approval_id = approvals.id
+      AND c.field IN ('state', 'price', 'deleted', 'status'))
+WHERE consumed_at IS NULL AND EXISTS (
+    SELECT 1 FROM change_log c WHERE c.approval_id = approvals.id
+      AND c.field IN ('state', 'price', 'deleted', 'status'));
+CREATE INDEX idx_approvals_entity ON approvals(entity_type, entity_id);
+CREATE INDEX idx_checklist_items_checklist ON checklist_items(checklist_id);
+CREATE INDEX idx_competitor_listings_competitor ON competitor_listings(competitor_id);
+CREATE INDEX idx_content_listing ON content_items(listing_id);
+CREATE INDEX idx_experiments_listing ON experiments(listing_id);
+CREATE INDEX idx_keywords_niche ON keywords(niche_id);
+CREATE INDEX idx_listing_versions_listing ON listing_versions(listing_id, version);
+CREATE INDEX idx_listings_product ON listings(product_id);
+CREATE INDEX idx_localizations_listing ON listing_localizations(listing_id);
+CREATE UNIQUE INDEX idx_order_items_external_key
+    ON order_items(external_key) WHERE external_key IS NOT NULL;
+CREATE INDEX idx_order_items_order ON order_items(order_id);
+CREATE INDEX idx_product_files_product ON product_files(product_id);
+CREATE INDEX idx_product_ideas_niche ON product_ideas(niche_id);
+CREATE INDEX idx_seasonal_country_date ON seasonal_events(country, event_date);
+CREATE INDEX idx_traffic_listing ON traffic_analytics(listing_id);
+CREATE UNIQUE INDEX idx_keywords_identity ON keywords(
+    lower(term), COALESCE(language, ''), COALESCE(country, ''),
+    COALESCE(source, ''), COALESCE(measured_at, ''));
+CREATE UNIQUE INDEX idx_niches_identity ON niches(
+    lower(name), COALESCE(country, ''), COALESCE(language, ''));
+CREATE UNIQUE INDEX idx_product_ideas_title ON product_ideas(lower(title));
+CREATE UNIQUE INDEX idx_fee_rates_identity ON fee_rates(
+    fee_type, COALESCE(country, ''), currency, valid_from, COALESCE(source, ''));
+CREATE UNIQUE INDEX idx_traffic_identity ON traffic_analytics(
+    COALESCE(listing_id, -1), period_start, period_end,
+    COALESCE(source, ''), traffic_source);
+CREATE UNIQUE INDEX idx_research_runs_identity ON research_runs(
+    COALESCE(result_file_path, ''), COALESCE(run_at, ''))
+    WHERE result_file_path IS NOT NULL;
+CREATE UNIQUE INDEX idx_competitor_snapshot_identity ON competitor_listings(
+    url, snapshot_at, COALESCE(source, '')) WHERE url IS NOT NULL;
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
@@ -403,6 +990,9 @@ MIGRATIONS: list[tuple[int, str]] = [
     (2, _SCHEMA_V2),
     (3, _SCHEMA_V3),
     (4, _SCHEMA_V4),
+    (5, _SCHEMA_V5),
+    (6, _SCHEMA_V6),
+    (7, _SCHEMA_V7),
 ]
 
 
@@ -428,15 +1018,127 @@ def current_version(conn: sqlite3.Connection) -> int:
     return int(row[0])
 
 
-def _backup(db_path: Path, backup_dir: Path | None, from_version: int) -> Path:
-    """Záloha databáze před migrací; vrací cestu k záloze."""
+def _applied_versions(conn: sqlite3.Connection) -> list[int]:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+    ).fetchone()
+    if not exists:
+        return []
+    return [int(row[0]) for row in conn.execute(
+        "SELECT version FROM schema_migrations ORDER BY version")]
+
+
+def _validate_migrations(all_migrations, applied: list[int]) -> list[tuple[int, str]]:
+    """Ověří souvislou řadu verzí a vrátí čekající migrace.
+
+    Aplikované verze musí tvořit řadu 1..N bez mezer, verze v DB
+    nesmí být vyšší než nejvyšší známá migrace a čekající migrace
+    musí navazovat přesně na aktuální verzi (žádné díry ani duplicity).
+    Jinak se nic neaplikuje — nesouvislá řada znamená poškozenou
+    nebo cizí databázi a tiché pokračování by ji mohlo zničit.
+    """
+    versions = []
+    for version, sql in all_migrations:
+        if isinstance(version, bool) or not isinstance(version, int) or version <= 0:
+            raise ValueError(f"Neplatná verze migrace: {version!r}.")
+        if not isinstance(sql, str) or not sql.strip():
+            raise ValueError(f"Migrace {version} nemá SQL.")
+        versions.append(version)
+    if len(set(versions)) != len(versions):
+        raise ValueError("Řada migrací obsahuje duplicitní verze.")
+    ordered = sorted(all_migrations, key=lambda item: item[0])
+    known = [version for version, _ in ordered]
+    if known and known != list(range(known[0], known[-1] + 1)):
+        raise ValueError(
+            f"Řada migrací není souvislá: {known}. Chybějící verze "
+            "nelze přeskočit.")
+    if applied != list(range(1, len(applied) + 1)):
+        raise ValueError(
+            f"Aplikované verze schématu nejsou souvislá řada od 1: {applied}. "
+            "Databáze může být poškozená; migrace se neaplikují.")
+    before = applied[-1] if applied else 0
+    if before and (not known or before > known[-1]):
+        raise ValueError(
+            f"Verze databáze {before} je vyšší než nejvyšší známá migrace "
+            f"{known[-1] if known else 0}; databázi vytvořila novější "
+            "verze aplikace a starší kód ji nesmí měnit.")
+    pending = [(version, sql) for version, sql in ordered if version > before]
+    if pending and pending[0][0] != before + 1:
+        raise ValueError(
+            f"Řada migrací není souvislá: po verzi {before} následuje "
+            f"{pending[0][0]}, chybí verze {before + 1}.")
+    return pending
+
+
+def _split_sql(script: str) -> list[str]:
+    """Rozdělí SQL skript na jednotlivé příkazy.
+
+    executescript() by implicitně commitnul otevřenou transakci,
+    takže atomická migrace musí příkazy spouštět po jednom uvnitř
+    explicitní transakce. Středníky v řetězcích/komentářích a uvnitř
+    těla triggeru (BEGIN … END) příkaz neukončují — o úplnosti
+    rozhoduje sqlite3.complete_statement().
+    """
+    statements = []
+    start = 0
+    index = 0
+    quote = None
+    while index < len(script):
+        char = script[index]
+        nxt = script[index + 1] if index + 1 < len(script) else ""
+        if quote:
+            if char == quote:
+                if nxt == quote:  # zdvojená uvozovka uvnitř řetězce
+                    index += 2
+                    continue
+                quote = None
+            index += 1
+            continue
+        if char in ("'", '"', "`"):
+            quote = char
+        elif char == "-" and nxt == "-":
+            end = script.find("\n", index)
+            index = len(script) if end == -1 else end
+            continue
+        elif char == "/" and nxt == "*":
+            end = script.find("*/", index + 2)
+            index = len(script) if end == -1 else end + 2
+            continue
+        elif char == ";":
+            candidate = script[start:index + 1]
+            if sqlite3.complete_statement(candidate):
+                if candidate.strip(" \t\r\n;"):
+                    statements.append(candidate)
+                start = index + 1
+        index += 1
+    tail = script[start:].strip()
+    if tail:
+        statements.append(tail)
+    return statements
+
+
+def _backup(conn: sqlite3.Connection, db_path: Path,
+            backup_dir: Path | None, from_version: int) -> Path:
+    """Záloha databáze před migrací; vrací cestu k záloze.
+
+    Používá SQLite backup API (konzistentní i u WAL a otevřených
+    spojení, na rozdíl od kopie souboru) a unikátní název, aby se
+    dvě zálohy v téže sekundě nepřepsaly.
+    """
     target_dir = backup_dir or (db_path.parent / "backups")
     target_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    target = target_dir / f"{db_path.stem}-v{from_version}-{stamp}{db_path.suffix}"
-    # Atomický zápis přes dočasný soubor, stejně jako ostatní zápisy v projektu.
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    unique = uuid.uuid4().hex[:8]
+    target = target_dir / f"{db_path.stem}-v{from_version}-{stamp}-{unique}{db_path.suffix}"
     tmp = target.with_suffix(target.suffix + ".tmp")
-    shutil.copyfile(db_path, tmp)
+    dest = sqlite3.connect(tmp)
+    try:
+        conn.backup(dest)
+    except BaseException:
+        dest.close()
+        tmp.unlink(missing_ok=True)
+        raise
+    dest.close()
     tmp.replace(target)
     return target
 
@@ -448,28 +1150,78 @@ def migrate(
 ) -> dict:
     """Aplikuje čekající migrace. Idempotentní: bez čekajících migrací nic nedělá.
 
-    Před aplikací migrací na existující neprázdnou databázi vytvoří zálohu.
+    Každá migrace běží atomicky v explicitní transakci
+    (BEGIN IMMEDIATE … COMMIT) včetně zápisu verze do
+    schema_migrations; při chybě se celá migrace vrátí zpět.
+    Před aplikací na existující neprázdný soubor databáze se vždy
+    vytvoří záloha (i když databáze ještě nemá žádnou verzi).
+    Nesouvislá řada verzí nebo verze vyšší než známá se odmítne.
     Vrací slovník s verzí před/po, aplikovanými verzemi a cestou k záloze.
     """
     path = Path(db_path)
     all_migrations = MIGRATIONS if migrations is None else migrations
+    # Existenci a velikost zjistit před otevřením: connect() soubor
+    # založí, a nová/prázdná databáze se nezálohuje.
+    existed_nonempty = str(path) != ":memory:" and path.is_file() \
+        and path.stat().st_size > 0
     conn = connect(path)
     try:
-        before = current_version(conn)
-        pending = [(v, sql) for v, sql in sorted(all_migrations) if v > before]
+        applied_versions = _applied_versions(conn)
+        before = applied_versions[-1] if applied_versions else 0
+        pending = _validate_migrations(all_migrations, applied_versions)
         backup_path = None
-        if pending and before > 0 and str(path) != ":memory:" and path.exists():
-            backup_path = _backup(path, Path(backup_dir) if backup_dir else None, before)
+        if pending and existed_nonempty:
+            backup_path = _backup(conn, path,
+                                  Path(backup_dir) if backup_dir else None,
+                                  before)
+        # Ruční řízení transakcí: executescript ani implicitní
+        # commit sqlite3 modulu nesmí transakci migrace rozbít.
+        conn.isolation_level = None
         applied = []
         for version, sql in pending:
-            with conn:
-                conn.executescript(
+            # Přestavba tabulek (v7) vyžaduje oficiální SQLite postup:
+            # cizí klíče vypnout před transakcí a legacy_alter_table,
+            # aby RENAME nepřepsal odkazy v dětských tabulkách.
+            rebuild = sql.lstrip().startswith(
+                "-- manager:rebuild-foreign-keys-off")
+            if rebuild:
+                conn.execute("PRAGMA foreign_keys = OFF")
+                conn.execute("PRAGMA legacy_alter_table = ON")
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                current = _applied_versions(conn)
+                if current != list(range(1, version)):
+                    raise ValueError(
+                        "Verze databáze se před migrací změnila "
+                        f"(aplikováno {current}, očekávána řada do "
+                        f"{version - 1}); migrace se neaplikuje.")
+                conn.execute(
                     "CREATE TABLE IF NOT EXISTS schema_migrations ("
                     "version INTEGER PRIMARY KEY, "
-                    "applied_at TEXT NOT NULL DEFAULT (datetime('now')));"
-                )
-                conn.executescript(sql)
-                conn.execute("INSERT INTO schema_migrations (version) VALUES (?)", (version,))
+                    "applied_at TEXT NOT NULL DEFAULT (datetime('now')))")
+                for statement in _split_sql(sql):
+                    conn.execute(statement)
+                if rebuild:
+                    violations = conn.execute(
+                        "PRAGMA foreign_key_check").fetchall()
+                    if violations:
+                        raise ValueError(
+                            "Migrace by porušila cizí klíče "
+                            f"({len(violations)} porušení); neaplikuje se.")
+                conn.execute(
+                    "INSERT INTO schema_migrations (version) VALUES (?)",
+                    (version,))
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                if rebuild:
+                    conn.execute("PRAGMA legacy_alter_table = OFF")
+                    conn.execute("PRAGMA foreign_keys = ON")
+                raise
+            conn.execute("COMMIT")
+            if rebuild:
+                conn.execute("PRAGMA legacy_alter_table = OFF")
+                conn.execute("PRAGMA foreign_keys = ON")
             applied.append(version)
         return {
             "version_before": before,

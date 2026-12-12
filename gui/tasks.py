@@ -439,20 +439,6 @@ def _queue_image_path(name: str) -> Optional[Path]:
     return path
 
 
-def queue_crop_warnings(name: str) -> Optional[List[str]]:
-    """S-7: varování ořezu (>30 % obrazu) pro tiskové velikosti obrázku z fronty (None, pokud soubor není obrázek)."""
-    path = _queue_image_path(name)
-    if path is None:
-        return None
-    try:
-        from PIL import Image, ImageOps
-
-        with Image.open(path) as img:
-            size = ImageOps.exif_transpose(img).size
-    except Exception:  # noqa: BLE001 - poškozený obrázek = žádná varování
-        return None
-    return _robot().crop_warnings_for(size)
-
 
 def queue_crop_info(name: str) -> Optional[Dict[str, Any]]:
     """S-7: přehled tiskových velikostí obrázku z fronty (ztráta ořezu, varování) pro GUI nástěnku."""

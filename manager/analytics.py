@@ -11,16 +11,18 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import math
 import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
 
 def _num(value):
-    if value is None or value == "":
+    if value is None or value == "" or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     text = str(value).strip().replace("\xa0", "").replace(" ", "")
     text = text.replace("€", "").replace("$", "").replace("Kč", "")
     if "," in text and "." in text:
@@ -28,9 +30,10 @@ def _num(value):
     elif "," in text:
         text = text.replace(",", ".")
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
 def _int(value):
@@ -39,6 +42,7 @@ def _int(value):
 
 
 def _iso_date(value):
+    """Datum jako YYYY-MM-DD; nevalidní datum vrací None (ne původní text)."""
     if not value:
         return None
     text = str(value).strip()[:10]
@@ -48,15 +52,24 @@ def _iso_date(value):
             return datetime.strptime(text, fmt).date().isoformat()
         except ValueError:
             continue
-    return text
+    return None
+
+
+def _positive_int(value):
+    number = _num(value)
+    if number is None or number <= 0 or number != int(number):
+        return None
+    return int(number)
 
 
 def _resolve_listing(conn, etsy_listing_id=None, sku=None):
     if etsy_listing_id:
-        row = conn.execute("SELECT id FROM listings WHERE etsy_listing_id = ?",
-                           (int(etsy_listing_id),)).fetchone()
-        if row:
-            return row[0]
+        parsed = _positive_int(etsy_listing_id)
+        if parsed is not None:
+            row = conn.execute("SELECT id FROM listings WHERE etsy_listing_id = ?",
+                               (parsed,)).fetchone()
+            if row:
+                return row[0]
     if sku:
         row = conn.execute(
             "SELECT l.id FROM listings l JOIN products p ON p.id = l.product_id "
@@ -76,21 +89,32 @@ def import_orders(conn: sqlite3.Connection, orders: list[dict],
     gross_amount, discounts, fees, refunds, net_income (chybějící =
     neznámé) a items: [{etsy_listing_id|sku, title, quantity,
     unit_price, discount, external_key}]. Opakovaný import aktualizuje
-    existující záznamy, duplicity nevytváří.
+    existující záznamy, duplicity nevytváří. Nevalidní datum
+    objednávky objednávku přeskočí (skipped); položka s nevalidním
+    množstvím (musí být kladné celé) nebo zápornou/nečíselnou cenou
+    či slevou se přeskočí zvlášť (items_skipped). Stejné položky
+    jedné objednávky rozliší index v klíči, takže se neslijí do jedné.
     """
     report = {"orders_new": 0, "orders_updated": 0, "items_new": 0,
-              "items_updated": 0, "unresolved_items": 0, "skipped": 0}
+              "items_updated": 0, "items_skipped": 0,
+              "unresolved_items": 0, "skipped": 0}
     with conn:
         for order in orders:
-            receipt_id = order.get("receipt_id") or order.get("etsy_receipt_id")
-            if not receipt_id:
+            receipt_id = _positive_int(
+                order.get("receipt_id") or order.get("etsy_receipt_id"))
+            if receipt_id is None:
                 report["skipped"] += 1
                 continue
-            receipt_id = int(receipt_id)
+            order_date = _iso_date(order.get("order_date"))
+            if order.get("order_date") not in (None, "") and order_date is None:
+                report["skipped"] += 1
+                continue
             existing = conn.execute(
                 "SELECT id FROM orders WHERE etsy_receipt_id = ?",
                 (receipt_id,)).fetchone()
-            values = (_iso_date(order.get("order_date")), order.get("currency"),
+            currency = order.get("currency")
+            values = (order_date,
+                      str(currency).strip().upper() if currency else None,
                       _num(order.get("gross_amount")), _num(order.get("discounts")),
                       _num(order.get("fees")), _num(order.get("refunds")),
                       _num(order.get("net_income")), source)
@@ -114,27 +138,61 @@ def import_orders(conn: sqlite3.Connection, orders: list[dict],
                     (receipt_id, *values))
                 order_id = cursor.lastrowid
                 report["orders_new"] += 1
-            for item in order.get("items", []):
+            seen_keys: set[str] = set()
+            for index, item in enumerate(order.get("items", [])):
+                quantity_raw = item.get("quantity")
+                quantity = 1 if quantity_raw in (None, "") \
+                    else _positive_int(quantity_raw)
+                unit_price = _num(item.get("unit_price"))
+                discount = _num(item.get("discount"))
+                invalid_price = (
+                    item.get("unit_price") not in (None, "")
+                    and (unit_price is None or unit_price < 0))
+                invalid_discount = (
+                    item.get("discount") not in (None, "")
+                    and (discount is None or discount < 0))
+                if quantity is None or invalid_price or invalid_discount:
+                    report["items_skipped"] += 1
+                    continue
                 listing_id = _resolve_listing(
                     conn, item.get("etsy_listing_id"), item.get("sku"))
                 if listing_id is None:
                     report["unresolved_items"] += 1
-                key = item.get("external_key") or hashlib.sha1(
-                    f"{receipt_id}|{item.get('etsy_listing_id')}|"
-                    f"{item.get('sku')}|{item.get('title')}".encode()).hexdigest()
+                # Index rozliší i zcela stejné položky téže objednávky;
+                # při opakovaném importu ve stejném pořadí je klíč
+                # stabilní, takže import zůstává idempotentní.
+                legacy_key = None
+                if item.get("external_key"):
+                    key = item["external_key"]
+                else:
+                    key = hashlib.sha1(
+                        f"{receipt_id}|{index}|{item.get('etsy_listing_id')}|"
+                        f"{item.get('sku')}|{item.get('title')}".encode()
+                    ).hexdigest()
+                    # Klíč bez indexu z dřívějších importů: první stejná
+                    # položka si ho převezme, další už vznikne nová.
+                    legacy_key = hashlib.sha1(
+                        f"{receipt_id}|{item.get('etsy_listing_id')}|"
+                        f"{item.get('sku')}|{item.get('title')}".encode()
+                    ).hexdigest()
+                if key in seen_keys:
+                    key = f"{key}#{index}"
+                seen_keys.add(key)
                 item_values = (order_id, listing_id, item.get("title"),
-                               _int(item.get("quantity")) or 1,
-                               _num(item.get("unit_price")),
-                               _num(item.get("discount")))
+                               quantity, unit_price, discount)
                 found = conn.execute(
                     "SELECT id FROM order_items WHERE external_key = ?",
                     (key,)).fetchone()
+                if found is None and legacy_key is not None:
+                    found = conn.execute(
+                        "SELECT id FROM order_items WHERE external_key = ?",
+                        (legacy_key,)).fetchone()
                 if found:
                     conn.execute(
                         "UPDATE order_items SET order_id=?, "
                         "listing_id=COALESCE(?,listing_id), title=?, quantity=?, "
-                        "unit_price=?, discount=? WHERE id=?",
-                        (*item_values, found[0]))
+                        "unit_price=?, discount=?, external_key=? WHERE id=?",
+                        (*item_values, key, found[0]))
                     report["items_updated"] += 1
                 else:
                     conn.execute(
@@ -265,32 +323,71 @@ def import_traffic_csv(conn: sqlite3.Connection, path: str | Path,
 
 # --- Bod 44: KPI dashboard ---
 
+def _traffic_double_counted(traffic) -> bool:
+    """True, když by součet řádků návštěvnosti něco započetl dvakrát.
+
+    Řádek je buď celek, nebo rozpad: listing_id NULL = celý obchod,
+    traffic_source '' = všechny zdroje návštěvnosti. Dva řádky se
+    překrývají, když se protínají jejich období a v obou dimenzích
+    (listing, zdroj návštěvnosti) je jeden celek, nebo stejná
+    hodnota. Např. celek obchodu + rozpad po listinzích, celek
+    listingu + rozpad po zdrojích, ale i celek obchodu z jednoho
+    importu a tentýž celek z jiného. Rozpad bez celku (různé
+    listingy, různé zdroje) se sčítat smí.
+    """
+    rows = [(row["listing_id"], row["traffic_source"] or "",
+             row["period_start"], row["period_end"]) for row in traffic]
+    for i, (listing_a, source_a, start_a, end_a) in enumerate(rows):
+        for listing_b, source_b, start_b, end_b in rows[i + 1:]:
+            if start_a > end_b or start_b > end_a:
+                continue  # období se neprotínají
+            listing_overlap = listing_a is None or listing_b is None \
+                or listing_a == listing_b
+            source_overlap = not source_a or not source_b \
+                or source_a == source_b
+            if listing_overlap and source_overlap:
+                return True
+    return False
+
+
 def kpi_dashboard(conn: sqlite3.Connection, period_start: str,
                   period_end: str) -> dict:
     """KPI za období se zdrojem. Konverze = objednávky / visits jen
     když jsou obě hodnoty naměřené za stejné období; jinak neznámá.
-    Částky se nesčítají napříč měnami."""
+    Částky se nesčítají napříč měnami. Součet návštěvnosti, který
+    by míchal celek s rozpadem (dvojí započtení) nebo kterému
+    v části řádků chybí metrika (NULL), se nevrací zkreslený —
+    hodnota je None a neúplnost je označená v unknown
+    i příznakem traffic_incomplete."""
     unknown: list[str] = []
     traffic = conn.execute(
         "SELECT visits, views, favorites, source, traffic_source, "
         "period_start, period_end, listing_id FROM traffic_analytics "
         "WHERE period_start >= ? AND period_end <= ?",
         (period_start, period_end)).fetchall()
+    double_counted = _traffic_double_counted(traffic)
+    traffic_incomplete = double_counted
     totals = {}
     for name in ("visits", "views", "favorites"):
         values = [row[name] for row in traffic if row[name] is not None]
-        totals[name] = sum(values) if values else None
-        if not values:
-            unknown.append(name)
-    # Překrývající se období téhož listingu a zdroje by součet zkreslila.
-    seen, overlap = set(), False
-    for row in traffic:
-        key = (row["listing_id"], row["source"], row["traffic_source"])
-        if key in seen:
-            overlap = True
-        seen.add(key)
-    if overlap:
-        unknown.append("překryv období návštěvnosti – součty mohou být nadhodnocené")
+        missing = len(values) < len(traffic)
+        if double_counted or missing or not values:
+            # Částečný součet bez NULL řádků by byl zkreslený stejně
+            # jako součet celku s rozpadem — vrací se neznámé.
+            totals[name] = None
+            if missing and values:
+                traffic_incomplete = True
+                unknown.append(
+                    f"{name} (neúplný součet – v části záznamů návštěvnosti "
+                    "metrika chybí)")
+            elif not values:
+                unknown.append(name)
+        else:
+            totals[name] = sum(values)
+    if double_counted:
+        unknown.append(
+            "návštěvnost (celek i rozpad za překrývající se období – "
+            "součet by započetl data dvakrát, proto je neúplný)")
 
     orders = conn.execute(
         "SELECT currency, COUNT(*) AS n, SUM(gross_amount) AS gross, "
@@ -326,6 +423,9 @@ def kpi_dashboard(conn: sqlite3.Connection, period_start: str,
     conversion = None
     if totals["visits"]:
         conversion = round(order_count / totals["visits"], 4)
+    elif traffic_incomplete:
+        unknown.append("konverze (visits jsou neúplné – celek/rozpad "
+                       "nebo chybějící metrika)")
     else:
         unknown.append("konverze (chybí naměřené visits)")
 
@@ -333,6 +433,7 @@ def kpi_dashboard(conn: sqlite3.Connection, period_start: str,
         "period_start": period_start, "period_end": period_end,
         "visits": totals["visits"], "views": totals["views"],
         "favorites": totals["favorites"], "orders": order_count,
+        "traffic_incomplete": traffic_incomplete,
         "conversion_rate": conversion, "revenue": revenue,
         "net_income": net_income, "costs": cost_by_currency,
         "net_contribution": net_contribution,
@@ -358,7 +459,15 @@ def diagnostics(conn: sqlite3.Connection, period_start: str, period_end: str,
                          "observation": observation,
                          "possible_causes": causes, "suggested_check": check})
 
-    if kpi["visits"] is None:
+    if kpi["visits"] is None and kpi["traffic_incomplete"]:
+        add("neúplná data návštěvnosti",
+            "Součet visits nelze spočítat bez zkreslení (celek i rozpad, "
+            "nebo chybějící metrika v části záznamů).",
+            ["import celku obchodu i rozpadu po listinzích/zdrojích",
+             "chybějící metrika v části exportu"],
+            "Importovat za období buď celek, nebo rozpad, a doplnit "
+            "chybějící metriky.")
+    elif kpi["visits"] is None:
         add("chybí data návštěvnosti",
             "Za období nejsou importované žádné visits.",
             ["export návštěvnosti zatím neproběhl", "období neodpovídá importu"],
@@ -382,21 +491,26 @@ def diagnostics(conn: sqlite3.Connection, period_start: str, period_end: str,
             "Zvážit experiment s cenou nebo náhledem (bod 47).")
 
     per_listing = conn.execute(
-        "SELECT l.etsy_listing_id, l.title, SUM(t.visits) AS visits, "
+        "SELECT l.id AS listing_id, l.etsy_listing_id, l.title, "
+        "SUM(t.visits) AS visits, "
         "SUM(t.favorites) AS favorites FROM traffic_analytics t "
         "JOIN listings l ON l.id = t.listing_id "
         "WHERE t.period_start >= ? AND t.period_end <= ? "
         "GROUP BY l.id HAVING visits >= ?",
         (period_start, period_end, low_visits_threshold)).fetchall()
     for row in per_listing:
+        # Párování přes interní listings.id: etsy_listing_id může být
+        # NULL (dosud nepublikovaný listing) a `IS NULL` by pak
+        # spárovalo prodeje všech listingů bez Etsy id dohromady.
         sold = conn.execute(
             "SELECT COUNT(*) FROM order_items oi JOIN orders o ON o.id = oi.order_id "
-            "JOIN listings l ON l.id = oi.listing_id "
-            "WHERE l.etsy_listing_id IS ? AND o.order_date >= ? AND o.order_date <= ?",
-            (row["etsy_listing_id"], period_start, period_end)).fetchone()[0]
+            "WHERE oi.listing_id = ? AND o.order_date >= ? AND o.order_date <= ?",
+            (row["listing_id"], period_start, period_end)).fetchone()[0]
         if sold == 0:
+            label = row["etsy_listing_id"] \
+                if row["etsy_listing_id"] is not None else row["listing_id"]
             add("listing s návštěvností bez prodeje",
-                f"Listing {row['etsy_listing_id']} ({row['title'] or 'bez názvu'}): "
+                f"Listing {label} ({row['title'] or 'bez názvu'}): "
                 f"{row['visits']} visits, 0 prodaných položek.",
                 ["cena", "náhled", "popis", "relevance dotazů"],
                 "Porovnat s konkurencí a zvážit experiment jedné změny.")
@@ -452,9 +566,8 @@ def weekly_report(conn: sqlite3.Connection, period_start: str,
         lines.append("- Žádné experimenty za období (evidence od bodu 47).")
 
     lines += ["", "## Doporučení", ""]
-    recommendations = conn.execute(
-        "SELECT recommendation, info_type, confidence, approval_status "
-        "FROM ai_recommendations ORDER BY id DESC LIMIT 10").fetchall()
+    from manager import opportunities
+    recommendations = opportunities.list_ai_recommendations(conn, limit=10)
     if recommendations:
         for row in recommendations:
             lines.append(f"- [{row['info_type']}] {row['recommendation']} "

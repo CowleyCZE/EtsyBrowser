@@ -21,6 +21,19 @@
     {% if flash %}<div class="flash {{ flash_kind }}">{{ flash }}</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
+  <script>
+    // CSRF double-submit: token z cookie do každého POST formuláře.
+    (function () {
+      var match = document.cookie.match(/(?:^|; )csrf_token=([^;]*)/);
+      if (!match) return;
+      var token = decodeURIComponent(match[1]);
+      document.querySelectorAll('form[method="post" i]').forEach(function (form) {
+        var input = document.createElement('input');
+        input.type = 'hidden'; input.name = 'csrf_token'; input.value = token;
+        form.appendChild(input);
+      });
+    })();
+  </script>
   <script src="/static/jobs-live.js" defer></script>
 </body>
 </html>

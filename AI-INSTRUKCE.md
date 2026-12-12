@@ -18,6 +18,32 @@ Zdroj pravdy: `PROJECT_INSTRUCTION.md` v kořeni repozitáře — přečti si ho
 6. **Po dokončení bodu:** ověř funkčnost → `[x]` v `opravy-todo.md` s poznámkou „Doplněno (datum): …“ včetně důkazů → commit + push. Nové poznatky = nové body v TODO.
 7. **Komunikace:** čeština, minimum slov — po bodu jen název, krátký popis, stav testů/lint/CI, odkaz na commit. Nikdy neřekni jen „to nemůžu“ — vždy prompt pro CLI AI, dotaz na rozhodnutí, nebo návod krok za krokem (`### NÁVOD KROK ZA KROKEM` … `### KONEC NÁVODU`). Kontext hledej nejdřív v souborech projektu.
 
+## ŘÍDICÍ VRSTVA (manager/)
+- Lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`), verzované migrace
+  (v7: CHECKy, unikátní indexy, expirace/spotřebování schválení),
+  záloha před migrací; GUI `/manager`, `/manager/opportunities`,
+  `/manager/approvals`, `/manager/analytics` (+ CSV import),
+  `/manager/monitoring`. Zápisy přes funkce `manager/` a GUI akce,
+  importy idempotentní, CSRF token na POST akcích, migrace mimo GET.
+- Brány výroba/publikace/cena/mazání vyžadují schválení majitele; publikace
+  navíc úplnou licenční evidenci. Bez schválení akci odmítni a stav neměň.
+  Schválení platí 30 dní a je jednorázové. Kód brány vynucuje ve funkcích
+  `manager/`, v GUI i v přímých API cestách `automation/etsy_api.py`
+  (aktivace/mazání draftu/změna ceny/draft evidovaného produktu;
+  neevidované s varováním, nečitelná DB blokuje); Selenium cesty mimo
+  GUI bránu technicky neověřují a bez potvrzení majitele jsou zakázané.
+- Sazby CZ/EUR potvrzené 12. 12. 2026 seeduje
+  `manager.pricing.seed_confirmed_fee_rates_cz`; sazby nikdy nevymýšlej,
+  bez potvrzených sazeb kalkulátor nepočítá. Neznámá data označuj jako
+  neznámá (typy informací: measured/observation/calculation/estimate/
+  hypothesis/unknown), recenze konkurence nejsou prodeje.
+- Selenium je jen měřený fallback bez stealth/napodobování člověka; hlavní
+  cesta je oficiální Etsy API. Manuální body ve `vyvoj.md` sám neplň.
+- Dokumentace řídicí vrstvy: `docs/navrh-ridici-vrstvy.md`,
+  `docs/datovy-slovnik.md`, `docs/provozni-runbook.md`,
+  `docs/zalohovani-databaze.md`, `docs/testovaci-strategie.md`,
+  `docs/changelog-systemu.md`.
+
 ## ZAKÁZANÉ AKCE (bez mého výslovného potvrzení)
 - publikace/vytváření draftů na živém Etsyu (API i Selenium), `run_bulk_upload` bez dry-run,
 - mazání listingů, složek produktů a dat,

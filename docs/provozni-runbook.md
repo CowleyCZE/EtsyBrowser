@@ -1,0 +1,92 @@
+# Provozní runbook (bod 73)
+
+Stav k 12. 12. 2026, lokálně bez pushe. Runbook popisuje skutečné chování
+kódu; zálohy databáze podrobněji řeší `docs/zalohovani-databaze.md`.
+Tajemství se nikdy neopisují do logů, dokumentace, gitu ani databáze.
+
+## Zálohy
+
+- Databáze řídicí vrstvy: `data/manager.db` (nebo `MANAGER_DB_PATH`).
+  Ruční záloha z kořene repozitáře:
+
+  ```bash
+  .venv/bin/python -c "from manager.backup import backup_database; print(backup_database())"
+  ```
+
+  Záloha vznikne v `data/backups/` přes SQLite backup API a atomický zápis.
+- Automatická záloha vzniká před migrací existující databáze a před obnovou.
+- Produktový sklad a lokální zálohy se kopírují do cloudu (Google Drive,
+  případně OneDrive podle bodu 9). Pravidelný režim a ověření obnovy
+  z cloudu zatím čekají na body 19 a 76; do té doby cloudovou kopii
+  nepovažujte za ověřenou zálohu.
+- Do gitu patří jen kód a dokumentace. Databáze, zálohy, `.env`,
+  `oauth/.env`, tokeny a `config.json` do repozitáře nepatří.
+
+## Obnova databáze
+
+1. Zastavte GUI, aby s databází nikdo nepracoval.
+2. Vyberte zálohu z `data/backups/` nebo staženou z cloudu a ověřte ji:
+
+   ```bash
+   .venv/bin/python -c "from manager.backup import verify_database; print(verify_database('data/backups/NAZEV.db'))"
+   ```
+
+   `integrity` musí být `ok`.
+3. Obnovte. Aktuální databáze se před přepsáním sama zálohuje:
+
+   ```bash
+   .venv/bin/python -c "from manager.backup import restore_database; print(restore_database('data/backups/NAZEV.db'))"
+   ```
+
+4. Spusťte GUI a zkontrolujte `/manager` (počty), `/manager/opportunities`
+   a `/manager/analytics`.
+
+Obnova podle tohoto postupu byla ověřena na dočasné kopii databáze
+12. 12. 2026 (záloha → změna dat → obnova → původní data i bezpečnostní
+záloha existují) a průběžně ji kryje `tests/test_manager_backup.py`.
+
+## Rotace klíčů a tokenů (manuální body 14–15)
+
+Rotaci provádí majitel; agent klíče sám nemění ani neopisuje.
+
+1. Uniklý Pollinations klíč zneplatněte v jeho UI (bod 14). Smazání
+   z repozitáře nestačí. Zkontrolujte využití/balance, je-li dostupné.
+2. Vytvořte nové klíče (Pollinations, Groq) a uložte je jen do lokálního
+   `.env`; staré klíče zneplatněte.
+3. Etsy: změňte heslo účtu, obnovte OAuth přes `oauth/get_etsy_token.py`
+   a údaje uložte jen do `oauth/.env` / `oauth/etsy_tokens.json`.
+4. Ověřte stránku `/diagnostics` a test připojení na `/etsy`.
+5. Výsledek bez hodnot tajemství zapište do `docs/cli_report_<datum>.md`.
+
+Dokud body 14–15 nejsou hotové, živé generování a publikace zůstávají
+blokované rozhodnutím majitele; lokální vývoj a offline testy pokračují.
+
+## Chyby uploadu a tokenu
+
+- **401 / vypršelý access token:** klient token obnoví z refresh tokenu
+  (`oauth/etsy_tokens.json`, atomický přepis). Když refresh token chybí
+  nebo vypršel, spusťte znovu `python3 oauth/get_etsy_token.py`.
+- **429 / 5xx / síťová chyba:** klient opakuje nejvýše 3× s ohledem na
+  `Retry-After`. Při trvajícím 429 práci zastavte, neobcházejte limity.
+- **Velký digitální ZIP / timeout:** ověření po opravě timeoutu čeká na
+  manuální bod 17 na schváleném draftu. Neúplný draft nepublikujte.
+- **Aktivace draftu přes API:** neověřeno, čeká na manuální bod 18 a
+  publikační bránu (licence + schválení majitele).
+- **Selenium fallback narazí na ochranu/captchu:** zastavte ho. Žádný
+  stealth, přepis user agenta ani napodobování člověka. Použijte API
+  nebo ruční postup; použití fallbacku se měří v
+  `logs/selenium_fallback_usage.jsonl`.
+- **Selektory nefungují:** `src/selectors.json` je prázdný a používají se
+  výchozí selektory. Reálné selektory vyplní majitel přes Selector
+  Recorder při živém přihlášení (bod 61).
+
+## Pravidelná kontrola
+
+```bash
+python -m pytest tests
+ruff check . --select E9,F63,F7,F82
+```
+
+Testy běží offline (conftest blokuje síť). V GUI kontrolujte
+`/diagnostics` (klíče, token, upscaler, disk) a `/health` (co doplnit).
+Manuální body a jejich stav eviduje `vyvoj.md`.

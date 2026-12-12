@@ -14,3 +14,45 @@ def no_real_etsy_market_calls(monkeypatch):
     from automation import market_research
 
     monkeypatch.setattr(market_research.EtsyMarketClient, "from_env", classmethod(lambda cls: None))
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Testy nikdy nevolají síť (živé Etsy/Groq/Pollinations API).
+
+    Blokuje se i DNS překlad (getaddrinfo) a connect_ex, aby žádná
+    cesta nemohla síť oslovit ani nepřímo.
+    """
+    import socket
+
+    def _blocked(*args, **kwargs):
+        raise OSError("Síť je v testech zakázaná (offline strategie, bod 62).")
+
+    monkeypatch.setattr(socket, "create_connection", _blocked)
+    monkeypatch.setattr(socket, "getaddrinfo", _blocked)
+    monkeypatch.setattr(socket.socket, "connect", _blocked)
+    monkeypatch.setattr(socket.socket, "connect_ex", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def csrf_token_for_test_client(monkeypatch):
+    """TestClient POSTy posílají CSRF token jako prohlížeč (cookie+pole).
+
+    Bez toho by CSRF middleware GUI všechny POST testy odmítl; testy
+    samotné ochrany si token mažou/posílají špatný výslovně.
+    """
+    from fastapi.testclient import TestClient
+
+    original_post = TestClient.post
+
+    def post_with_csrf(self, url, *args, **kwargs):
+        if not self.cookies.get("csrf_token"):
+            self.get("/")
+        token = self.cookies.get("csrf_token")
+        if token:
+            headers = dict(kwargs.get("headers") or {})
+            headers.setdefault("x-csrf-token", token)
+            kwargs["headers"] = headers
+        return original_post(self, url, *args, **kwargs)
+
+    monkeypatch.setattr(TestClient, "post", post_with_csrf)

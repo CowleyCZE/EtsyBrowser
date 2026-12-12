@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Monitoring – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>Provozní monitoring</h1>
+<p class="muted">Offline kontroly řídicí vrstvy (databáze, úlohy, schválení, zálohy,
+disk, přítomnost klíčů) k {{ d.checked_at }}. Kritické: {{ d.summary.critical }},
+varování: {{ d.summary.warn }}, v pořádku: {{ d.summary.ok }}.
+Živé ověření klíčů je na stránce Diagnostika.</p>
+<ul class="diag-list">
+  {% for c in d.checks %}
+  <li class="diag {{ 'ok' if c.ok else 'bad' }}">
+    <strong>{{ '✓' if c.severity == 'ok' else ('!' if c.severity == 'warn' else '✗') }}
+    {{ c.name }}</strong>
+    <span class="muted">{{ c.detail }}</span>
+    {% if c.tip %}<span class="muted">Tip: {{ c.tip }}</span>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

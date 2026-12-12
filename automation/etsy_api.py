@@ -11,6 +11,7 @@ import logging
 import json
 import mimetypes
 import os
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -70,6 +71,68 @@ def _read_env_file(path: Path) -> Dict[str, str]:
     except OSError:
         pass
     return values
+
+
+
+# --- Brány řídicí vrstvy ve výkonném jádře (vylepšení 3) ---
+# Přímé API cesty nesmí obcházet schvalovací brány: je-li listing/
+# produkt evidován v databázi řídicí vrstvy, aktivace vyžaduje
+# publikační bránu (licence + schválení), mazání draftu schválení
+# mazání, změna ceny schválení přesné ceny a tvorba draftu
+# evidovaného produktu schválení výroby/publikace. Neevidovaná
+# položka projde s varováním do logu (evidence k ní neexistuje);
+# existující, ale nečitelná databáze akci zablokuje (fail closed).
+def _manager_db_path() -> Path:
+    raw = os.getenv("MANAGER_DB_PATH")
+    return Path(raw) if raw else PROJECT_ROOT / "data" / "manager.db"
+
+
+def _manager_lookup(etsy_listing_id=None, sku=None):
+    """(conn, listing_id, product_id, idea_id) nebo (None, ...) bez DB.
+
+    conn volající zavírá. Výjimku při nečitelné existující DB
+    propouští výš — volající akci zablokuje.
+    """
+    db_path = _manager_db_path()
+    if not db_path.is_file():
+        return None, None, None, None
+    if str(PROJECT_ROOT) not in sys.path:
+        sys.path.insert(0, str(PROJECT_ROOT))
+    from manager import db as manager_db
+    manager_db.migrate(db_path)
+    conn = manager_db.connect(db_path)
+    try:
+        listing_id = product_id = idea_id = None
+        if etsy_listing_id is not None:
+            try:
+                row = conn.execute(
+                    "SELECT l.id, l.product_id, p.idea_id FROM listings l "
+                    "JOIN products p ON p.id = l.product_id "
+                    "WHERE l.etsy_listing_id = ?",
+                    (int(etsy_listing_id),)).fetchone()
+            except (TypeError, ValueError):
+                row = None
+            if row:
+                listing_id, product_id, idea_id = row[0], row[1], row[2]
+        if product_id is None and sku:
+            row = conn.execute(
+                "SELECT id, idea_id FROM products WHERE sku = ?",
+                (str(sku),)).fetchone()
+            if row:
+                product_id, idea_id = row[0], row[1]
+                found = conn.execute(
+                    "SELECT id FROM listings WHERE product_id = ? "
+                    "ORDER BY id LIMIT 1", (product_id,)).fetchone()
+                listing_id = found[0] if found else None
+        return conn, listing_id, product_id, idea_id
+    except Exception:
+        conn.close()
+        raise
+
+
+def _gate_blocked(action: str, reason: str) -> None:
+    emit("etsy_api", logging.ERROR,
+         f"⛔ {action} odmítnuto bránou řídicí vrstvy: {reason}")
 
 
 class EtsyClient:
@@ -283,14 +346,49 @@ class EtsyClient:
             emit("etsy_api", logging.ERROR, f"❌ Chyba při komunikaci s Etsy: {e}")
             return None
 
-    def create_listing(self, data: Dict[str, Any]) -> Optional[str]:
+    def create_listing(self, data: Dict[str, Any],
+                       sku: Optional[str] = None) -> Optional[str]:
         """Vytvoří nový listing jako draft.
 
         Args:
             data: Slovník s daty (quantity, title, description, price, who_made, when_made, taxonomy_id, tags)
+            sku: SKU produktu pro bránu řídicí vrstvy; evidovaný
+                produkt smí do draftu jen se schválením výroby
+                (příležitost) nebo publikace (listing).
         Returns:
             Listing ID při úspěchu, jinak None.
         """
+        sku = sku or data.get("sku")
+        try:
+            conn, listing_id, product_id, idea_id = _manager_lookup(sku=sku)
+        except Exception as exc:  # noqa: BLE001 - fail closed
+            _gate_blocked("Vytvoření draftu",
+                          f"databázi řídicí vrstvy nelze přečíst ({exc})")
+            return None
+        if conn is not None:
+            try:
+                if product_id is not None:
+                    from manager import audit
+                    approved = (
+                        idea_id is not None and audit.has_approval(
+                            conn, approval_type="production",
+                            entity_type="product_ideas", entity_id=idea_id)
+                    ) or (
+                        listing_id is not None and audit.has_approval(
+                            conn, approval_type="publication",
+                            entity_type="listings", entity_id=listing_id))
+                    if not approved:
+                        _gate_blocked(
+                            "Vytvoření draftu",
+                            f"produkt {sku} je evidován a chybí platné "
+                            "schválení výroby/publikace majitelem")
+                        return None
+                elif sku:
+                    emit("etsy_api", logging.WARNING,
+                         f"⚠️ Draft pro SKU {sku}: produkt není v evidenci "
+                         "řídicí vrstvy, brána se neuplatní.")
+            finally:
+                conn.close()
         url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings"
         try:
             response = self._request("POST", url, data=data)
@@ -424,18 +522,162 @@ class EtsyClient:
         return None
 
     def update_listing_state(self, listing_id: str, state: str) -> bool:
-        """Změní stav listingu (např. 'active' pro zveřejnění, 'draft' pro skrytí)."""
+        """Změní stav listingu (např. 'active' pro zveřejnění, 'draft' pro skrytí).
+
+        Aktivace evidovaného listingu prochází publikační bránou
+        (licence + schválení publikace) a po úspěchu schválení
+        spotřebuje; neevidovaný listing projde s varováním.
+        """
+        conn = internal_listing_id = None
+        if state == "active":
+            try:
+                conn, internal_listing_id, _pid, _iid = _manager_lookup(
+                    etsy_listing_id=listing_id)
+            except Exception as exc:  # noqa: BLE001 - fail closed
+                _gate_blocked("Aktivace listingu",
+                              f"databázi řídicí vrstvy nelze přečíst ({exc})")
+                return False
+            if conn is not None and internal_listing_id is not None:
+                from manager import publication
+                try:
+                    publication.assert_can_publish(conn, internal_listing_id)
+                except PermissionError as exc:
+                    conn.close()
+                    _gate_blocked("Aktivace listingu", str(exc))
+                    return False
+            elif conn is not None:
+                emit("etsy_api", logging.WARNING,
+                     f"⚠️ Aktivace listingu {listing_id}: listing není "
+                     "v evidenci řídicí vrstvy, publikační brána se "
+                     "neuplatní.")
         url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings/{listing_id}"
         try:
             response = self._request("PATCH", url, data={"state": state})
             if response.status_code == 200:
                 emit("etsy_api", logging.INFO, f"✅ Listing {listing_id} má nyní stav '{state}'.")
+                if conn is not None and internal_listing_id is not None:
+                    try:
+                        from manager import publication
+                        publication.mark_listing_published(
+                            conn, internal_listing_id)
+                    except Exception as exc:  # noqa: BLE001 - Etsy už je active
+                        emit("etsy_api", logging.ERROR,
+                             "⚠️ Listing je aktivní na Etsy, ale lokální "
+                             f"evidence publikace selhala: {exc}")
                 return True
             emit("etsy_api", logging.ERROR, f"❌ Chyba při změně stavu listingu: {response.status_code} - {response.text}")
             return False
         except (EtsyAuthError, requests.RequestException) as e:
             emit("etsy_api", logging.ERROR, f"❌ Chyba při změně stavu listingu: {e}")
             return False
+        finally:
+            if conn is not None:
+                conn.close()
+
+    # Pole, která smí běžná úprava listingu měnit přes API (bod 59).
+    # Stav listingu se mění výhradně přes update_listing_state a
+    # publikace navíc prochází bránou manager/publication.py (bod 57).
+    UPDATABLE_LISTING_FIELDS = (
+        "title", "description", "tags", "price", "quantity", "who_made",
+        "when_made", "taxonomy_id", "shop_section_id", "is_digital",
+        "materials", "should_auto_renew",
+    )
+
+    def update_listing(self, listing_id: str, data: Dict[str, Any]) -> bool:
+        """Upraví pole existujícího listingu přes oficiální API (bod 59).
+
+        Nahrazuje Selenium cestu pro úpravu názvu, popisu, tagů, ceny a
+        kategorie. Nepovolená pole (např. state) odmítne, aby se stav
+        neměnil mimo update_listing_state a publikační bránu.
+        """
+        unknown = sorted(set(data) - set(self.UPDATABLE_LISTING_FIELDS))
+        if unknown:
+            emit("etsy_api", logging.ERROR,
+                 f"❌ update_listing odmítl nepovolená pole: {', '.join(unknown)}")
+            return False
+        if not data:
+            return False
+        # Brána změny ceny: evidovaný listing smí cenu změnit jen
+        # podle schváleného návrhu přesné ceny.
+        conn = internal_listing_id = price_approval_id = None
+        if "price" in data:
+            try:
+                conn, internal_listing_id, _pid, _iid = _manager_lookup(
+                    etsy_listing_id=listing_id)
+            except Exception as exc:  # noqa: BLE001 - fail closed
+                _gate_blocked("Změna ceny",
+                              f"databázi řídicí vrstvy nelze přečíst ({exc})")
+                return False
+            if conn is not None and internal_listing_id is not None:
+                row = conn.execute(
+                    "SELECT price FROM listings WHERE id = ?",
+                    (internal_listing_id,)).fetchone()
+                current = row[0] if row else None
+                try:
+                    new_price = float(data["price"])
+                except (TypeError, ValueError):
+                    conn.close()
+                    _gate_blocked("Změna ceny", "nová cena není číslo")
+                    return False
+                if current is None or abs(new_price - float(current)) > 1e-9:
+                    from manager import audit, pricing
+                    for candidate in conn.execute(
+                            "SELECT id FROM approvals WHERE "
+                            "approval_type = 'price_change' AND "
+                            "entity_type = 'listings' AND entity_id = ? "
+                            "ORDER BY id", (internal_listing_id,)):
+                        approval_id = audit.available_approval(
+                            conn, approval_type="price_change",
+                            entity_type="listings",
+                            entity_id=internal_listing_id,
+                            approval_id=candidate[0])
+                        if approval_id is None:
+                            continue
+                        row_a = conn.execute(
+                            "SELECT * FROM approvals WHERE id = ?",
+                            (approval_id,)).fetchone()
+                        try:
+                            proposal = pricing._load_price_proposal(conn, row_a)
+                            if abs(float(proposal["new_price"]) - new_price) < 1e-9:
+                                price_approval_id = approval_id
+                                break
+                        except Exception:  # noqa: BLE001 - neplatný návrh
+                            continue
+                    if price_approval_id is None:
+                        conn.close()
+                        _gate_blocked(
+                            "Změna ceny",
+                            "chybí platné schválení majitele pro přesně "
+                            f"cenu {new_price} (brána price_change)")
+                        return False
+            elif conn is not None:
+                emit("etsy_api", logging.WARNING,
+                     f"⚠️ Změna ceny listingu {listing_id}: listing není "
+                     "v evidenci řídicí vrstvy, brána se neuplatní.")
+        url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings/{listing_id}"
+        try:
+            response = self._request("PATCH", url, data=data)
+            if response.status_code == 200:
+                emit("etsy_api", logging.INFO, f"✅ Listing {listing_id} upraven přes API.")
+                if price_approval_id is not None and conn is not None:
+                    try:
+                        from manager import pricing
+                        pricing.apply_price_change(
+                            conn, listing_id=internal_listing_id,
+                            approval_id=price_approval_id)
+                    except Exception as exc:  # noqa: BLE001 - Etsy už změněno
+                        emit("etsy_api", logging.ERROR,
+                             "⚠️ Cena je změněná na Etsy, ale lokální "
+                             f"evidence změny selhala: {exc}")
+                return True
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při úpravě listingu: {response.status_code} - {response.text}")
+            return False
+        except (EtsyAuthError, requests.RequestException) as e:
+            emit("etsy_api", logging.ERROR, f"❌ Chyba při úpravě listingu: {e}")
+            return False
+        finally:
+            if conn is not None:
+                conn.close()
 
     def get_listing(self, listing_id: str) -> Optional[Dict[Any, Any]]:
         """Vrátí detail listingu (stav, soubory, obrázky) nebo None."""
@@ -470,18 +712,69 @@ class EtsyClient:
             return None
 
     def delete_draft_listing(self, listing_id: str) -> bool:
-        """Smaže draft listing (aktivní listingy smazat nelze, ty lze jen převést na draft)."""
+        """Smaže draft listing (aktivní listingy smazat nelze, ty lze jen převést na draft).
+
+        Evidovaný listing/produkt vyžaduje schválení mazání majitelem;
+        po úspěchu se schválení spotřebuje. Neevidovaný projde
+        s varováním.
+        """
+        conn = internal_listing_id = product_id = approval_id = None
+        entity_type = entity_id = None
+        try:
+            conn, internal_listing_id, product_id, _iid = _manager_lookup(
+                etsy_listing_id=listing_id)
+        except Exception as exc:  # noqa: BLE001 - fail closed
+            _gate_blocked("Smazání draftu",
+                          f"databázi řídicí vrstvy nelze přečíst ({exc})")
+            return False
+        if conn is not None and internal_listing_id is not None:
+            from manager import audit
+            for entity_type, entity_id in (
+                    ("listings", internal_listing_id),
+                    ("products", product_id)):
+                approval_id = audit.available_approval(
+                    conn, approval_type="deletion",
+                    entity_type=entity_type, entity_id=entity_id)
+                if approval_id is not None:
+                    break
+            if approval_id is None:
+                conn.close()
+                _gate_blocked(
+                    "Smazání draftu",
+                    "chybí platné schválení mazání majitelem "
+                    "(brána deletion)")
+                return False
+        elif conn is not None:
+            emit("etsy_api", logging.WARNING,
+                 f"⚠️ Smazání draftu {listing_id}: listing není "
+                 "v evidenci řídicí vrstvy, brána se neuplatní.")
         url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings/{listing_id}"
         try:
             response = self._request("DELETE", url)
             if response.status_code == 204:
                 emit("etsy_api", logging.INFO, f"✅ Draft listing {listing_id} smazán.")
+                if approval_id is not None and conn is not None:
+                    try:
+                        from manager import audit
+                        audit.consume_approval(
+                            conn, approval_id, actor="owner",
+                            entity_type=entity_type, entity_id=entity_id,
+                            field="deleted", old_value=str(listing_id),
+                            reason="Draft listing smazán přes Etsy API "
+                                   "po schválení majitele.")
+                    except Exception as exc:  # noqa: BLE001 - Etsy už smazáno
+                        emit("etsy_api", logging.ERROR,
+                             "⚠️ Draft je smazaný na Etsy, ale lokální "
+                             f"evidence mazání selhala: {exc}")
                 return True
             emit("etsy_api", logging.ERROR, f"❌ Chyba při mazání draftu: {response.status_code} - {response.text}")
             return False
         except (EtsyAuthError, requests.RequestException) as e:
             emit("etsy_api", logging.ERROR, f"❌ Chyba při mazání draftu: {e}")
             return False
+        finally:
+            if conn is not None:
+                conn.close()
 
     def get_taxonomy_nodes(self) -> list:
         """Vrátí strom kategorií prodejce (seller taxonomy); výsledek se cachuje."""

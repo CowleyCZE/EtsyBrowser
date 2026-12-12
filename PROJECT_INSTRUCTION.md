@@ -5,13 +5,33 @@ Jediný zdroj pravidel AI; komunikace a commity v češtině.
 - Adresář: adresář s `.git` a `opravy-todo.md` — sandbox
   `/workspace/github__CowleyCZE__EtsyBrowser`, uživatel
   `/home/cowley/Documents/Github/EtsyBrowser/`.
-- Popis: automatizace prodeje digitálních wall-art na Etsy (obrázky Pollinations, SEO
-  Groq, mockupy, sklad, publikace přes Etsy API v3 i Selenium, GUI).
-- Stack: Python 3.12, FastAPI+Uvicorn+Jinja2 (`python -m gui`, port 8080), Selenium,
+- Popis: EtsyBrowser (výkonné jádro: obrázky Pollinations, SEO Groq, mockupy,
+  sklad, Etsy API v3, GUI) + řídicí vrstva AI Etsy Manager (`manager/`, lokální
+  SQLite `data/manager.db`, přepis cesty `MANAGER_DB_PATH`): příležitosti a
+  skórování, schvalovací brány/audit, ceny a náklady, analytika, experimenty,
+  sezónní/marketingový plán, checklisty typů produktů, lokalizace, verze
+  listingů, zálohy. GUI stránky řídicí vrstvy: `/manager`,
+  `/manager/opportunities`, `/manager/analytics`, `/manager/monitoring`
+  (přehledové; zápisy přes funkce `manager/`).
+- Stack: Python 3.12, FastAPI+Uvicorn+Jinja2 (`python -m gui`, port 8080),
+  SQLite (stdlib, verzované migrace v `manager/db.py`), Selenium jen jako
+  omezený fallback bez stealth (měřené využití, `src/fallback_log.py`),
   Groq SDK, Pillow, pandas, numpy, pytest+httpx, ruff; `oauth/` = Etsy API v3
-  (`oauth/.env`). Struktura: `gui/`, `src/`, `automation/`, `tests/`, `data/`, `logs/`.
-- Omezení: CI = `ruff check . --select E9,F63,F7,F82` + `python -m pytest tests`;
-  `config.json` (z config.example.json); tajemství jen v `.env` (nikdy necommitovat).
+  (`oauth/.env`). Struktura: `gui/`, `manager/`, `src/`, `automation/`,
+  `tests/`, `data/`, `docs/`, `logs/`.
+- Omezení: CI = `ruff check . --select E9,F63,F7,F82` + `python -m pytest tests`
+  (offline, conftest blokuje síť); `config.json` lokálně mimo git
+  (z config.example.json); tajemství jen v `.env`/`oauth/.env`, nikdy do gitu
+  ani databáze. Brány: výroba/publikace/cena/mazání jen se schválením majitele,
+  publikace navíc s úplnou licenční evidencí; schválení platí 30 dní a je
+  jednorázové. Kód brány vynucuje ve funkcích `manager/`, v GUI i v přímých
+  API cestách `automation/etsy_api.py` (aktivace/mazání draftu/změna ceny/
+  draft evidovaného produktu; neevidované s varováním, nečitelná DB
+  blokuje); Selenium cesty mimo GUI bránu technicky neověřují a bez
+  potvrzení majitele jsou zakázané. Sazby CZ/EUR potvrzené majitelem
+  12. 12. 2026 seeduje `manager.pricing.seed_confirmed_fee_rates_cz`; bez
+  potvrzených sazeb kalkulátor nepočítá. Dokumentace: `docs/datovy-slovnik.md`,
+  `docs/provozni-runbook.md`, `docs/changelog-systemu.md`.
 
 ==================================================
 1. START NOVÉ SESSION (vždy nejdřív)
@@ -62,7 +82,10 @@ Jediný zdroj pravidel AI; komunikace a commity v češtině.
   reinstall `.venv`.
 - P1: publikace přes API NEOTESTOVÁNA na živém Etsyu; endpoint souborů občas 400
   (retry). B-4: limit Etsy 5×20 MB — bundle jako PDF s odkazem.
-- Selenium uploader křehký; `src/selectors.json` prázdný (DEFAULT_SELECTORS).
+- Selenium jen fallback bez stealth, využití se měří; `src/selectors.json`
+  prázdný (DEFAULT_SELECTORS), reálné selektory čekají na majitele (bod 61).
+- Manuální body ve `vyvoj.md` (klíče/rotace, oprávnění API, živá ověření,
+  inventář lokálního skladu, licence, lokalizace) agent sám neplní.
 - Ověření proti čistému stromu: `git stash` → reprodukce → `git stash pop`.
 
 ==================================================

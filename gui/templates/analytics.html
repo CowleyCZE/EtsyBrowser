@@ -9,6 +9,18 @@
   <button type="submit">Zobrazit</button>
 </form>
 
+<h2>Import CSV exportů z Etsy</h2>
+<form method="post" action="/manager/analytics/import-traffic" enctype="multipart/form-data">
+  <label>Návštěvnost (Etsy Stats CSV) <input type="file" name="file" accept=".csv" required></label>
+  <label>Zdroj <input type="text" name="source" value="etsy_stats_export"></label>
+  <button type="submit">Importovat návštěvnost</button>
+</form>
+<form method="post" action="/manager/analytics/import-orders" enctype="multipart/form-data">
+  <label>Objednávky (Shop Manager CSV) <input type="file" name="file" accept=".csv" required></label>
+  <label>Zdroj <input type="text" name="source" value="shop_manager_export"></label>
+  <button type="submit">Importovat objednávky</button>
+</form>
+
 {% if not d.db_exists %}
 <p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů.</p>
 {% elif d.kpi %}

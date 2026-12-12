@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Etsy Browser Bulk Uploader for StorkVisionArt.
+"""Selenium fallback uploader (body 13 a 60) — NE hlavní cesta.
 
-A Selenium-based automation tool for bulk uploading digital products 
-to Etsy without using the official API.
-
-Supports dynamic selectors loaded from src/selectors.json
+Běžné úkony patří na oficiální Etsy API (automation/etsy_api.py,
+audit v docs/audit-api-vs-selenium.md). Tento uploader zůstává jen
+jako zdokumentovaná výjimka; každé skutečné použití se měří přes
+src/fallback_log.py a nesmí používat stealth chování.
 """
 
 import argparse
@@ -23,12 +23,13 @@ from selenium.common.exceptions import WebDriverException
 
 from src.browser_utils import (
     create_driver,
-    random_delay,
-    human_like_scroll,
+    polite_delay,
+    scroll_page,
     safe_click,
 )
 from src import progress
 from src.logger import emit, setup_logger, log_error_screenshot
+from src.fallback_log import record_fallback_use
 from src.fill_csv import read_products_csv
 
 logger = setup_logger("uploader")
@@ -170,7 +171,7 @@ class EtsyUploader:
                     if el.is_displayed():
                         safe_click(self.driver, el)
                         logger.info("Cookies přijaty")
-                        random_delay(1, 2)
+                        polite_delay(1, 2)
                         return
             except WebDriverException:
                 continue
@@ -194,7 +195,7 @@ class EtsyUploader:
         pass_css = ['input[type="password"]', 'input[name="password"]', '#join_neu_password_field']
         try:
             self.driver.get(self.config.get("login_url", "https://www.etsy.com/signin"))
-            random_delay(2, 4)
+            polite_delay(2, 4)
             deadline = time.monotonic() + timeout
             email_done = password_done = False
             manual_hint = False
@@ -210,7 +211,7 @@ class EtsyUploader:
                     pass_el.send_keys(password)
                     password_done = True
                     logger.info("Password entered")
-                    random_delay(1, 2)
+                    polite_delay(1, 2)
                     btn = self._visible(['button[type="submit"]'])
                     if btn:
                         safe_click(self.driver, btn)
@@ -218,7 +219,7 @@ class EtsyUploader:
                     email_el.send_keys(email)
                     email_done = True
                     logger.info("Email entered")
-                    random_delay(1, 2)
+                    polite_delay(1, 2)
                     if self._visible(pass_css) is None:  # dvoukrokový formulář: nejdřív Continue
                         btn = self._visible(['button[type="submit"]'])
                         if btn:
@@ -261,13 +262,13 @@ class EtsyUploader:
                     if el.is_displayed():
                         safe_click(self.driver, el)
                         logger.info("Přepnuto na standardní formulář (Switch to standard list)")
-                        random_delay(3, 5)
+                        polite_delay(3, 5)
                         for xp in ("//button[contains(., 'Discard and switch')]",):
                             time.sleep(1)
                             confirm = self._find_any([xp])
                             if confirm is not None:
                                 safe_click(self.driver, confirm)
-                                random_delay(2, 4)
+                                polite_delay(2, 4)
                         return
             time.sleep(1)
 
@@ -298,7 +299,7 @@ class EtsyUploader:
             url = self.config.get("new_listing_url") or self.build_new_listing_url()
             logger.info(f"Otevírám formulář nového inzerátu: {url}")
             self.driver.get(url)
-            random_delay(2, 4)
+            polite_delay(2, 4)
             if "page you were looking for was not found" in self.driver.page_source.lower()[:200000]:
                 logger.error(f"Etsy vrátil 404 pro {url}.")
                 log_error_screenshot(self.driver, "upload_404")
@@ -339,7 +340,7 @@ class EtsyUploader:
                 logger.warning("Dotaz 'How is this digital content created?' nenalezen (kategorie není digitální?)")
             # 5) Digitální soubory (volitelný sloupec digital_files v CSV; pro koncept není povinný)
             self._upload_digital_files(product.get("digital_files", ""))
-            human_like_scroll(self.driver, "down", 2)
+            scroll_page(self.driver, "down", 2)
             self._dump_form("before_save")  # stav formuláře (vyžadované atributy apod.) pro ladění
 
             # 6) Uložení konceptu / publikace
@@ -351,7 +352,7 @@ class EtsyUploader:
                     log_error_screenshot(self.driver, f"upload_nopublish_{title}")
                     return False
                 safe_click(self.driver, btn)
-                random_delay(1, 2)
+                polite_delay(1, 2)
                 confirm = self._wait_any(self.F_PUBLISH_CONFIRM, 8)
                 if confirm is not None:
                     safe_click(self.driver, confirm)
@@ -366,7 +367,7 @@ class EtsyUploader:
             if self._wait_save_result(30):
                 self.last_result = "published" if publish else "saved_as_draft"
                 logger.info(f"Výsledek: {self.last_result}")
-                random_delay(2, 4)
+                polite_delay(2, 4)
                 return True
             errors = [e.text.strip() for e in self.driver.find_elements("css selector", ".wt-validation__message, [role='alert']") if e.text.strip()]
             logger.error(f"Uložení nebylo potvrzeno. Chyby formuláře: {errors[:5] or 'nenalezeny'}")
@@ -441,14 +442,14 @@ class EtsyUploader:
         el.send_keys(Keys.CONTROL, "a")
         el.send_keys(Keys.DELETE)
         el.send_keys(text)
-        random_delay(0.5, 1.5)
+        polite_delay(0.5, 1.5)
 
     def _close_overlays(self) -> None:
         for xp in ("//button[normalize-space()='Got it']",):
             el = self._find_any([xp])
             if el is not None:
                 safe_click(self.driver, el)
-                random_delay(0.5, 1)
+                polite_delay(0.5, 1)
 
     def _resolve_path(self, raw: str) -> Optional[str]:
         p = Path(raw.strip())
@@ -475,7 +476,7 @@ class EtsyUploader:
             while time.monotonic() < deadline and self._count(self.F_PHOTO_THUMB) <= before:
                 time.sleep(1)
             logger.info(f"Fotka nahrána: {os.path.basename(path)}")
-            random_delay(1, 2)
+            polite_delay(1, 2)
 
     def _choose_category(self) -> None:
         """Vybere kategorii podle textu (config: etsy_category_search, výchozí 'Digital Prints') a podí ni
@@ -487,7 +488,7 @@ class EtsyUploader:
             if cb is not None and not cb.is_selected():
                 self._js_click(cb)
                 logger.info(f"Kategorie vybrána: inline-category-{inline_id}")
-            random_delay(1, 2)
+            polite_delay(1, 2)
             return
         query = self.config.get("etsy_category_search", "Digital Prints")
         subtype = self.config.get("etsy_category_subtype", "Digital")
@@ -506,13 +507,13 @@ class EtsyUploader:
             return
         self._js_click(item)
         logger.info(f"Kategorie vybrána: {query}")
-        random_delay(2, 3)
+        polite_delay(2, 3)
         if subtype:
             self._choose_subtype(subtype)
         self._dump_form("after_category")
         if self._wait_any(["#field-digitalFiles"], 10, visible=False) is None:
             logger.warning("Sekce digitálních souborů se neobjevila (kategorie není digitální?)")
-        random_delay(1, 2)
+        polite_delay(1, 2)
 
     def _choose_subtype(self, subtype: str) -> None:
         """Pole 'What type of item is it?' (#field-listingType): vlastní rozbalovací komponenta Etsy
@@ -531,7 +532,7 @@ class EtsyUploader:
             if option is not None:
                 self._js_click(option)
                 logger.info(f"Typ položky vybrán: {subtype}")
-                random_delay(1, 2)
+                polite_delay(1, 2)
                 return
             logger.warning("Seznam typů položky se otevřel, ale volba nebyla nalezena, zkouším záložní postup")
         skip = {"when-made-select", "shop-section-select"}
@@ -545,7 +546,7 @@ class EtsyUploader:
                         if opt.text.strip().lower() == subtype.lower():
                             Select(sel).select_by_visible_text(opt.text)
                             logger.info(f"Podtyp vybrán: {opt.text}")
-                            random_delay(1, 2)
+                            polite_delay(1, 2)
                             return
                 except WebDriverException:
                     continue
@@ -553,7 +554,7 @@ class EtsyUploader:
             if el is not None:
                 self._js_click(el)
                 logger.info(f"Podtyp vybrán: {subtype}")
-                random_delay(1, 2)
+                polite_delay(1, 2)
                 return
             time.sleep(1)
         logger.warning(f"Podtyp '{subtype}' pod kategorií nenalezen; vyber ho ručně (viz form_dump_after_category)")
@@ -569,7 +570,7 @@ class EtsyUploader:
         logger.info(f"Kategorie vybrána: inline-category-{inline_id}")
         if self._wait_any(["#field-digitalFiles"], 15, visible=False) is None:
             logger.warning("Sekce digitálních souborů se neobjevila (kategorie není digitální?)")
-        random_delay(1, 2)
+        polite_delay(1, 2)
 
     def _add_tags_v2(self, tags_string: str) -> None:
         seen, tags = set(), []
@@ -598,7 +599,7 @@ class EtsyUploader:
                 self._js_click(add)
             else:
                 inp.send_keys(Keys.ENTER)
-            random_delay(0.4, 0.9)
+            polite_delay(0.4, 0.9)
         logger.info(f"Štítky přidány: {len(tags[:13])}")
 
     def _click_first_radio(self, name: str, container: str) -> None:
@@ -736,6 +737,12 @@ class EtsyUploader:
                 "issues": check["issues"],
             }
         
+        # Skutečné použití fallbacku se měří (bod 60); dry-run se nepočítá.
+        record_fallback_use(
+            "bulk_upload",
+            reason=self.config.get("fallback_reason")
+            or "ruční spuštění Selenium fallbacku z GUI/CLI")
+        logger.warning("Selenium je jen fallback (bod 13); běžné úkony patří na Etsy API.")
         # Vytvořit driver
         headless = self.config.get("headless", False)
         self.driver = create_driver(headless=headless)
@@ -788,7 +795,7 @@ class EtsyUploader:
             # Náhodné zpoždění mezi produkty
             delay_min = self.config.get("delay_min", 2)
             delay_max = self.config.get("delay_max", 10)
-            random_delay(delay_min, delay_max)
+            polite_delay(delay_min, delay_max)
         
         # Zavřít prohlížeč
         self.driver.quit()
@@ -806,6 +813,60 @@ class EtsyUploader:
         logger.info(f"Bulk upload complete: {self.success_count}/{total} successful in {elapsed:.1f}s")
         
         return results
+
+
+def run_single_upload(uploader, csv_file: str, product_id: int,
+                      dry_run: bool = False) -> int:
+    """Nahraje jeden produkt z CSV (řádek product_id, číslováno od 1).
+
+    Dry-run jen validuje produkt (titulek, cena, tagy, obrázky) –
+    nespouští prohlížeč, nepřihlašuje se, nic nenahrává a použití
+    fallbacku se nepočítá. Skutečné nahrání se měří přes
+    record_fallback_use stejně jako bulk režim (bod 60).
+    Vrací 0 při úspěchu, 1 při chybě.
+    """
+    try:
+        products = read_products_csv(csv_file)
+    except Exception as e:
+        logger.error(f"Error loading product: {e}")
+        return 1
+    if not 1 <= product_id <= len(products):
+        logger.error(
+            f"Product ID {product_id} je mimo rozsah CSV "
+            f"(1–{len(products)}).")
+        return 1
+    product = products[product_id - 1]
+
+    if dry_run:
+        check = uploader.validate_products([product])
+        for issue in check["issues"]:
+            logger.warning(f"Dry-run: {issue}")
+        logger.info(
+            "Dry-run hotový: 1 produkt, "
+            f"{len(check['issues'])} problémů"
+            + ("" if check["valid"] else " (upload by neproběhl)"))
+        return 0 if check["valid"] else 1
+
+    # Skutečné použití fallbacku se měří (bod 60); dry-run se nepočítá.
+    record_fallback_use(
+        "single_upload",
+        reason=uploader.config.get("fallback_reason")
+        or "ruční spuštění Selenium fallbacku z GUI/CLI")
+    logger.warning("Selenium je jen fallback (bod 13); běžné úkony patří na Etsy API.")
+    uploader.driver = create_driver(
+        headless=uploader.config.get("headless", False))
+    try:
+        if not uploader.login():
+            logger.error("Login failed")
+            return 1
+        success = uploader.upload_single_product(product)
+    finally:
+        uploader.driver.quit()
+    if success:
+        logger.info("Product uploaded successfully!")
+        return 0
+    logger.error("Product upload failed")
+    return 1
 
 
 def main():
@@ -864,35 +925,8 @@ def main():
         if not args.product_id:
             logger.error("Product ID required for single mode")
             return 1
-        
-        # Načíst produkty
-        try:
-            products = read_products_csv(args.csv)
-            product = products[args.product_id - 1]
-        except Exception as e:
-            logger.error(f"Error loading product: {e}")
-            return 1
-        
-        # Vytvořit driver
-        uploader.driver = create_driver(headless=uploader.config.get("headless", False))
-        
-        # Přihlášení
-        if not uploader.login():
-            logger.error("Login failed")
-            uploader.driver.quit()
-            return 1
-        
-        # Nahrát produkt
-        success = uploader.upload_single_product(product)
-        
-        uploader.driver.quit()
-        
-        if success:
-            logger.info("Product uploaded successfully!")
-            return 0
-        else:
-            logger.error("Product upload failed")
-            return 1
+        return run_single_upload(uploader, args.csv, args.product_id,
+                                 dry_run=args.dry_run)
     
     else:  # bulk mode
         results = uploader.run_bulk_upload(args.csv, dry_run=args.dry_run)

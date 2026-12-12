@@ -30,8 +30,8 @@ def test_migrace_vytvori_vsech_24_tabulek(tmp_path):
     path = tmp_path / "manager.db"
     result = db.migrate(path)
     assert result["version_before"] == 0
-    assert result["version_after"] == 4
-    assert result["applied"] == [1, 2, 3, 4]
+    assert result["version_after"] == 7
+    assert result["applied"] == [1, 2, 3, 4, 5, 6, 7]
     assert result["backup_path"] is None  # nová databáze se nezálohuje
     assert EXPECTED_TABLES <= _tables(path)
 
@@ -41,7 +41,7 @@ def test_migrace_je_idempotentni(tmp_path):
     db.migrate(path)
     result = db.migrate(path)
     assert result["applied"] == []
-    assert result["version_before"] == result["version_after"] == 4
+    assert result["version_before"] == result["version_after"] == 7
     assert result["backup_path"] is None
 
 
@@ -53,9 +53,9 @@ def test_zaloha_pred_dalsi_migraci(tmp_path):
     conn.commit()
     conn.close()
 
-    v2 = db.MIGRATIONS + [(99, "CREATE TABLE testovaci (id INTEGER PRIMARY KEY);")]
+    v2 = db.MIGRATIONS + [(8, "CREATE TABLE testovaci (id INTEGER PRIMARY KEY);")]
     result = db.migrate(path, migrations=v2)
-    assert result["applied"] == [99]
+    assert result["applied"] == [8]
     assert result["backup_path"] is not None
 
     # Záloha obsahuje data před migrací a nemá novou tabulku.
@@ -64,7 +64,7 @@ def test_zaloha_pred_dalsi_migraci(tmp_path):
     conn = db.connect(result["backup_path"])
     try:
         assert conn.execute("SELECT name FROM niches").fetchone()[0] == "botanical wall art"
-        assert db.current_version(conn) == 4
+        assert db.current_version(conn) == 7
     finally:
         conn.close()
 
@@ -122,3 +122,83 @@ def test_approvals_typy_a_rozhodnuti(tmp_path):
             )
     finally:
         conn.close()
+
+
+# --- Opravy: atomické migrace, záloha vždy, souvislá řada verzí ---
+
+def test_migrace_je_atomicka_vcetne_zapisu_verze(tmp_path):
+    path = tmp_path / "manager.db"
+    db.migrate(path, migrations=[(1, "CREATE TABLE a (id INTEGER PRIMARY KEY);")])
+    conn = db.connect(path)
+    conn.execute("INSERT INTO a (id) VALUES (1)")
+    conn.commit()
+    conn.close()
+    # Druhá migrace selže uprostřed: nesmí po ní zůstat tabulka b
+    # ani zapsaná verze 2, data z verze 1 zůstávají.
+    failing = [(1, "CREATE TABLE a (id INTEGER PRIMARY KEY);"),
+               (2, "CREATE TABLE b (id INTEGER PRIMARY KEY);\n"
+                   "INSERT INTO neexistuje VALUES (1);")]
+    with pytest.raises(sqlite3.Error):
+        db.migrate(path, migrations=failing)
+    assert "b" not in _tables(path)
+    conn = db.connect(path)
+    try:
+        assert db.current_version(conn) == 1
+        assert conn.execute("SELECT id FROM a").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_zaloha_i_pro_neprazdnou_db_bez_verze(tmp_path):
+    path = tmp_path / "manager.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE cizi (id INTEGER PRIMARY KEY)")
+    conn.execute("INSERT INTO cizi (id) VALUES (42)")
+    conn.commit()
+    conn.close()
+    assert path.stat().st_size > 0
+    result = db.migrate(
+        path, migrations=[(1, "CREATE TABLE nova (id INTEGER PRIMARY KEY);")])
+    # Soubor existoval a byl neprázdný, i když verze byla 0.
+    assert result["version_before"] == 0
+    assert result["backup_path"] is not None
+    backup_tables = _tables(result["backup_path"])
+    assert "cizi" in backup_tables and "nova" not in backup_tables
+
+
+def test_zalohy_maji_unikatni_nazvy(tmp_path):
+    path = tmp_path / "manager.db"
+    db.migrate(path)
+    first = db.migrate(
+        path, migrations=db.MIGRATIONS
+        + [(8, "CREATE TABLE t8 (id INTEGER PRIMARY KEY);")])
+    second = db.migrate(
+        path, migrations=db.MIGRATIONS
+        + [(8, "CREATE TABLE t8 (id INTEGER PRIMARY KEY);"),
+           (9, "CREATE TABLE t9 (id INTEGER PRIMARY KEY);")])
+    assert first["backup_path"] and second["backup_path"]
+    assert first["backup_path"] != second["backup_path"]
+
+
+def test_nesouvisla_rada_a_vyssi_verze_se_odmitnou(tmp_path):
+    path = tmp_path / "manager.db"
+    # Díra v řadě migrací (chybí verze 2).
+    with pytest.raises(ValueError, match="souvislá"):
+        db.migrate(path, migrations=[
+            (1, "CREATE TABLE a (id INTEGER PRIMARY KEY);"),
+            (3, "CREATE TABLE c (id INTEGER PRIMARY KEY);")])
+    # Řada nezačínající aktuální verzí + 1.
+    with pytest.raises(ValueError, match="souvislá"):
+        db.migrate(path, migrations=[
+            (2, "CREATE TABLE b (id INTEGER PRIMARY KEY);")])
+    # Databáze s vyšší verzí, než kód zná.
+    db.migrate(path)
+    with pytest.raises(ValueError, match="vyšší než nejvyšší známá"):
+        db.migrate(path, migrations=db.MIGRATIONS[:-1])
+    # Díra v aplikovaných verzích (poškozená DB).
+    conn = db.connect(path)
+    conn.execute("DELETE FROM schema_migrations WHERE version = 3")
+    conn.commit()
+    conn.close()
+    with pytest.raises(ValueError, match="souvislá"):
+        db.migrate(path)

@@ -1,14 +1,85 @@
 # EtsyBrowser - Manuál
 
-Kompletní návod k použití automatizačního nástroje pro hromadné nahrávání produktů na Etsy.
+Návod k provozu EtsyBrowseru a řídicí vrstvy AI Etsy Manager. Hlavní cesta
+na Etsy je oficiální API; Selenium uploader popsaný níže je jen omezený
+fallback bez stealth chování.
 
 ## Obsah
 
-1. [Selector Recorder](#selector-recorder)
-2. [Uploader](#uploader)
-3. [CSV formát](#csv-formát)
-4. [Pokročilé použití](#pokročilé-použití)
-5. [Řešení problémů](#řešení-problémů)
+1. [GUI a řídicí vrstva](#gui-a-řídicí-vrstva)
+2. [Schvalovací brány a sazby](#schvalovací-brány-a-sazby)
+3. [Selector Recorder](#selector-recorder)
+4. [Uploader (fallback)](#uploader-fallback)
+5. [CSV formát](#csv-formát)
+6. [Pokročilé použití](#pokročilé-použití)
+7. [Řešení problémů](#řešení-problémů)
+
+---
+
+## GUI a řídicí vrstva
+
+Spusťte `bash start.sh` nebo `python -m gui` a otevřete
+`http://127.0.0.1:8080`. GUI poslouchá jen na localhostu. Stránky řídicí
+vrstvy:
+
+- `/manager` – počty produktů, listingů, výzkumů a čekajících schválení;
+  tabulka produktů s filtry kategorie/stav/období (`YYYY-MM`).
+- `/manager/opportunities` – fronta příležitostí seřazená podle skóre;
+  neznámé skóre je na konci a stav schválení výroby je viditelný.
+- `/manager/approvals` – čekající schválení bran s tlačítky
+  schválit/zamítnout; schválení platí 30 dní a je jednorázové.
+- `/manager/analytics` – KPI a diagnostické hypotézy za období; chybějící
+  data zůstávají neznámá, nevymýšlejí se. CSV exporty návštěvnosti
+  (Etsy Stats) a objednávek (Shop Manager) se importují formulářem
+  na téže stránce.
+- `/manager/monitoring` – offline provozní kontroly: databáze
+  (existence/integrita), úlohy, čekající schválení, stáří zálohy, volné
+  místo na disku a přítomnost klíčů/tokenu (jen ano/ne, hodnoty se
+  nezobrazují). Monitoring nikdy nespadne na chybě prostředí – problém
+  ukáže jako kritickou/varovnou kontrolu. Poškozená databáze se na
+  stránkách `/manager*` ukáže jako srozumitelná chybová stránka, ne
+  chyba serveru; neplatné období jako upozornění nad formulářem.
+
+Databáze je `data/manager.db` (přepis přes `MANAGER_DB_PATH`). Když ještě
+neexistuje, přehledy vysvětlí, že je potřeba nejdřív importovat data.
+Zápisy (import produktů/souborů/výzkumů/objednávek/návštěvnosti, skórování,
+schválení, kalkulace, plánování, zálohy) provádějí funkce balíčku
+`manager/`; vlastní CLI řídicí vrstva zatím nemá. Importy jsou idempotentní
+a soubory skladu nemažou ani nepřesouvají. Zálohy a obnovu popisuje
+[docs/zalohovani-databaze.md](./docs/zalohovani-databaze.md) a
+[docs/provozni-runbook.md](./docs/provozni-runbook.md).
+
+## Schvalovací brány a sazby
+
+AI doporučuje a připravuje; majitel schvaluje výrobu, publikaci, změnu ceny
+a mazání. Bez schválení příslušná funkce balíčku `manager/` akci odmítne
+a stav nemění. Publikace navíc vyžaduje úplnou licenční evidenci
+produktu. Zveřejnění (aktivace draftu) z GUI navíc vynucuje publikační
+bránu `manager.publication.assert_can_publish`: složka produktu se
+namapuje na listing v databázi (přes `etsy.listing_id`
+v `listing_data.json`, jinak přes složku/SKU) a bez úplné licenční
+evidence a schválení publikace – včetně případu, kdy databáze nebo
+záznam chybí – se aktivace odmítne; samotný checkbox nestačí. Mazání
+produktu evidovaného v databázi vyžaduje schválení typu deletion
+(neevidovaná složka bez záznamu v DB se maže jen po potvrzení
+checkboxem). Přímé volání Etsy API (`automation/etsy_api.py`) brány ověřuje také:
+aktivace evidovaného listingu projde publikační bránou, mazání draftu
+vyžaduje schválení mazání, změna ceny schválení přesné ceny a tvorba
+draftu evidovaného produktu schválení výroby/publikace; neevidovaná
+položka projde s varováním do logu, nečitelná databáze akci zablokuje.
+Schválení platí 30 dní a je jednorázové. Selenium uploader
+s `publish_listings: true` bránu technicky neověřuje; pravidla
+projektu ho bez výslovného potvrzení majitele zakazují. POST akce GUI
+chrání CSRF token (double-submit cookie) vedle kontroly Host/Origin;
+GET stránky migraci databáze nespouští, migrace běží při zápisových
+akcích.
+
+Potvrzené sazby pro ČR/EUR (majitel, 12. 12. 2026; bez DIČ): listing
+0,20 USD, transakční 6,5 %, platební zpracování 4 % + 0,30 EUR,
+regulatorní 0 %, DPH na poplatcích Etsy 21 %. Do databáze je idempotentně
+zapisuje `manager.pricing.seed_confirmed_fee_rates_cz`. Listing poplatek
+v USD kalkulátor přepočte jen kurzem dodaným volajícím; bez potvrzených
+sazeb pro danou zemi/měnu odmítne počítat.
 
 ---
 
@@ -121,34 +192,37 @@ python src/selector_recorder.py \
 
 ---
 
-## Uploader
+## Uploader (fallback)
 
-Hlavní skript pro hromadné nahrávání produktů na Etsy.
+Skript pro výjimečné nahrávání přes prohlížeč, když API cesta selže nebo
+není dostupná. Nejdřív použijte dry-run (validace CSV bez prohlížeče):
+`python -m src.uploader --mode bulk --dry-run`. Skutečné spuštění se
+zapisuje s důvodem do `logs/selenium_fallback_usage.jsonl`.
 
 ### Základní použití
 
 #### Hromadný režim (všechny produkty z CSV)
 
 ```bash
-python src/uploader.py --mode bulk
+python -m src.uploader --mode bulk
 ```
 
 #### Jeden produkt
 
 ```bash
-python src/uploader.py --mode single --product-id 1
+python -m src.uploader --mode single --product-id 1
 ```
 
 #### S vlastním CSV
 
 ```bash
-python src/uploader.py --mode bulk --csv moje_produkty.csv
+python -m src.uploader --mode bulk --csv moje_produkty.csv
 ```
 
 #### S vlastními selektory
 
 ```bash
-python src/uploader.py \
+python -m src.uploader \
   --mode bulk \
   --selectors "src/selectors.json"
 ```
@@ -173,8 +247,8 @@ python src/uploader.py \
    - Vyplnění údajů (název, popis, cena, množství)
    - Nahrání obrázků
    - Nastavení štítků
-   - Publikování
-   - Zpoždění (proti detekci botů)
+   - Uložení/publikování podle zvoleného toku a schvalovacích bran
+   - Pevná zdvořilostní pauza mezi kroky (bez napodobování člověka)
 4. **Výsledky** - Souhrn úspěšných/neúspěšných
 
 ### Výstup
@@ -231,38 +305,17 @@ title,description,price,tags,category_path,image_paths,shop_section_id
 
 ## Pokročilé použití
 
-### Použití existujícího profilu Chrome
+### Profil Chrome
 
-Pokud chcete zachovat přihlášení a nastavení prohlížeče:
+Uploader parametr `--user-data-dir` nemá; existující profil Chrome umí
+použít jen Selector Recorder (`python src/selector_recorder.py --url URL
+--user-data-dir CESTA`). Pro běžnou práci používejte Etsy API/OAuth.
 
-```bash
-# Windows
-python src/uploader.py --mode bulk --user-data-dir "C:/Users/VaseJmeno/AppData/Local/Google/Chrome/User Data"
+### Pauzy a limity
 
-# macOS
-python src/uploader.py --mode bulk --user-data-dir "/Users/VaseJmeno/Library/Application Support/Google/Chrome"
-
-# Linux
-python src/uploader.py --mode bulk --user-data-dir "/home/VaseJmeno/.config/google-chrome"
-```
-
-### Úprava zpoždění
-
-Upravte v `config.json`:
-
-```json
-{
-  "delay_min": 5,
-  "delay_max": 15,
-  "max_products_per_hour": 30
-}
-```
-
-Vyšší hodnoty = menší riziko detekce, ale pomalejší nahrávání.
-
-### Rate limiting
-
-Automaticky se zpomalí po 10 produktech (30s pauza).
+`delay_min`/`delay_max` a `max_products_per_hour` v `config.json` řídí
+zdvořilostní tempo fallbacku. Neslouží k obcházení ochran Etsy; při
+narazení na ochranu fallback zastavte a použijte API nebo ruční postup.
 
 ### Logy
 
@@ -285,17 +338,16 @@ logs/
 2. Zkontrolujte `src/selectors.json`
 3. Použijte interaktivní režim
 
-### Detekce botů
+### Ochrana Etsy / captcha
 
-- Zvyšte `delay_min` a `delay_max`
-- Vypněte headless režim
-- Použijte existující profil prohlížeče
+- Nepřidávejte stealth, přepis user agenta ani napodobování člověka.
+- Fallback zastavte; použijte oficiální API nebo úkon proveďte ručně.
+- Captchu řešte jen ručně ve vlastním prohlížeči, automatizovaně ji neobcházejte.
 
 ### Přihlášení selže
 
-- Zkontrolujte přihlašovací údaje
-- Vypněte 2FA dočasně
-- Použijte `--user-data-dir` s vaším profilem
+- Zkontrolujte přihlašovací údaje v lokální konfiguraci (mimo git)
+- 2FA nevypínejte; přihlaste se ručně, nebo použijte API/OAuth cestu
 
 ### Captcha
 
@@ -329,7 +381,7 @@ python src/selector_recorder.py \
   --mode both
 
 # 3. Otestovat
-python src/uploader.py --mode single --product-id 1
+python -m src.uploader --mode single --product-id 1
 ```
 
 ---
@@ -338,8 +390,8 @@ python src/uploader.py --mode single --product-id 1
 
 ⚠️ **Důležité:**
 
-1. Tento nástroj může být v rozporu s podmínkami Etsy
-2. Etsy může pozastavit účet při podezřelé aktivitě
-3. Používejte s rozvahou a na vlastní riziko
-4. Doporučujeme nižší rychlosti nahrávání
-5. Pravidelně kontrolujte váš Etsy účet
+1. Hlavní cesta je oficiální Etsy API; Selenium je jen měřený fallback.
+2. Fallback nesmí používat stealth ani obcházet ochrany Etsy.
+3. Publikace vyžaduje licenční evidenci a schválení majitele; GUI aktivace i přímá API aktivace evidovaného listingu to vynucují publikační bránou, Selenium cesta mimo GUI bránu technicky neověřuje (viz Schvalovací brány a sazby).
+4. Tajemství patří jen do lokálních `.env` souborů, nikdy do gitu ani databáze.
+5. Manuální body a rizika eviduje `vyvoj.md` (klíče, živá ověření, selektory).

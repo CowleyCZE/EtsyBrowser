@@ -1,6 +1,6 @@
 # EtsyBrowser - TODO List
 
-**Poslední aktualizace:** 11. prosince 2026
+**Poslední aktualizace:** 12. prosince 2026 (úklid bodu 84 vyvoj.md, lokálně bez pushe)
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
 **Stav ověření:** automatické testy (`python -m pytest tests`) prošly (11. 12. 2026: 199/199 včetně testů V-1..V-11, S-7 náhledů ořezů a výběru velikostí — viz git historie), GUI startuje a jeho stránky vrací 200, Chrome se spouští z Pythonu (headless test s example.com). Ověřeno na živém Etsyu (6. 12. 2026, report `docs/cli_report_2026-12-06.md`): připojení k Etsy (automatická obnova tokenu) a vytvoření draftu 4633694877 přes API (8/8 obrázků, `listing_id` v `listing_data.json`). NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), zveřejnění (aktivace) draftu, Selenium upload na Etsy, editor šablon, migrace a ruční proklik nových GUI částí (hromadné akce, watchdog, synchronizace, diagnostika, náhledy ořezů).
 
@@ -26,9 +26,6 @@ Pozn.: zveřejnění (aktivace) draftu přes Etsy API není zatím otestováno p
   - Příznaky (6. 12. 2026, draft 4633694877): `Part1.zip` i `Part3.zip` prošly, `Part2.zip` selhal 3× na `TimeoutError('The write operation timed out')` i při opakovaném pokusu; ostatní soubory stejné velikosti prošly. `requests` timeout (5, 300) s zahrnuje i odesílání těla požadavku — pomalý upload ~20 MB může 300 s překročit.
   - OPRAVENO v `automation/etsy_api.py`: `FILE_UPLOAD_TIMEOUT` zvýšen na (10, 900) a čtecí/zápisovou složku lze přepsat proměnnou `ETSY_FILE_UPLOAD_TIMEOUT` (sekundy) — čteno při každém pokusu, takže stačí nastavit v `.env` a udělat `core.reload_env()`. Nové testy `tests/test_etsy_file_upload.py`. Ověřit opakovaným nahráním `Part2.zip` na draft (případně nastavit `ETSY_FILE_UPLOAD_TIMEOUT` výš).
 
-- [ ] **Dokončit nebo smazat draft 4633694877 na Etsy** - ZBÝVÁ NA UŽIVATELE #nová-chyba
-  - Na draftu z 6. 12. 2026 chybí `Part2.zip` (2/3 digitálních souborů); NEZVEŘEŇOVAT. V Etsy UI ho ručně dokončete (nahrát chybějící soubor) nebo smažte.
-
 ---
 
 ## P2 - GUI: FUNKCE (cíl: ovládat z jednoho místa vše, co aplikace umí)
@@ -45,7 +42,7 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 ## P3 - NÍZKÁ PRIORITA
 
 - [ ] **Sjednotit jazyk kódové báze** - mix CZ/EN v log zprávách, docstringách a README. Zvolit jednu konvenci (např. CZ pro logy a UI, EN pro docstrings).
-- [ ] **User-agent (OPRAVENO v `src/browser_utils.py`, neověřeno spuštěním; po reálném uploadu bod odstranit) nesedí s verzí prohlížeče** - UA se sestavuje ze skutečné hlavní verze Chrome (`build_user_agent`). Dodatečně opraveno: `selenium_stealth.stealth()` bez parametru `user_agent` UA znovu přepisoval původním (Linux) UA; nyní se UA předává i do `stealth()`. Ověřit: `driver.execute_script('return navigator.userAgent')` musí vrátit Chrome/<skutečná verze> s Windows NT a `navigator.platform` = Win32.
+- [ ] **User-agent (OPRAVENO v `src/browser_utils.py`, neověřeno spuštěním; po reálném uploadu bod odstranit) nesedí s verzí prohlížeče** - UA se sestavuje ze skutečné hlavní verze Chrome (`build_user_agent`). Pozn.: stealth chování bylo 12. 12. 2026 odstraněno (bod 60 vyvoj.md), UA se už nepřepisuje. Ověřit: `driver.execute_script('return navigator.userAgent')` musí vrátit Chrome/<skutečná verze> s Windows NT a `navigator.platform` = Win32.
 
 ---
 
@@ -59,11 +56,11 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 ## STATISTIKA
 
 - P0 (Kritické): 2
-- P1 (Důležité): 2
+- P1 (Důležité): 1
 - P2 (GUI): 4
 - P3 (Nízké): 2
 - P4 (Dlouhodobé): 2
-- **Celkem otevřeno: 12**
+- **Celkem otevřeno: 11**
 
 ---
 

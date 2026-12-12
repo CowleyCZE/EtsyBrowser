@@ -3,8 +3,14 @@
 Každé schválení a každá významná změna se zapisuje s důvodem:
 rozhodnutí v approvals, stopa v change_log. Kódová cesta k obchodní
 akci (výroba, publikace, změna ceny, mazání) má před akcí ověřit
-has_approval(); bez schválení majitele akci odmítne
-(docs/navrh-ridici-vrstvy.md, kapitola 3).
+dostupné schválení přes available_approval()/has_approval() a po
+provedení akce ho spotřebovat přes consume_approval(); bez platného
+schválení majitele akci odmítne (docs/navrh-ridici-vrstvy.md, kap. 3).
+
+Schválení majitele platí 30 dní od rozhodnutí (expires_at, migrace
+v7) a je jednorázové: spotřebování zapíše consumed_at a zároveň
+záznam do change_log s approval_id (historický mechanismus spotřeby
+přes change_log se respektuje dál, viz _CONSUMED_FIELDS).
 """
 
 from __future__ import annotations
@@ -12,6 +18,15 @@ from __future__ import annotations
 import sqlite3
 
 APPROVAL_TYPES = ("production", "publication", "price_change", "deletion")
+APPROVAL_TTL_DAYS = 30
+
+# Pole change_log, jejichž záznam s approval_id historicky znamenal
+# spotřebování schválení (před zavedením consumed_at v migraci v7).
+_CONSUMED_FIELDS = ("state", "price", "deleted", "status")
+
+
+def _approval_columns(conn: sqlite3.Connection) -> set[str]:
+    return {row[1] for row in conn.execute("PRAGMA table_info(approvals)")}
 
 
 def log_change(conn: sqlite3.Connection, *, actor: str, entity_type: str, entity_id: int,
@@ -49,9 +64,20 @@ def request_approval(conn: sqlite3.Connection, *, approval_type: str, entity_typ
 
 def decide_approval(conn: sqlite3.Connection, approval_id: int, *, decision: str,
                     decided_by: str = "owner", note: str | None = None) -> None:
-    """Rozhodne o čekajícím schválení (approved/rejected) a zapíše audit."""
+    """Rozhodne o čekajícím schválení (approved/rejected) a zapíše audit.
+
+    Rozhodnout smí jen majitel (decided_by='owner'); AI si vlastní
+    návrh schválit nemůže. Rozhodovací poznámka nepřepisuje poznámku
+    žádosti (může v ní být uložený návrh, např. JSON změny ceny) —
+    připojí se za ni a celá je i v auditním logu. Schválené rozhodnutí
+    dostane platnost APPROVAL_TTL_DAYS dní (expires_at).
+    """
     if decision not in ("approved", "rejected"):
         raise ValueError(f"Neplatné rozhodnutí: {decision}")
+    if decided_by != "owner":
+        raise PermissionError(
+            "O schválení smí rozhodnout jen majitel (decided_by='owner'), "
+            f"ne {decided_by!r}.")
     row = conn.execute(
         "SELECT approval_type, entity_type, entity_id, decision FROM approvals WHERE id = ?",
         (approval_id,)).fetchone()
@@ -59,21 +85,156 @@ def decide_approval(conn: sqlite3.Connection, approval_id: int, *, decision: str
         raise ValueError(f"Schválení {approval_id} neexistuje.")
     if row[3] != "pending":
         raise ValueError(f"Schválení {approval_id} už bylo rozhodnuto ({row[3]}).")
+    expires_sql = ""
+    params: list = [decision, decided_by, note, note, note]
+    if "expires_at" in _approval_columns(conn):
+        expires_sql = (", expires_at = CASE WHEN ? = 'approved' "
+                       "THEN datetime('now', ?) ELSE NULL END")
+        params += [decision, f"+{APPROVAL_TTL_DAYS} days"]
+    params.append(approval_id)
     conn.execute(
         "UPDATE approvals SET decision = ?, decided_by = ?, decided_at = datetime('now'), "
-        "note = COALESCE(?, note) WHERE id = ?",
-        (decision, decided_by, note, approval_id))
+        "note = CASE WHEN ? IS NULL THEN note "
+        "WHEN note IS NULL OR note = '' THEN ? "
+        "ELSE note || char(10) || 'Rozhodnutí majitele: ' || ? END"
+        f"{expires_sql} WHERE id = ?",
+        params)
     conn.commit()
     log_change(conn, actor=decided_by, entity_type=row[1], entity_id=row[2],
                field="approval_decision", old_value="pending", new_value=decision,
                reason=note or row[0], approval_id=approval_id)
 
 
+def _available_sql(conn: sqlite3.Connection) -> str:
+    """Podmínky platného, dosud nespotřebovaného schválení (alias a).
+
+    Platnost: expires_at v budoucnosti; u záznamů bez expires_at
+    (databáze před migrací v7) rozhoduje decided_at + TTL.
+    Spotřeba: consumed_at, nebo historický záznam v change_log.
+    """
+    columns = _approval_columns(conn)
+    expiry = (
+        "COALESCE(a.expires_at, datetime(a.decided_at, ?)) > datetime('now')"
+        if "expires_at" in columns
+        else "datetime(a.decided_at, ?) > datetime('now')")
+    consumed = ""
+    if "consumed_at" in columns:
+        consumed = "AND a.consumed_at IS NULL "
+    fields = ", ".join(f"'{field}'" for field in _CONSUMED_FIELDS)
+    return (
+        "a.decision = 'approved' AND a.decided_by = 'owner' "
+        f"AND a.decided_at IS NOT NULL AND {expiry} {consumed}"
+        "AND NOT EXISTS (SELECT 1 FROM change_log c "
+        f"WHERE c.approval_id = a.id AND c.field IN ({fields}))")
+
+
+def available_approval(conn: sqlite3.Connection, *, approval_type: str,
+                       entity_type: str, entity_id: int,
+                       approval_id: int | None = None) -> int | None:
+    """Id nejstaršího platného nespotřebovaného schválení, nebo None.
+
+    S approval_id ověří přesně toto schválení (typ, entita, platnost,
+    nespotřebovanost) — pro brány vázané na konkrétní návrh.
+    """
+    if approval_type not in APPROVAL_TYPES:
+        raise ValueError(f"Neznámý typ schválení: {approval_type}")
+    sql = ("SELECT a.id FROM approvals a WHERE a.approval_type = ? "
+           "AND a.entity_type = ? AND a.entity_id = ? AND "
+           + _available_sql(conn))
+    params: list = [approval_type, entity_type, entity_id,
+                    f"+{APPROVAL_TTL_DAYS} days"]
+    if approval_id is not None:
+        sql += " AND a.id = ?"
+        params.append(approval_id)
+    row = conn.execute(sql + " ORDER BY a.id LIMIT 1", params).fetchone()
+    return row[0] if row else None
+
+
 def has_approval(conn: sqlite3.Connection, *, approval_type: str, entity_type: str,
                  entity_id: int) -> bool:
-    """True, pokud pro entitu existuje schválená brána daného typu."""
+    """True, pokud existuje platné nespotřebované schválení majitele.
+
+    Expirované ani už spotřebované schválení se nepočítá — brána
+    vyžaduje nové rozhodnutí majitele.
+    """
+    return available_approval(
+        conn, approval_type=approval_type, entity_type=entity_type,
+        entity_id=entity_id) is not None
+
+
+def consume_approval(conn: sqlite3.Connection, approval_id: int, *,
+                     actor: str, entity_type: str, entity_id: int,
+                     field: str, old_value=None, new_value=None,
+                     reason: str | None = None) -> int:
+    """Spotřebuje schválení provedenou akcí a zapíše audit; vrátí id logu.
+
+    Atomicky (jedna transakce): ověří, že schválení je schválené
+    majitelem, neexpirované a nespotřebované, nastaví consumed_at
+    a zapíše change_log s approval_id. Opakované spotřebování,
+    expirované i cizí schválení odmítne PermissionError a nic nemění.
+    Volající provádí vlastní akci ve stejné transakci před/po volání
+    podle potřeby; zde se commitne jen spotřeba + audit.
+    """
+    columns = _approval_columns(conn)
     row = conn.execute(
-        "SELECT 1 FROM approvals WHERE approval_type = ? AND entity_type = ? "
-        "AND entity_id = ? AND decision = 'approved' LIMIT 1",
-        (approval_type, entity_type, entity_id)).fetchone()
-    return row is not None
+        "SELECT approval_type, entity_type, entity_id FROM approvals WHERE id = ?",
+        (approval_id,)).fetchone()
+    if row is None:
+        raise PermissionError(f"Schválení {approval_id} neexistuje.")
+    if row[1] != entity_type or row[2] != entity_id:
+        raise PermissionError(
+            f"Schválení {approval_id} patří entitě {row[1]}:{row[2]}, "
+            f"ne {entity_type}:{entity_id}.")
+    if available_approval(conn, approval_type=row[0], entity_type=entity_type,
+                          entity_id=entity_id,
+                          approval_id=approval_id) is None:
+        raise PermissionError(
+            f"Schválení {approval_id} není platné (rozhodnutí, expirace "
+            "nebo už bylo spotřebováno); je potřeba nové schválení majitele.")
+    with conn:
+        if "consumed_at" in columns:
+            cursor = conn.execute(
+                "UPDATE approvals SET consumed_at = datetime('now') "
+                "WHERE id = ? AND consumed_at IS NULL", (approval_id,))
+            if cursor.rowcount != 1:
+                raise PermissionError(
+                    f"Schválení {approval_id} už bylo spotřebováno.")
+        cursor = conn.execute(
+            "INSERT INTO change_log (actor, entity_type, entity_id, field, "
+            "old_value, new_value, reason, approval_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (actor, entity_type, entity_id, field,
+             None if old_value is None else str(old_value),
+             None if new_value is None else str(new_value),
+             reason, approval_id))
+        return cursor.lastrowid
+
+
+def invalidate_approvals(conn: sqlite3.Connection, *, approval_type: str,
+                         entity_type: str, entity_id: int,
+                         reason: str) -> int:
+    """Zneplatní platná nespotřebovaná schválení (podklad se změnil).
+
+    Nastaví expires_at na nyní a zapíše audit; rozhodnutí majitele
+    se nepřepisuje. Vrací počet zneplatněných schválení. Databáze
+    před migrací v7 (bez expires_at) vrací 0 — po migraci se
+    zneplatnění uplatní.
+    """
+    if "expires_at" not in _approval_columns(conn):
+        return 0
+    rows = conn.execute(
+        "SELECT a.id FROM approvals a WHERE a.approval_type = ? "
+        "AND a.entity_type = ? AND a.entity_id = ? AND "
+        + _available_sql(conn),
+        (approval_type, entity_type, entity_id,
+         f"+{APPROVAL_TTL_DAYS} days")).fetchall()
+    for row in rows:
+        conn.execute(
+            "UPDATE approvals SET expires_at = datetime('now') WHERE id = ?",
+            (row[0],))
+        conn.commit()
+        log_change(conn, actor="system", entity_type=entity_type,
+                   entity_id=entity_id, field="approval_invalidated",
+                   old_value=approval_type, reason=reason,
+                   approval_id=row[0])
+    return len(rows)

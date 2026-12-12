@@ -8,6 +8,7 @@ Postup včetně záloh do cloudu: docs/zalohovani-databaze.md.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -15,10 +16,26 @@ from pathlib import Path
 from manager import db
 
 
-def backup_database(db_path: str | Path = db.DEFAULT_DB_PATH,
+def manager_db_path() -> Path:
+    """Jediné místo pro cestu k databázi řídicí vrstvy.
+
+    Výchozí je ``db.DEFAULT_DB_PATH``; proměnná prostředí
+    ``MANAGER_DB_PATH`` ji přepíše. Používají ji dotazy pro GUI
+    (manager.queries), monitoring, zálohy i cloud export, aby všechny
+    části pracovaly se stejnou databází.
+    """
+    override = os.environ.get("MANAGER_DB_PATH", "").strip()
+    return Path(override) if override else db.DEFAULT_DB_PATH
+
+
+def backup_database(db_path: str | Path | None = None,
                     backup_dir: str | Path | None = None) -> Path:
-    """Vytvoří zálohu databáze a vrátí cestu k ní."""
-    source = Path(db_path)
+    """Vytvoří zálohu databáze a vrátí cestu k ní.
+
+    Bez ``db_path`` zálohuje databázi z ``manager_db_path()``
+    (tedy i cestu z ``MANAGER_DB_PATH``).
+    """
+    source = Path(db_path) if db_path else manager_db_path()
     if not source.is_file():
         raise FileNotFoundError(f"Databáze neexistuje: {source}")
     target_dir = Path(backup_dir) if backup_dir else source.parent / "backups"
@@ -64,17 +81,19 @@ def verify_database(db_path: str | Path) -> dict:
 
 
 def restore_database(backup_path: str | Path,
-                     db_path: str | Path = db.DEFAULT_DB_PATH) -> dict:
+                     db_path: str | Path | None = None) -> dict:
     """Obnoví databázi ze zálohy; aktuální databázi předem zálohuje.
 
-    Vrací cestu k bezpečnostní záloze původní databáze (nebo None) a
-    výsledek ověření obnovené databáze.
+    Bez ``db_path`` obnovuje do databáze z ``manager_db_path()``
+    (tedy i do cesty z ``MANAGER_DB_PATH``). Vrací cestu
+    k bezpečnostní záloze původní databáze (nebo None) a výsledek
+    ověření obnovené databáze.
     """
     backup = Path(backup_path)
     check = verify_database(backup)
     if check["integrity"] != "ok":
         raise ValueError(f"Záloha {backup} neprošla kontrolou integrity: {check['integrity']}")
-    target = Path(db_path)
+    target = Path(db_path) if db_path else manager_db_path()
     safety_backup = None
     if target.is_file():
         safety_backup = backup_database(target)

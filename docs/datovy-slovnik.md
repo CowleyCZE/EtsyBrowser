@@ -1,0 +1,517 @@
+# Datový slovník řídicí vrstvy (bod 72)
+Stav k 12. 12. 2026, lokálně bez pushe. Slovník je generován proti skutečnému schématu v `manager/db.py` (migrace v1–v7); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
+## Typy informací
+| `info_type` | Význam | Pravidlo |
+|---|---|---|
+| `measured` | naměřený údaj | musí mít zdroj a datum měření |
+| `observation` | pozorování | uvést zdroj a datum pozorování |
+| `calculation` | výpočet | uvést vstupy/předpoklady |
+| `estimate` | odhad | nesmí se prezentovat jako měření |
+| `hypothesis` | hypotéza | bez podkladů je doporučení vždy hypotéza |
+| `unknown` | neznámé | chybějící data se nevymýšlejí; skóre může být `NULL` |
+Recenze konkurence nejsou prodeje a interní prodeje/konverze konkurence nejsou známé. Tržní cena z pozorování a interní doporučená cena z nákladů/marže se vedou odděleně.
+## Tabulky (30)
+### `ai_recommendations`
+Zdroj plnění: AI doporučení s podklady, předpoklady a jistotou.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `entity_type` | TEXT | ne | — |
+| `entity_id` | INTEGER | ne | — |
+| `area` | TEXT | ne | — |
+| `recommendation` | TEXT | ano | — |
+| `evidence` | TEXT | ne | — |
+| `assumptions` | TEXT | ne | — |
+| `confidence` | REAL | ne | — |
+| `info_type` | TEXT | ano | výchozí 'hypothesis'; typ informace, viz výše |
+| `approval_status` | TEXT | ano | výchozí 'pending' |
+| `outcome` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `approvals`
+Zdroj plnění: žádosti a rozhodnutí schvalovacích bran (`manager.audit`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `approval_type` | TEXT | ano | — |
+| `entity_type` | TEXT | ano | — |
+| `entity_id` | INTEGER | ano | — |
+| `requested_by` | TEXT | ne | — |
+| `decided_by` | TEXT | ne | — |
+| `decision` | TEXT | ano | výchozí 'pending' |
+| `decided_at` | TEXT | ne | — |
+| `note` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `expires_at` | TEXT | ne | platnost schválení (rozhodnutí + 30 dní, v7) |
+| `consumed_at` | TEXT | ne | spotřebování provedenou akcí (v7) |
+
+### `campaigns`
+Zdroj plnění: marketingové kampaně (`manager.planning.create_campaign`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `product_id` | INTEGER | ne | → products.id |
+| `platform` | TEXT | ano | — |
+| `name` | TEXT | ne | — |
+| `country` | TEXT | ne | — |
+| `starts_at` | TEXT | ne | — |
+| `ends_at` | TEXT | ne | — |
+| `budget` | REAL | ne | — |
+| `url` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+| `listing_id` | INTEGER | ne | → listings.id |
+
+### `change_log`
+Zdroj plnění: audit významných změn (`manager.audit.log_change`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `actor` | TEXT | ne | — |
+| `entity_type` | TEXT | ano | — |
+| `entity_id` | INTEGER | ano | — |
+| `field` | TEXT | ne | — |
+| `old_value` | TEXT | ne | — |
+| `new_value` | TEXT | ne | — |
+| `reason` | TEXT | ne | — |
+| `approval_id` | INTEGER | ne | → approvals.id |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+
+### `checklist_items`
+Zdroj plnění: položky výrobních checklistů s evidencí splnění.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `checklist_id` | INTEGER | ano | → production_checklists.id |
+| `item_key` | TEXT | ano | — |
+| `label` | TEXT | ano | — |
+| `required` | INTEGER | ano | výchozí 1 |
+| `done` | INTEGER | ano | výchozí 0 |
+| `evidence` | TEXT | ne | — |
+| `checked_by` | TEXT | ne | — |
+| `checked_at` | TEXT | ne | — |
+
+### `competitor_listings`
+Zdroj plnění: pozorování listingů konkurence ze snapshotů; recenze nejsou prodeje.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `competitor_id` | INTEGER | ne | → competitors.id |
+| `niche_id` | INTEGER | ne | → niches.id |
+| `url` | TEXT | ne | — |
+| `title` | TEXT | ne | — |
+| `price` | REAL | ne | — |
+| `currency` | TEXT | ne | — |
+| `reviews_count` | INTEGER | ne | — |
+| `tags` | TEXT | ne | — |
+| `snapshot_at` | TEXT | ano | — |
+| `source` | TEXT | ne | — |
+| `info_type` | TEXT | ano | výchozí 'observation'; typ informace, viz výše |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+
+### `competitors`
+Zdroj plnění: import snapshotů konkurence (`import_competitor_snapshots`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `shop_name` | TEXT | ano | — |
+| `url` | TEXT | ne | — |
+| `country` | TEXT | ne | — |
+| `notes` | TEXT | ne | — |
+| `checked_at` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `content_items`
+Zdroj plnění: plán obsahu a měřené výsledky (`plan_content`, `record_content_results`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `campaign_id` | INTEGER | ne | → campaigns.id |
+| `content_type` | TEXT | ne | — |
+| `file_path` | TEXT | ne | — |
+| `text` | TEXT | ne | — |
+| `planned_at` | TEXT | ne | — |
+| `published_at` | TEXT | ne | — |
+| `results` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+| `listing_id` | INTEGER | ne | → listings.id |
+| `channel` | TEXT | ne | — |
+| `status` | TEXT | ano | výchozí 'planned' |
+| `clicks` | INTEGER | ne | — |
+| `visits` | INTEGER | ne | — |
+| `favorites` | INTEGER | ne | — |
+| `orders_count` | INTEGER | ne | — |
+| `results_source` | TEXT | ne | — |
+| `measured_at` | TEXT | ne | — |
+
+### `experiments`
+Zdroj plnění: experimenty s hypotézou, baseline a závěrem (`manager.planning`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `listing_id` | INTEGER | ne | → listings.id |
+| `hypothesis` | TEXT | ano | — |
+| `change_description` | TEXT | ne | — |
+| `starts_at` | TEXT | ne | — |
+| `ends_at` | TEXT | ne | — |
+| `metrics_before` | TEXT | ne | — |
+| `metrics_after` | TEXT | ne | — |
+| `conclusion` | TEXT | ne | — |
+| `decision` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+| `status` | TEXT | ano | výchozí 'planned' |
+
+### `fee_rates`
+Zdroj plnění: potvrzené sazby poplatků se zdrojem; CZ seed `seed_confirmed_fee_rates_cz`.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `fee_type` | TEXT | ano | — |
+| `country` | TEXT | ne | — |
+| `rate_percent` | REAL | ne | — |
+| `fixed_amount` | REAL | ne | — |
+| `currency` | TEXT | ano | výchozí 'EUR' |
+| `valid_from` | TEXT | ano | — |
+| `valid_to` | TEXT | ne | — |
+| `source` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+
+### `jobs`
+Zdroj plnění: úlohy řídicí vrstvy (výroba apod.).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `product_id` | INTEGER | ne | → products.id |
+| `idea_id` | INTEGER | ne | → product_ideas.id |
+| `job_type` | TEXT | ano | — |
+| `status` | TEXT | ano | výchozí 'pending' |
+| `started_at` | TEXT | ne | — |
+| `finished_at` | TEXT | ne | — |
+| `result` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `keywords`
+Zdroj plnění: evidence klíčových slov (`add_keyword`); měření jen se zdrojem a datem.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `niche_id` | INTEGER | ne | → niches.id |
+| `term` | TEXT | ano | — |
+| `language` | TEXT | ne | — |
+| `country` | TEXT | ne | — |
+| `category` | TEXT | ne | — |
+| `search_volume` | REAL | ne | — |
+| `competition` | REAL | ne | — |
+| `source` | TEXT | ne | — |
+| `period` | TEXT | ne | — |
+| `measured_at` | TEXT | ne | — |
+| `info_type` | TEXT | ano | výchozí 'unknown'; typ informace, viz výše |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `licenses_assets`
+Zdroj plnění: licenční evidence (`manager.product_types.add_license_evidence`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `product_id` | INTEGER | ano | → products.id |
+| `source` | TEXT | ne | — |
+| `author` | TEXT | ne | — |
+| `license` | TEXT | ne | — |
+| `proof_path` | TEXT | ne | — |
+| `allowed_use` | TEXT | ne | — |
+| `restrictions` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `listing_localizations`
+Zdroj plnění: lokalizace listingů s lidskou kontrolou.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `listing_id` | INTEGER | ano | → listings.id |
+| `language` | TEXT | ano | — |
+| `title` | TEXT | ne | — |
+| `description` | TEXT | ne | — |
+| `tags` | TEXT | ne | — |
+| `status` | TEXT | ano | výchozí 'draft' |
+| `demand_evidence` | TEXT | ne | — |
+| `economics_note` | TEXT | ne | — |
+| `reviewed_by` | TEXT | ne | — |
+| `reviewed_at` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `listing_versions`
+Zdroj plnění: historie verzí listingů a návrat na verzi.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `listing_id` | INTEGER | ano | → listings.id |
+| `version` | INTEGER | ano | — |
+| `title` | TEXT | ne | — |
+| `description` | TEXT | ne | — |
+| `tags` | TEXT | ne | — |
+| `price` | REAL | ne | — |
+| `currency` | TEXT | ne | — |
+| `language` | TEXT | ne | — |
+| `change_reason` | TEXT | ne | — |
+| `created_by` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+
+### `listings`
+Zdroj plnění: import `listing_data.json`, synchronizace/API evidence, lokální změny přes brány.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `product_id` | INTEGER | ano | → products.id |
+| `etsy_listing_id` | INTEGER | ne | — |
+| `url` | TEXT | ne | — |
+| `title` | TEXT | ne | — |
+| `description` | TEXT | ne | — |
+| `tags` | TEXT | ne | — |
+| `language` | TEXT | ne | — |
+| `price` | REAL | ne | — |
+| `currency` | TEXT | ne | — |
+| `state` | TEXT | ano | výchozí 'draft' |
+| `published_at` | TEXT | ne | — |
+| `version` | INTEGER | ano | výchozí 1 |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `niches`
+Zdroj plnění: ruční/API evidence mikro-nik (`manager.opportunities.add_niche`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `name` | TEXT | ano | — |
+| `description` | TEXT | ne | — |
+| `country` | TEXT | ne | — |
+| `language` | TEXT | ne | — |
+| `category` | TEXT | ne | — |
+| `status` | TEXT | ano | výchozí 'active' |
+| `score` | REAL | ne | — |
+| `review_date` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `order_items`
+Zdroj plnění: položky importovaných objednávek.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `order_id` | INTEGER | ano | → orders.id |
+| `listing_id` | INTEGER | ne | → listings.id |
+| `quantity` | INTEGER | ano | výchozí 1 |
+| `unit_price` | REAL | ne | — |
+| `discount` | REAL | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `title` | TEXT | ne | — |
+| `external_key` | TEXT | ne | — |
+
+### `orders`
+Zdroj plnění: import objednávek z exportu/API dat (`manager.analytics.import_orders[_csv]`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `etsy_receipt_id` | INTEGER | ne | — |
+| `order_date` | TEXT | ne | — |
+| `currency` | TEXT | ne | — |
+| `gross_amount` | REAL | ne | — |
+| `discounts` | REAL | ne | — |
+| `fees` | REAL | ne | — |
+| `refunds` | REAL | ne | — |
+| `net_income` | REAL | ne | — |
+| `import_source` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `prices_costs`
+Zdroj plnění: evidence nákladů (`manager.pricing.add_cost`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `product_id` | INTEGER | ne | → products.id |
+| `listing_id` | INTEGER | ne | → listings.id |
+| `cost_type` | TEXT | ano | — |
+| `amount` | REAL | ano | — |
+| `currency` | TEXT | ano | výchozí 'EUR' |
+| `cost_date` | TEXT | ne | — |
+| `source` | TEXT | ne | — |
+| `is_recurring` | INTEGER | ano | výchozí 0 |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `recurrence_period` | TEXT | ne | — |
+| `note` | TEXT | ne | — |
+
+### `product_files`
+Zdroj plnění: sken souborů produktových složek (`import_product_files`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `product_id` | INTEGER | ano | → products.id |
+| `file_name` | TEXT | ano | — |
+| `file_type` | TEXT | ne | — |
+| `path` | TEXT | ano | — |
+| `size_bytes` | INTEGER | ne | — |
+| `version` | TEXT | ne | — |
+| `quality_check` | TEXT | ne | — |
+| `is_final` | INTEGER | ano | výchozí 0 |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `product_ideas`
+Zdroj plnění: fronta příležitostí a skórování (`create_idea`, `score_idea`, seed testovacích produktů).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `niche_id` | INTEGER | ne | → niches.id |
+| `title` | TEXT | ano | — |
+| `customer` | TEXT | ne | — |
+| `problem` | TEXT | ne | — |
+| `solution` | TEXT | ne | — |
+| `package_contents` | TEXT | ne | — |
+| `score_total` | REAL | ne | — |
+| `score_demand` | REAL | ne | — |
+| `score_competition` | REAL | ne | — |
+| `score_profit` | REAL | ne | — |
+| `score_trend` | REAL | ne | — |
+| `score_differentiation` | REAL | ne | — |
+| `score_effort` | REAL | ne | — |
+| `effort_estimate` | TEXT | ne | — |
+| `risks` | TEXT | ne | — |
+| `status` | TEXT | ano | výchozí 'idea' |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+| `score_evidence` | TEXT | ne | — |
+| `score_unknown` | TEXT | ne | — |
+
+### `production_checklists`
+Zdroj plnění: checklisty nových typů produktů (`manager.product_types`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `product_id` | INTEGER | ano | → products.id |
+| `product_type` | TEXT | ano | — |
+| `status` | TEXT | ano | výchozí 'in_progress' |
+| `access_url` | TEXT | ne | — |
+| `access_ok` | INTEGER | ne | — |
+| `access_checked_at` | TEXT | ne | — |
+| `access_note` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `products`
+Zdroj plnění: import složek skladu podle SKU (`import_products`) / evidence produktu.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `sku` | TEXT | ano | — |
+| `product_folder_path` | TEXT | ne | — |
+| `idea_id` | INTEGER | ne | → product_ideas.id |
+| `name` | TEXT | ne | — |
+| `product_type` | TEXT | ne | — |
+| `version` | TEXT | ne | — |
+| `language` | TEXT | ne | — |
+| `target_customer` | TEXT | ne | — |
+| `production_status` | TEXT | ano | výchozí 'idea' |
+| `completed_at` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `research_runs`
+Zdroj plnění: import uložených výzkumů (`import_research_runs`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `niche_id` | INTEGER | ne | → niches.id |
+| `query` | TEXT | ne | — |
+| `parameters` | TEXT | ne | — |
+| `result_file_path` | TEXT | ne | — |
+| `source` | TEXT | ne | — |
+| `run_at` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+
+### `schema_migrations`
+Zdroj plnění: verzované migrace schématu (`manager.db.migrate`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `version` | INTEGER | ano | primární klíč |
+| `applied_at` | TEXT | ano | výchozí datetime('now') |
+
+### `seasonal_events`
+Zdroj plnění: sezónní kalendář (`seed_seasonal_events`, `add_seasonal_event`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `name` | TEXT | ano | — |
+| `country` | TEXT | ano | — |
+| `event_date` | TEXT | ano | — |
+| `category` | TEXT | ne | — |
+| `lead_days_production` | INTEGER | ano | výchozí 45 |
+| `lead_days_publish` | INTEGER | ano | výchozí 30 |
+| `source` | TEXT | ne | — |
+| `info_type` | TEXT | ano | výchozí 'observation'; typ informace, viz výše |
+| `notes` | TEXT | ne | — |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+
+### `sources_observations`
+Zdroj plnění: zdroje a pozorování s metodikou a spolehlivostí.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `entity_type` | TEXT | ne | — |
+| `entity_id` | INTEGER | ne | — |
+| `source` | TEXT | ne | — |
+| `url` | TEXT | ne | — |
+| `data_type` | TEXT | ne | — |
+| `value` | TEXT | ne | — |
+| `observed_at` | TEXT | ne | — |
+| `methodology` | TEXT | ne | — |
+| `reliability` | TEXT | ne | — |
+| `info_type` | TEXT | ano | výchozí 'observation'; typ informace, viz výše |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+
+### `tasks`
+Zdroj plnění: úlohy řídicí vrstvy (např. úloha výroby po schválení).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `product_id` | INTEGER | ne | → products.id |
+| `title` | TEXT | ano | — |
+| `description` | TEXT | ne | — |
+| `owner` | TEXT | ne | — |
+| `due_at` | TEXT | ne | — |
+| `priority` | TEXT | ano | výchozí 'P2' |
+| `status` | TEXT | ano | výchozí 'open' |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `traffic_analytics`
+Zdroj plnění: import návštěvnosti z exportu (`import_traffic[_csv]`).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `listing_id` | INTEGER | ne | → listings.id |
+| `period_start` | TEXT | ano | — |
+| `period_end` | TEXT | ano | — |
+| `visits` | INTEGER | ne | — |
+| `views` | INTEGER | ne | — |
+| `favorites` | INTEGER | ne | — |
+| `conversion_rate` | REAL | ne | — |
+| `traffic_source` | TEXT | ano | výchozí '' |
+| `source` | TEXT | ne | — |
+| `imported_at` | TEXT | ano | výchozí datetime('now') |
+
+## Klíčové vazby a jedinečnost
+- `products.sku` je jedinečné; produkt váže složku skladu, nápad, soubory, licence a listingy.
+- `listings.etsy_listing_id` je jedinečné (prevence duplicitních draftů), listing patří produktu.
+- `product_files` je jedinečné podle `(product_id, path)`; `research_runs` podle `(result_file_path, run_at)`.
+- `traffic_analytics` je jedinečné podle listingu, období, zdroje a zdroje návštěvnosti; `order_items.external_key` je jedinečný, je-li vyplněn.
+- `approvals` povoluje jen typy `production`, `publication`, `price_change`, `deletion` a rozhodnutí `pending`/`approved`/`rejected`; schválení platí 30 dní (`expires_at`) a je jednorázové (`consumed_at`).
+- Migrace v7 přidává CHECK constrainty (nezáporné ceny/skóre/metriky, rozsahy skóre a jistoty, `valid_to >= valid_from`, období) a unikátní indexy identity klíčových slov, nik, příležitostí, sazeb, návštěvnosti (včetně NULL listingu), výzkumů a snapshotů konkurence.
+- Checklist je jedinečný podle `(product_id, product_type)`, lokalizace podle `(listing_id, language)`, verze listingu podle `(listing_id, version)`, sezónní událost podle `(name, country, event_date)`.

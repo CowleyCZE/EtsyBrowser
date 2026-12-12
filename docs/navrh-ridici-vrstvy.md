@@ -86,6 +86,17 @@ Nápad → Ve výzkumu → Schváleno → Ve výrobě → Kontrola kvality → P
 - Každé AI doporučení uvádí důvod, podklady, datum dat, míru jistoty a označení typu informace; ukládá se do `ai_recommendations`.
 - AI nezaměňuje počet recenzí za počet prodejů a netvrdí, že zná interní prodeje či konverzi konkurence.
 - Žádná obchodní akce bez brány: kódová cesta k publikaci, změně ceny a mazání musí ověřit existující schválení, jinak akci odmítne.
+  Stav implementace (12. 12. 2026, vylepšení 1–3): brány vynucují
+  funkce `manager/`, GUI (aktivace přes `assert_can_publish`
+  s mapováním složky na listing v DB, mazání evidovaného produktu
+  přes schválení deletion, schvalovací akce na `/manager/approvals`)
+  i přímé API cesty v `automation/etsy_api.py` (aktivace, mazání
+  draftu, změna ceny, draft evidovaného produktu; neevidovaná
+  položka s varováním, nečitelná databáze blokuje). Schválení platí
+  30 dní a je jednorázové. Selenium uploader s
+  `publish_listings: true` mimo GUI bránu technicky neověřuje; tento
+  návrh tedy není zárukou pro všechny cesty a takové použití bez
+  potvrzení majitele zakazují pravidla projektu.
 
 ## 4. Bezpečnostní model (bod 12)
 

@@ -19,7 +19,7 @@ import json
 import sqlite3
 import statistics
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
 
 from manager import audit
 from manager.opportunities import add_ai_recommendation
@@ -52,6 +52,58 @@ def _money(value: Decimal) -> float:
     return float(value.quantize(_CENT, rounding=ROUND_HALF_UP))
 
 
+def _finite_dec(value, label: str) -> Decimal:
+    """Číslo jako Decimal; NaN/Inf/nečíslo odmítne českou chybou."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{label} musí být konečné číslo, ne {value!r}.")
+    try:
+        number = _dec(value)
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError(
+            f"{label} musí být konečné číslo, ne {value!r}.") from None
+    if not number.is_finite():
+        raise ValueError(f"{label} musí být konečné číslo, ne {value!r}.")
+    return number
+
+
+def _nonnegative_dec(value, label: str) -> Decimal:
+    number = _finite_dec(value, label)
+    if number < 0:
+        raise ValueError(f"{label}: hodnota nesmí být záporná, ne {value!r}.")
+    return number
+
+
+def _validate_fx_rates(fx_rates: dict | None) -> dict[str, Decimal]:
+    """Kurzy normalizované na velká písmena měny; každý musí být > 0."""
+    if fx_rates is None:
+        return {}
+    if not isinstance(fx_rates, dict):
+        raise TypeError("fx_rates musí být slovník {měna: kurz}.")
+    validated = {}
+    for currency, rate in fx_rates.items():
+        code = str(currency or "").strip().upper()
+        if not code:
+            raise ValueError("fx_rates obsahuje prázdný kód měny.")
+        value = _finite_dec(rate, f"Kurz {code}")
+        if value <= 0:
+            raise ValueError(f"Kurz {code} musí být kladný (> 0), ne {rate!r}.")
+        validated[code] = value
+    return validated
+
+
+def _parse_iso_date(value, label: str) -> date:
+    text = str(value or "").strip()
+    try:
+        parsed = date.fromisoformat(text)
+    except ValueError:
+        raise ValueError(
+            f"{label} musí být datum ve formátu YYYY-MM-DD, ne {value!r}.") from None
+    if parsed.isoformat() != text:
+        raise ValueError(
+            f"{label} musí být datum ve formátu YYYY-MM-DD, ne {value!r}.")
+    return parsed
+
+
 # --- Bod 38: sazby a kalkulace ----------------------------------------------
 
 def add_fee_rate(conn: sqlite3.Connection, *, fee_type: str, country: str,
@@ -67,17 +119,33 @@ def add_fee_rate(conn: sqlite3.Connection, *, fee_type: str, country: str,
         raise ValueError("Sazba bez zdroje se nezapisuje (bod 37).")
     if not str(valid_from or "").strip():
         raise ValueError("Datum účinnosti sazby je povinné (bod 37).")
+    if not str(currency or "").strip():
+        raise ValueError("Měna sazby je povinná.")
     if rate_percent is None and fixed_amount is None:
         raise ValueError("Sazba musí mít procento, pevnou částku, nebo obojí "
                          "(i nulu je třeba zapsat výslovně).")
-    for value in (rate_percent, fixed_amount):
-        if value is not None and value < 0:
-            raise ValueError("Sazba nesmí být záporná.")
+    if rate_percent is not None:
+        rate = _finite_dec(rate_percent, "Procentní sazba")
+        if not 0 <= rate <= 100:
+            raise ValueError(
+                f"Procentní sazba musí být 0–100 %, ne {rate_percent!r}.")
+        rate_percent = float(rate)
+    if fixed_amount is not None:
+        fixed_amount = float(_nonnegative_dec(fixed_amount, "Pevná částka sazby"))
+    valid_from_date = _parse_iso_date(valid_from, "Datum účinnosti sazby (valid_from)")
+    if valid_to is not None:
+        valid_to_date = _parse_iso_date(valid_to, "Konec platnosti sazby (valid_to)")
+        if valid_to_date < valid_from_date:
+            raise ValueError(
+                "Konec platnosti sazby (valid_to) nesmí být před datem "
+                "účinnosti (valid_from).")
+        valid_to = valid_to_date.isoformat()
     cursor = conn.execute(
         "INSERT INTO fee_rates (fee_type, country, rate_percent, fixed_amount, "
         "currency, valid_from, valid_to, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (fee_type, country.strip().upper(), rate_percent, fixed_amount,
-         currency.strip().upper(), valid_from, valid_to, source.strip()))
+         currency.strip().upper(), valid_from_date.isoformat(), valid_to,
+         source.strip()))
     conn.commit()
     return cursor.lastrowid
 
@@ -125,10 +193,33 @@ def seed_confirmed_fee_rates_cz(conn: sqlite3.Connection) -> dict:
     return report
 
 
+def _validate_stored_rate(rate: dict) -> None:
+    """Sazba z DB (i zapsaná mimo add_fee_rate) musí být použitelná."""
+    label = f"Uložená sazba {rate.get('fee_type')}"
+    if rate.get("rate_percent") is None and rate.get("fixed_amount") is None:
+        raise ValueError(f"{label} nemá procento ani pevnou částku.")
+    if rate.get("rate_percent") is not None:
+        percent = _finite_dec(rate["rate_percent"], f"{label} (procento)")
+        if not 0 <= percent <= 100:
+            raise ValueError(f"{label} musí být 0–100 %, ne {rate['rate_percent']!r}.")
+    if rate.get("fixed_amount") is not None:
+        _nonnegative_dec(rate["fixed_amount"], f"{label} (pevná částka)")
+    valid_from = _parse_iso_date(rate.get("valid_from"), f"{label} (valid_from)")
+    if rate.get("valid_to") is not None:
+        valid_to = _parse_iso_date(rate["valid_to"], f"{label} (valid_to)")
+        if valid_to < valid_from:
+            raise ValueError(f"{label} má valid_to před valid_from.")
+
+
 def get_fee_rates(conn: sqlite3.Connection, *, country: str,
                   currency: str = "EUR", on_date: str | None = None) -> dict:
     """Aktuálně platné sazby pro zemi/měnu; chybějící vyvolá chybu."""
-    on_date = on_date or date.today().isoformat()
+    if not str(country or "").strip():
+        raise ValueError("Země platebního účtu je povinná (bod 37).")
+    if not str(currency or "").strip():
+        raise ValueError("Měna je povinná.")
+    on_date = _parse_iso_date(on_date, "Datum kalkulace").isoformat() \
+        if on_date else date.today().isoformat()
     rates = {}
     missing = []
     for fee_type in FEE_TYPES:
@@ -143,31 +234,48 @@ def get_fee_rates(conn: sqlite3.Connection, *, country: str,
             missing.append(fee_type)
         else:
             rates[fee_type] = dict(row)
+            _validate_stored_rate(rates[fee_type])
     if missing:
         raise MissingFeeRateError(missing, country.strip().upper(),
                                   currency.strip().upper())
     return rates
 
 
+def _fixed_amount_in_currency(rate: dict, currency: str = "EUR",
+                              fx_rates: dict | None = None) -> Decimal:
+    """Pevná částka sazby přepočtená do měny ceny (bez zaokrouhlení).
+
+    Pevná částka v jiné měně (listing 0,20 USD) se přepočte jen
+    kurzem dodaným volajícím; kurz se nikdy nevymýšlí a musí být > 0.
+    """
+    if rate.get("fixed_amount") is None:
+        return Decimal(0)
+    fixed = _nonnegative_dec(rate["fixed_amount"],
+                             f"Pevná částka sazby {rate.get('fee_type')}")
+    rate_currency = str(rate.get("currency") or currency).strip().upper()
+    if rate_currency != currency.strip().upper():
+        fx = _validate_fx_rates(fx_rates).get(rate_currency)
+        if fx is None:
+            raise MissingFeeRateError(
+                [f"{rate['fee_type']} (chybí kurz {rate_currency}->"
+                 f"{currency.strip().upper()})"], rate.get("country") or "?",
+                currency.strip().upper())
+        fixed *= fx
+    return fixed
+
+
 def _fee_amount(rate: dict, base: Decimal, currency: str = "EUR",
                 fx_rates: dict | None = None) -> Decimal:
     amount = Decimal("0")
     if rate["rate_percent"] is not None:
-        amount += base * _dec(rate["rate_percent"]) / Decimal("100")
-    if rate["fixed_amount"] is not None:
-        fixed = _dec(rate["fixed_amount"])
-        rate_currency = (rate.get("currency") or currency).upper()
-        if rate_currency != currency.upper():
-            # Pevná částka v jiné měně (listing 0,20 USD) se přepočte
-            # jen kurzem dodaným volajícím; kurz se nikdy nevymýšlí.
-            fx = (fx_rates or {}).get(rate_currency)
-            if fx is None:
-                raise MissingFeeRateError(
-                    [f"{rate['fee_type']} (chybí kurz {rate_currency}->"
-                     f"{currency.upper()})"], rate.get("country") or "?",
-                    currency.upper())
-            fixed *= _dec(fx)
-        amount += fixed
+        percent = _finite_dec(rate["rate_percent"],
+                              f"Procentní sazba {rate.get('fee_type')}")
+        if not 0 <= percent <= 100:
+            raise ValueError(
+                f"Procentní sazba {rate.get('fee_type')} musí být 0–100 %, "
+                f"ne {rate['rate_percent']!r}.")
+        amount += base * percent / Decimal("100")
+    amount += _fixed_amount_in_currency(rate, currency, fx_rates)
     return amount.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
@@ -183,14 +291,17 @@ def calculate(conn: sqlite3.Connection, *, price: float, country: str,
     zaokrouhluje na centy (HALF_UP). Bez potvrzených sazeb
     (bod 37) vyvolá MissingFeeRateError.
     """
-    if price < 0 or shipping < 0 or costs < 0:
-        raise ValueError("Cena, doprava ani náklady nesmí být záporné.")
-    if not 0 <= discount_percent < 100:
+    price_dec = _nonnegative_dec(price, "Cena")
+    shipping_dec = _nonnegative_dec(shipping, "Doprava")
+    costs_dec = _nonnegative_dec(costs, "Náklady")
+    discount_dec = _finite_dec(discount_percent, "Sleva")
+    if not 0 <= discount_dec < 100:
         raise ValueError("Sleva musí být 0 až <100 %.")
+    _validate_fx_rates(fx_rates)
     rates = get_fee_rates(conn, country=country, currency=currency,
                           on_date=on_date)
-    gross = (_dec(price) * (Decimal("100") - _dec(discount_percent))
-             / Decimal("100") + _dec(shipping)).quantize(
+    gross = (price_dec * (Decimal("100") - discount_dec)
+             / Decimal("100") + shipping_dec).quantize(
                  _CENT, rounding=ROUND_HALF_UP)
     breakdown = {}
     for fee_type in ("listing", "transaction", "payment_processing",
@@ -201,17 +312,19 @@ def calculate(conn: sqlite3.Connection, *, price: float, country: str,
     breakdown["vat_on_fees"] = _fee_amount(rates["vat_on_fees"],
                                            fees_before_vat, currency, fx_rates)
     total_fees = fees_before_vat + breakdown["vat_on_fees"]
-    net = gross - total_fees - _dec(costs).quantize(_CENT)
+    # Náklady se zaokrouhlují stejně jako ostatní položky: HALF_UP.
+    costs_rounded = costs_dec.quantize(_CENT, rounding=ROUND_HALF_UP)
+    net = gross - total_fees - costs_rounded
     return {
         "currency": currency.strip().upper(),
         "country": country.strip().upper(),
-        "price": _money(_dec(price)),
-        "discount_percent": discount_percent,
-        "shipping": _money(_dec(shipping)),
+        "price": _money(price_dec),
+        "discount_percent": float(discount_dec),
+        "shipping": _money(shipping_dec),
         "gross": _money(gross),
         "fees": {name: _money(amount) for name, amount in breakdown.items()},
         "total_fees": _money(total_fees),
-        "costs": _money(_dec(costs)),
+        "costs": _money(costs_rounded),
         "net_contribution": _money(net),
         "rates_used": {name: {"rate_percent": r["rate_percent"],
                               "fixed_amount": r["fixed_amount"],
@@ -244,8 +357,11 @@ def add_cost(conn: sqlite3.Connection, *, cost_type: str, amount: float,
     """Zapíše náklad (licence, asset, software, reklama, AI kredity, čas…)."""
     if cost_type not in COST_TYPES:
         raise ValueError(f"Neznámý typ nákladu: {cost_type}")
-    if amount < 0:
-        raise ValueError("Náklad nesmí být záporný.")
+    amount = float(_nonnegative_dec(amount, "Náklad"))
+    if not str(currency or "").strip():
+        raise ValueError("Měna nákladu je povinná.")
+    if cost_date is not None:
+        cost_date = _parse_iso_date(cost_date, "Datum nákladu").isoformat()
     if product_id is None and listing_id is None:
         raise ValueError("Náklad musí patřit produktu, nebo listingu.")
     if is_recurring and not str(recurrence_period or "").strip():
@@ -281,20 +397,27 @@ def total_costs(conn: sqlite3.Connection, *, product_id: int | None = None,
     """Součet nákladů; opakované se násobí počtem období.
 
     Náklady v jiné měně se nepřepočítávají — vrátí se zvlášť jako
-    neznámé pro tuto měnu.
+    neznámé pro tuto měnu. Bez filtru (produkt ani listing) odmítne:
+    součet všech nákladů v DB by se snadno zaměnil za náklad produktu.
     """
-    if recurring_periods < 0:
-        raise ValueError("Počet období nesmí být záporný.")
+    if product_id is None and listing_id is None:
+        raise ValueError(
+            "Součet nákladů vyžaduje filtr product_id, nebo listing_id; "
+            "bez filtru se všechny náklady nesčítají.")
+    if isinstance(recurring_periods, bool) \
+            or not isinstance(recurring_periods, int) or recurring_periods < 0:
+        raise ValueError("Počet období musí být nezáporné celé číslo.")
     one_off = Decimal("0")
     recurring = Decimal("0")
     other_currency = []
     for cost in list_costs(conn, product_id=product_id, listing_id=listing_id):
-        if cost["currency"] != currency.strip().upper():
+        amount = _nonnegative_dec(cost["amount"], "Uložený náklad")
+        if str(cost["currency"] or "").strip().upper() != currency.strip().upper():
             other_currency.append(cost)
         elif cost["is_recurring"]:
-            recurring += _dec(cost["amount"])
+            recurring += amount
         else:
-            one_off += _dec(cost["amount"])
+            one_off += amount
     total = one_off + recurring * recurring_periods
     return {
         "currency": currency.strip().upper(),
@@ -316,11 +439,13 @@ def _listing_row(conn: sqlite3.Connection, listing_id: int) -> dict:
 
 def calculate_for_listing(conn: sqlite3.Connection, listing_id: int, *,
                           country: str, recurring_periods: int = 1,
-                          on_date: str | None = None) -> dict:
+                          on_date: str | None = None,
+                          fx_rates: dict | None = None) -> dict:
     """Čistý příspěvek listingu včetně evidovaných nákladů (bod 39)."""
     listing = _listing_row(conn, listing_id)
     if listing["price"] is None:
         raise ValueError(f"Listing {listing_id} nemá cenu.")
+    _nonnegative_dec(listing["price"], f"Cena listingu {listing_id}")
     currency = listing["currency"] or "EUR"
     costs = total_costs(conn, product_id=listing["product_id"],
                         currency=currency,
@@ -330,7 +455,8 @@ def calculate_for_listing(conn: sqlite3.Connection, listing_id: int, *,
                                 recurring_periods=recurring_periods)
     total = costs["total"] + listing_costs["total"]
     result = calculate(conn, price=listing["price"], country=country,
-                       currency=currency, costs=total, on_date=on_date)
+                       currency=currency, costs=total, on_date=on_date,
+                       fx_rates=fx_rates)
     result["listing_id"] = listing_id
     result["costs_detail"] = {"product": costs, "listing": listing_costs}
     if costs["other_currency_costs"] or listing_costs["other_currency_costs"]:
@@ -346,20 +472,27 @@ def simulate_price_change(conn: sqlite3.Connection, *, price: float,
                           new_price: float | None = None,
                           discount_percent: float = 0.0,
                           shipping: float = 0.0, costs: float = 0.0,
-                          on_date: str | None = None) -> dict:
+                          on_date: str | None = None,
+                          fx_rates: dict | None = None) -> dict:
     """Simulace nové ceny / slevy a dopadu na čistý příspěvek.
 
     Předpoklady a neznámé (elasticita poptávky, konverze) jsou
     součástí výstupu — simulace neslibuje počet prodejů.
     """
-    if new_price is None and not discount_percent:
+    _nonnegative_dec(price, "Současná cena")
+    if new_price is not None:
+        _nonnegative_dec(new_price, "Nová cena")
+    discount_dec = _finite_dec(discount_percent, "Sleva")
+    if new_price is None and not discount_dec:
         raise ValueError("Simulace potřebuje novou cenu, nebo slevu.")
     current = calculate(conn, price=price, country=country, currency=currency,
-                        shipping=shipping, costs=costs, on_date=on_date)
+                        shipping=shipping, costs=costs, on_date=on_date,
+                        fx_rates=fx_rates)
     simulated = calculate(
         conn, price=price if new_price is None else new_price,
         country=country, currency=currency, shipping=shipping,
-        discount_percent=discount_percent, costs=costs, on_date=on_date)
+        discount_percent=discount_percent, costs=costs, on_date=on_date,
+        fx_rates=fx_rates)
     return {
         "current": current,
         "simulated": simulated,
@@ -379,26 +512,45 @@ def simulate_price_change(conn: sqlite3.Connection, *, price: float,
 def propose_price(conn: sqlite3.Connection, *, listing_id: int,
                   new_price: float, country: str,
                   discount_percent: float = 0.0,
-                  reason: str | None = None) -> dict:
+                  reason: str | None = None,
+                  on_date: str | None = None,
+                  fx_rates: dict | None = None) -> dict:
     """Návrh ceny jako AI doporučení + žádost o schválení změny ceny.
 
     Nic se nemění: vznikne doporučení s podklady a čekající brána
     price_change. Provedení vyžaduje schválení majitele a i pak se
     zapíše jen lokálně (živá změna na Etsy čeká na majitele/bod 18).
+    Návrh (včetně původní ceny pro kontrolu zastarání) se ukládá
+    do evidence doporučení i do poznámky žádosti; rozhodovací
+    poznámka majitele ho proto nemůže přepsat ani ztratit.
     """
     listing = _listing_row(conn, listing_id)
     if listing["price"] is None:
         raise ValueError(f"Listing {listing_id} nemá současnou cenu.")
-    costs = calculate_for_listing(conn, listing_id, country=country)
+    old_price = float(_nonnegative_dec(listing["price"],
+                                       f"Cena listingu {listing_id}"))
+    new_price = float(_nonnegative_dec(new_price, "Navrhovaná cena"))
+    discount_dec = _finite_dec(discount_percent, "Sleva")
+    if not 0 <= discount_dec < 100:
+        raise ValueError("Sleva musí být 0 až <100 %.")
+    discount_percent = float(discount_dec)
+    costs = calculate_for_listing(conn, listing_id, country=country,
+                                  on_date=on_date, fx_rates=fx_rates)
     simulation = simulate_price_change(
         conn, price=listing["price"], country=country,
         currency=listing["currency"] or "EUR", new_price=new_price,
-        discount_percent=discount_percent, costs=costs["costs"])
+        discount_percent=discount_percent, costs=costs["costs"],
+        on_date=on_date, fx_rates=fx_rates)
+    proposal = {"old_price": old_price, "new_price": new_price,
+                "discount_percent": discount_percent,
+                "currency": simulation["simulated"]["currency"],
+                "reason": reason}
     evidence = json.dumps(
         {"current_net": simulation["current"]["net_contribution"],
          "simulated_net": simulation["simulated"]["net_contribution"],
          "net_delta": simulation["net_delta"],
-         "currency": simulation["simulated"]["currency"]},
+         "currency": simulation["simulated"]["currency"],
+         "proposal": proposal},
         ensure_ascii=False)
     recommendation_id = add_ai_recommendation(
         conn,
@@ -416,12 +568,57 @@ def propose_price(conn: sqlite3.Connection, *, listing_id: int,
     approval_id = audit.request_approval(
         conn, approval_type="price_change", entity_type="listings",
         entity_id=listing_id, requested_by="ai",
-        note=json.dumps({"new_price": new_price,
-                         "discount_percent": discount_percent,
-                         "recommendation_id": recommendation_id,
-                         "reason": reason}, ensure_ascii=False))
+        note=json.dumps({**proposal, "recommendation_id": recommendation_id},
+                        ensure_ascii=False))
     return {"recommendation_id": recommendation_id,
             "approval_id": approval_id, "simulation": simulation}
+
+
+def _proposal_from_json(text) -> dict | None:
+    """Návrh ceny z JSON textu; snese i připojenou rozhodovací poznámku."""
+    if not text:
+        return None
+    candidates = [text, str(text).splitlines()[0]] if "\n" in str(text) else [text]
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(data, dict):
+            if isinstance(data.get("proposal"), dict):
+                return data["proposal"]
+            if "new_price" in data:
+                return data
+    return None
+
+
+def _load_price_proposal(conn: sqlite3.Connection, approval_row) -> dict:
+    """Návrh ceny přeživší rozhodovací poznámku.
+
+    Pořadí: evidence AI doporučení (odkaz z poznámky žádosti),
+    auditní záznam žádosti v change_log, nakonec poznámka žádosti.
+    """
+    note_proposal = _proposal_from_json(approval_row["note"])
+    recommendation_id = (note_proposal or {}).get("recommendation_id")
+    if recommendation_id is not None:
+        row = conn.execute(
+            "SELECT evidence FROM ai_recommendations WHERE id = ?",
+            (recommendation_id,)).fetchone()
+        proposal = _proposal_from_json(row[0]) if row else None
+        if proposal is not None:
+            return proposal
+    row = conn.execute(
+        "SELECT reason FROM change_log WHERE approval_id = ? "
+        "AND field = 'approval_requested' ORDER BY id LIMIT 1",
+        (approval_row["id"],)).fetchone()
+    proposal = _proposal_from_json(row[0]) if row else None
+    if proposal is not None:
+        # Starší návrhy bez evidence doporučení: recommendation_id
+        # z poznámky žádosti si ponecháme, zbytek je původní návrh.
+        return proposal
+    if note_proposal is not None:
+        return note_proposal
+    raise PermissionError("Schválení neobsahuje navrhovanou cenu.")
 
 
 def apply_price_change(conn: sqlite3.Connection, *, listing_id: int,
@@ -430,7 +627,10 @@ def apply_price_change(conn: sqlite3.Connection, *, listing_id: int,
 
     Bez schválené brány price_change pro přesně tuto cenu odmítne
     a nic nemění. Na Etsy se nic neposílá — živé provedení čeká
-    na majitele (bod 18).
+    na majitele (bod 18). Zastaralé schválení (cena listingu se
+    od návrhu změnila) i návrh se slevou odmítne: sleva se lokálně
+    neeviduje a nesmí se tiše zahodit, majitel musí navrhnout
+    výslednou cenu bez slevy.
     """
     listing = _listing_row(conn, listing_id)
     row = conn.execute("SELECT * FROM approvals WHERE id = ?",
@@ -440,29 +640,49 @@ def apply_price_change(conn: sqlite3.Connection, *, listing_id: int,
             or row["entity_id"] != listing_id:
         raise PermissionError("Schválení změny ceny pro tento listing "
                               "neexistuje (brána změny ceny, bod 41).")
-    if row["decision"] != "approved":
+    if row["decision"] != "approved" or row["decided_by"] != "owner":
         raise PermissionError(
             f"Změna ceny není schválená majitelem (stav: {row['decision']}).")
-    used = conn.execute(
-        "SELECT 1 FROM change_log WHERE approval_id = ? AND field = 'price'",
-        (approval_id,)).fetchone()
-    if used:
-        raise PermissionError("Toto schválení už bylo použito.")
+    if audit.available_approval(
+            conn, approval_type="price_change", entity_type="listings",
+            entity_id=listing_id, approval_id=approval_id) is None:
+        raise PermissionError(
+            "Toto schválení už bylo použito nebo expirovalo; "
+            "je potřeba nový návrh a nové schválení majitele.")
+    proposal = _load_price_proposal(conn, row)
     try:
-        proposal = json.loads(row["note"] or "{}")
-        new_price = float(proposal["new_price"])
-    except (ValueError, KeyError, TypeError) as exc:
-        raise PermissionError("Schválení neobsahuje navrhovanou cenu.") from exc
+        new_price = float(_nonnegative_dec(proposal["new_price"],
+                                           "Navrhovaná cena"))
+        discount = _finite_dec(proposal.get("discount_percent") or 0, "Sleva")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PermissionError(
+            f"Schválení obsahuje neplatný návrh ceny: {exc}") from exc
+    if not 0 <= discount < 100:
+        raise PermissionError("Schválený návrh obsahuje neplatnou slevu "
+                              "(musí být 0 až <100 %).")
+    if discount:
+        raise PermissionError(
+            f"Schválený návrh obsahuje slevu {float(discount):g} %, kterou "
+            "lokální evidence neumí provést; sleva se tiše nezahazuje. "
+            "Navrhněte prosím výslednou cenu bez slevy a nechte ji "
+            "znovu schválit.")
+    if proposal.get("old_price") is not None:
+        proposed_old = _finite_dec(proposal["old_price"], "Původní cena návrhu")
+        current = listing["price"]
+        if current is None or _finite_dec(current, "Současná cena") != proposed_old:
+            raise PermissionError(
+                "Schválení změny ceny je zastaralé: cena listingu se od "
+                f"návrhu změnila ({float(proposed_old):.2f} → {current}). "
+                "Je třeba nový návrh a nové schválení majitele.")
     conn.execute(
         "UPDATE listings SET price = ?, version = version + 1, "
         "updated_at = datetime('now') WHERE id = ?", (new_price, listing_id))
-    conn.commit()
-    audit.log_change(conn, actor=actor, entity_type="listings",
-                     entity_id=listing_id, field="price",
-                     old_value=listing["price"], new_value=new_price,
-                     reason="Schválená změna ceny zapsaná jen lokálně; "
-                            "na Etsy neprovedeno (čeká na majitele/bod 18).",
-                     approval_id=approval_id)
+    audit.consume_approval(
+        conn, approval_id, actor=actor, entity_type="listings",
+        entity_id=listing_id, field="price", old_value=listing["price"],
+        new_value=new_price,
+        reason="Schválená změna ceny zapsaná jen lokálně; "
+               "na Etsy neprovedeno (čeká na majitele/bod 18).")
     return {"listing_id": listing_id, "old_price": listing["price"],
             "new_price": new_price, "applied_to_etsy": False}
 
@@ -511,38 +731,53 @@ def market_price_reference(conn: sqlite3.Connection, *,
 def internal_recommended_price(conn: sqlite3.Connection, *, country: str,
                                currency: str = "EUR", costs: float = 0.0,
                                target_margin_percent: float = 30.0,
-                               on_date: str | None = None) -> dict:
+                               on_date: str | None = None,
+                               fx_rates: dict | None = None) -> dict:
     """Interní doporučená cena z nákladů a cílové marže.
 
     Není to tržní průměr ani medián — čistý výpočet z fee_rates,
     nákladů a marže. Bez potvrzených sazeb (bod 37) odmítne.
+    Zahrnuje všechny složky poplatků: procenta i pevné částky
+    listing/transaction/payment_processing/regulatory a DPH
+    z nich včetně případné pevné částky vat_on_fees; pevné částky
+    v jiné měně přepočítává kurzem fx_rates. Výsledná cena se
+    zaokrouhluje nahoru na centy, aby marže neklesla pod cíl.
     """
-    if not 0 <= target_margin_percent < 100:
+    margin_percent = _finite_dec(target_margin_percent, "Cílová marže")
+    if not 0 <= margin_percent < 100:
         raise ValueError("Cílová marže musí být 0 až <100 %.")
+    costs_dec = _nonnegative_dec(costs, "Náklady")
+    _validate_fx_rates(fx_rates)
     rates = get_fee_rates(conn, country=country, currency=currency,
                           on_date=on_date)
-    pct = sum((_dec(rates[t]["rate_percent"] or 0)
-               for t in ("transaction", "payment_processing", "regulatory")),
-              Decimal("0")) / Decimal("100")
-    fixed = sum((_dec(rates[t]["fixed_amount"] or 0) for t in FEE_TYPES[:-1]),
-                Decimal("0"))
-    vat = _dec(rates["vat_on_fees"]["rate_percent"] or 0) / Decimal("100")
-    margin = _dec(target_margin_percent) / Decimal("100")
+    # Procentní složky všech poplatků kromě DPH (ta se počítá z nich).
+    pct = sum((_finite_dec(rates[t]["rate_percent"] or 0,
+                           f"Procentní sazba {t}")
+               for t in FEE_TYPES[:-1]), Decimal("0")) / Decimal("100")
+    fixed = sum((_fixed_amount_in_currency(rates[t], currency, fx_rates)
+                 for t in FEE_TYPES[:-1]), Decimal("0"))
+    vat_rate = rates["vat_on_fees"]
+    vat = _finite_dec(vat_rate["rate_percent"] or 0,
+                      "Procentní sazba vat_on_fees") / Decimal("100")
+    vat_fixed = _fixed_amount_in_currency(vat_rate, currency, fx_rates)
+    margin = margin_percent / Decimal("100")
     denominator = Decimal("1") - margin - pct * (Decimal("1") + vat)
     if denominator <= 0:
         raise ValueError("Při této marži a sazbách cena neexistuje "
                          "(poplatky a marže pohltí celou cenu).")
-    price = (fixed * (Decimal("1") + vat) + _dec(costs)) / denominator
-    price = float(price.quantize(_CENT, rounding=ROUND_HALF_UP))
+    # Čistý příspěvek = cena − (pct·cena + fixed)·(1 + DPH)
+    # − pevná částka DPH − náklady = marže · cena.
+    price = (fixed * (Decimal("1") + vat) + vat_fixed + costs_dec) / denominator
+    price = float(price.quantize(_CENT, rounding=ROUND_CEILING))
     check = calculate(conn, price=price, country=country, currency=currency,
-                      costs=costs, on_date=on_date)
+                      costs=costs, on_date=on_date, fx_rates=fx_rates)
     return {
         "label": "interní doporučená cena (výpočet z nákladů a marže, "
                  "ne tržní průměr)",
         "currency": currency.strip().upper(),
         "recommended_price": price,
-        "target_margin_percent": target_margin_percent,
-        "costs": _money(_dec(costs)),
+        "target_margin_percent": float(margin_percent),
+        "costs": _money(costs_dec),
         "net_contribution_at_price": check["net_contribution"],
         "assumptions": check["assumptions"],
         "unknowns": ["Zda trh tuto cenu přijme, není známo — porovnej "
@@ -555,22 +790,29 @@ def price_recommendation(conn: sqlite3.Connection, *, country: str,
                          target_margin_percent: float = 30.0,
                          niche_id: int | None = None,
                          market_recommended_price: float | None = None,
-                         market_note: str | None = None) -> dict:
+                         market_note: str | None = None,
+                         on_date: str | None = None,
+                         fx_rates: dict | None = None) -> dict:
     """Spojení bodu 41: tržní a interní cena vždy odděleně.
 
     market_recommended_price je doporučení z market_research
     (např. 40. percentil sad); uvádí se jako tržní podklad
     s poznámkou, nikdy se neslévá s interní cenou do jednoho čísla.
     """
+    if market_recommended_price is not None:
+        market_recommended_price = float(_nonnegative_dec(
+            market_recommended_price, "Tržní doporučená cena"))
     return {
         "market_reference": market_price_reference(
             conn, niche_id=niche_id, currency=currency),
         "market_research_recommendation": (
             {"label": "doporučení z průzkumu trhu (market_research)",
-             "price": market_recommended_price, "currency": currency.upper(),
+             "price": market_recommended_price,
+             "currency": currency.strip().upper(),
              "note": market_note}
             if market_recommended_price is not None else None),
         "internal_recommendation": internal_recommended_price(
             conn, country=country, currency=currency, costs=costs,
-            target_margin_percent=target_margin_percent),
+            target_margin_percent=target_margin_percent, on_date=on_date,
+            fx_rates=fx_rates),
     }

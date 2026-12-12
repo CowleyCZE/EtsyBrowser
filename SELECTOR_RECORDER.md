@@ -27,7 +27,7 @@ python src/selector_recorder.py --url "https://www.etsy.com/your/shops/NAZEV_OBC
 # 3. Nakonfigurovat přihlašovací údaje v config.json
 
 # 4. Spustit hromadné nahrávání
-python src/uploader.py --mode bulk
+python -m src.uploader --mode bulk
 ```
 
 ---
@@ -164,25 +164,25 @@ python src/selector_recorder.py \
 ### Hromadný režim
 
 ```bash
-python src/uploader.py --mode bulk
+python -m src.uploader --mode bulk
 ```
 
 ### Jeden produkt
 
 ```bash
-python src/uploader.py --mode single --product-id 1
+python -m src.uploader --mode single --product-id 1
 ```
 
 ### S vlastním CSV
 
 ```bash
-python src/uploader.py --mode bulk --csv moje_produkty.csv
+python -m src.uploader --mode bulk --csv moje_produkty.csv
 ```
 
 ### S vlastními selektory
 
 ```bash
-python src/uploader.py \
+python -m src.uploader \
   --mode bulk \
   --selectors "src/selectors.json"
 ```
@@ -268,7 +268,7 @@ python src/selector_recorder.py \
   --mode both
 
 # 3. Otestovat uploader
-python src/uploader.py --mode single --product-id 1
+python -m src.uploader --mode single --product-id 1
 ```
 
 ---

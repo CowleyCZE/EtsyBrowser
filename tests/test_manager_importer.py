@@ -161,3 +161,106 @@ def test_import_vyzkumu(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM research_runs").fetchone()[0] == 2
     finally:
         conn.close()
+
+
+def _rewrite(folder, data):
+    (folder / "03_Metadata" / "listing_data.json").write_text(
+        json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def test_import_neprepise_cenu_a_stav_rizene_branami(tmp_path):
+    warehouse = tmp_path / "02_Warehouse"
+    folder = _product(warehouse, "Singles", "SP-261212-01-S_Botanical", {
+        "sku": "SP-261212-01-S", "title": "Botanical",
+        "pricing": {"currency": "EUR", "amount": 5.9},
+        "etsy": {"listing_id": 123, "state": "draft"},
+    })
+    (warehouse / "Bundles").mkdir(parents=True)
+    conn = _conn(tmp_path)
+    try:
+        importer.import_products(conn, warehouse)
+        listing_id = conn.execute("SELECT id FROM listings").fetchone()[0]
+        # Cena i publikace prošly branami: schválená změna ceny a stav
+        # published z publikační brány (záznamy jako pricing/publication).
+        conn.execute(
+            "INSERT INTO approvals (approval_type, entity_type, entity_id, "
+            "decision) VALUES ('price_change', 'listings', ?, 'approved')",
+            (listing_id,))
+        conn.execute(
+            "INSERT INTO change_log (actor, entity_type, entity_id, field, "
+            "old_value, new_value) VALUES ('owner', 'listings', ?, 'price', "
+            "'5.9', '11.0')", (listing_id,))
+        conn.execute(
+            "UPDATE listings SET price = 11.0, state = 'published' WHERE id = ?",
+            (listing_id,))
+        conn.commit()
+        # Další import se starou cenou a stavem draft nesmí tiše přepsat.
+        _rewrite(folder, {
+            "sku": "SP-261212-01-S", "title": "Botanical nový název",
+            "pricing": {"currency": "EUR", "amount": 5.9},
+            "etsy": {"listing_id": 123, "state": "draft"},
+        })
+        report = importer.import_products(conn, warehouse)
+        kinds = {issue["kind"] for issue in report["issues"]}
+        assert {"listing_price_conflict", "listing_state_conflict"} <= kinds
+        row = conn.execute(
+            "SELECT l.title, l.price, l.state, p.production_status "
+            "FROM listings l JOIN products p ON p.id = l.product_id").fetchone()
+        # Metadata se aktualizovala, cena/stav řízené branami zůstaly.
+        assert tuple(row) == ("Botanical nový název", 11.0, "published", "published")
+    finally:
+        conn.close()
+
+
+def test_import_odmitne_zapornou_cenu(tmp_path):
+    warehouse = tmp_path / "02_Warehouse"
+    folder = _product(warehouse, "Singles", "SP-261212-01-S_Botanical", {
+        "sku": "SP-261212-01-S", "title": "Botanical",
+        "pricing": {"currency": "EUR", "amount": -5.0},
+        "etsy": {"state": "draft"},
+    })
+    (warehouse / "Bundles").mkdir(parents=True)
+    conn = _conn(tmp_path)
+    try:
+        report = importer.import_products(conn, warehouse)
+        assert any(i["kind"] == "negative_price" for i in report["issues"])
+        assert conn.execute("SELECT price FROM listings").fetchone()[0] is None
+        # Platná cena se naimportuje a další záporná ji nepřepíše.
+        _rewrite(folder, {
+            "sku": "SP-261212-01-S", "title": "Botanical",
+            "pricing": {"currency": "EUR", "amount": 7.5},
+            "etsy": {"state": "draft"},
+        })
+        importer.import_products(conn, warehouse)
+        assert conn.execute("SELECT price FROM listings").fetchone()[0] == 7.5
+        _rewrite(folder, {
+            "sku": "SP-261212-01-S", "title": "Botanical",
+            "pricing": {"currency": "USD", "amount": -1.0},
+            "etsy": {"state": "draft"},
+        })
+        report = importer.import_products(conn, warehouse)
+        assert any(i["kind"] == "negative_price" for i in report["issues"])
+        row = conn.execute("SELECT price, currency FROM listings").fetchone()
+        assert tuple(row) == (7.5, "EUR")
+    finally:
+        conn.close()
+
+
+def test_import_bez_ceny_a_stavu_existujici_hodnoty_nemaze(tmp_path):
+    warehouse = tmp_path / "02_Warehouse"
+    folder = _product(warehouse, "Singles", "SP-261212-01-S_Botanical", {
+        "sku": "SP-261212-01-S", "title": "Botanical",
+        "pricing": {"currency": "EUR", "amount": 5.9},
+        "etsy": {"listing_id": 123, "state": "active"},
+    })
+    (warehouse / "Bundles").mkdir(parents=True)
+    conn = _conn(tmp_path)
+    try:
+        importer.import_products(conn, warehouse)
+        _rewrite(folder, {"sku": "SP-261212-01-S", "title": "Botanical 2"})
+        importer.import_products(conn, warehouse)
+        row = conn.execute(
+            "SELECT title, price, currency, state FROM listings").fetchone()
+        assert tuple(row) == ("Botanical 2", 5.9, "EUR", "active")
+    finally:
+        conn.close()

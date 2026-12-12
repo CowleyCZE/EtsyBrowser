@@ -170,3 +170,125 @@ def test_seed_confirmed_fee_rates_cz_idempotent_and_calculation(conn):
                               "vat_on_fees": 0.32}
     assert result["total_fees"] == 1.85
     assert result["net_contribution"] == 8.15
+
+
+# --- Opravy: celek vs. rozpad, NULL metriky, import položek, diagnostika ---
+
+def test_kpi_celek_a_rozpad_se_nescitaji(conn):
+    analytics.import_orders(conn, ORDERS)
+    analytics.import_traffic(conn, [
+        {"period_start": "2026-12-07", "period_end": "2026-12-13",
+         "visits": 250, "views": 300, "favorites": 8},  # celek obchodu
+        {"etsy_listing_id": 111, "period_start": "2026-12-07",
+         "period_end": "2026-12-13", "visits": 200, "views": 240,
+         "favorites": 6}],  # rozpad po listingu
+        source="shop_manager")
+    kpi = analytics.kpi_dashboard(conn, "2026-12-07", "2026-12-13")
+    # 250 + 200 by data započetlo dvakrát; součet i konverze neznámé.
+    assert kpi["visits"] is None and kpi["views"] is None
+    assert kpi["conversion_rate"] is None
+    assert kpi["traffic_incomplete"] is True
+    assert any("celek i rozpad" in u for u in kpi["unknown"])
+
+
+def test_kpi_rozpad_bez_celku_se_scita(conn):
+    analytics.import_orders(conn, ORDERS)
+    analytics.import_traffic(conn, [
+        {"etsy_listing_id": 111, "period_start": "2026-12-07",
+         "period_end": "2026-12-13", "visits": 200, "views": 240,
+         "favorites": 6, "traffic_source": "etsy_search"},
+        {"etsy_listing_id": 111, "period_start": "2026-12-07",
+         "period_end": "2026-12-13", "visits": 50, "views": 60,
+         "favorites": 2, "traffic_source": "direct"}],
+        source="shop_manager")
+    kpi = analytics.kpi_dashboard(conn, "2026-12-07", "2026-12-13")
+    assert kpi["visits"] == 250 and kpi["views"] == 300
+    assert kpi["conversion_rate"] == round(2 / 250, 4)
+    assert kpi["traffic_incomplete"] is False
+
+
+def test_kpi_null_metrika_je_neuplny_soucet(conn):
+    conn.execute("INSERT INTO products (sku, name) VALUES ('SP-2', 'Druhý')")
+    conn.execute(
+        "INSERT INTO listings (product_id, etsy_listing_id, title, price, "
+        "currency, state) VALUES (2, 222, 'Druhý', 10, 'EUR', 'active')")
+    conn.commit()
+    analytics.import_traffic(conn, [
+        {"etsy_listing_id": 111, "period_start": "2026-12-07",
+         "period_end": "2026-12-13", "visits": 100, "favorites": 1},
+        {"etsy_listing_id": 222, "period_start": "2026-12-07",
+         "period_end": "2026-12-13", "visits": 50, "views": 60,
+         "favorites": 2}],
+        source="shop_manager")
+    kpi = analytics.kpi_dashboard(conn, "2026-12-07", "2026-12-13")
+    assert kpi["visits"] == 150 and kpi["favorites"] == 3
+    # Views chybí u jednoho listingu: 60 by byl zkreslený součet.
+    assert kpi["views"] is None
+    assert kpi["traffic_incomplete"] is True
+    assert any("views" in u and "neúplný" in u for u in kpi["unknown"])
+
+
+def test_diagnostika_paruje_pres_listings_id(conn):
+    # Dva listingy bez etsy_listing_id; prodaný je jen první z nich.
+    for sku in ("SP-A", "SP-B"):
+        cursor = conn.execute(
+            "INSERT INTO products (sku, name) VALUES (?, ?)", (sku, sku))
+        cursor = conn.execute(
+            "INSERT INTO listings (product_id, etsy_listing_id, title, price, "
+            "currency, state) VALUES (?, NULL, ?, 10, 'EUR', 'active')",
+            (cursor.lastrowid, sku))
+        listing_id = cursor.lastrowid
+        conn.execute(
+            "INSERT INTO traffic_analytics (listing_id, period_start, "
+            "period_end, visits, traffic_source, source) "
+            "VALUES (?, '2026-12-07', '2026-12-13', 300, '', 'test')",
+            (listing_id,))
+        if sku == "SP-A":
+            sold_listing_id = listing_id
+    cursor = conn.execute(
+        "INSERT INTO orders (etsy_receipt_id, order_date, currency) "
+        "VALUES (9200, '2026-12-10', 'EUR')")
+    conn.execute(
+        "INSERT INTO order_items (order_id, listing_id, quantity, unit_price) "
+        "VALUES (?, ?, 1, 10)", (cursor.lastrowid, sold_listing_id))
+    conn.commit()
+    findings = analytics.diagnostics(conn, "2026-12-07", "2026-12-13")
+    bez_prodeje = [f for f in findings
+                   if f["rule"] == "listing s návštěvností bez prodeje"]
+    # Jen SP-B: prodej SP-A se nesmí připsat oběma přes NULL etsy id.
+    assert len(bez_prodeje) == 1
+    assert "SP-B" in bez_prodeje[0]["observation"]
+
+
+def test_import_stejnych_polozek_a_validace(conn):
+    item = {"etsy_listing_id": 111, "title": "Obraz", "quantity": 1,
+            "unit_price": 10.0}
+    order = {"receipt_id": 9100, "order_date": "2026-12-10",
+             "currency": "EUR", "items": [dict(item), dict(item)]}
+    first = analytics.import_orders(conn, [order])
+    second = analytics.import_orders(conn, [order])
+    # Dvě stejné položky zůstanou dvě (rozliší je index), reimport
+    # nevytvoří další.
+    assert first["items_new"] == 2 and second["items_new"] == 0
+    assert conn.execute("SELECT COUNT(*) FROM order_items").fetchone()[0] == 2
+
+    report = analytics.import_orders(conn, [{
+        "receipt_id": 9101, "order_date": "2026-12-10", "currency": "EUR",
+        "items": [
+            {"title": "Nulové množství", "quantity": 0, "unit_price": 5},
+            {"title": "Zlomkové množství", "quantity": 1.5, "unit_price": 5},
+            {"title": "Záporná cena", "quantity": 1, "unit_price": -5},
+            {"title": "Záporná sleva", "quantity": 1, "unit_price": 5,
+             "discount": -1},
+            {"title": "Platná", "quantity": 2, "unit_price": 5},
+        ]}])
+    assert report["items_skipped"] == 4 and report["items_new"] == 1
+
+    # Nevalidní datum objednávku přeskočí, neuloží se jako text.
+    report = analytics.import_orders(conn, [{
+        "receipt_id": 9102, "order_date": "32.13.2026", "currency": "EUR",
+        "items": []}])
+    assert report["skipped"] == 1
+    assert conn.execute(
+        "SELECT COUNT(*) FROM orders WHERE etsy_receipt_id = 9102"
+    ).fetchone()[0] == 0

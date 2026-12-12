@@ -107,4 +107,13 @@ config.json
 
 # Databáze řídicí vrstvy a její zálohy (lokální data)
 data/manager.db
+data/manager.db-wal
+data/manager.db-shm
 data/backups/
+data/cloud-export/
+
+# Databáze a tokeny kdekoli v stromu (i vlastní MANAGER_DB_PATH)
+*.db
+*.db-wal
+*.db-shm
+*etsy_tokens*.json

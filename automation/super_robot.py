@@ -2060,7 +2060,7 @@ def publish_to_etsy(product_dir):
 
     # 2. Vytvoření listingu
     report(35, "Vytvářím draft na Etsy")
-    listing_id = client.create_listing(listing_payload)
+    listing_id = client.create_listing(listing_payload, sku=data.get("sku"))
     if not listing_id:
         return False
     _save_etsy_state(metadata_path, data, listing_id, "draft", False)

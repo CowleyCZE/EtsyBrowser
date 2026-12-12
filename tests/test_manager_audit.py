@@ -62,3 +62,33 @@ def test_neplatne_vstupy_a_primy_audit(conn):
         "SELECT actor, field, old_value, new_value, reason FROM change_log WHERE id = ?",
         (log_id,)).fetchone()
     assert tuple(row) == ("owner", "price", "5.9", "7.5", "Test ceny po schválení.")
+
+
+# --- Opravy: rozhoduje jen majitel, poznámka nepřepisuje žádost ---
+
+def test_rozhodnout_smi_jen_majitel(conn):
+    approval_id = audit.request_approval(
+        conn, approval_type="production", entity_type="product_ideas",
+        entity_id=7, requested_by="ai")
+    with pytest.raises(PermissionError):
+        audit.decide_approval(conn, approval_id, decision="approved",
+                              decided_by="ai")
+    assert not audit.has_approval(
+        conn, approval_type="production", entity_type="product_ideas",
+        entity_id=7)
+    audit.decide_approval(conn, approval_id, decision="approved",
+                          decided_by="owner")
+    assert audit.has_approval(
+        conn, approval_type="production", entity_type="product_ideas",
+        entity_id=7)
+
+
+def test_rozhodovaci_poznamka_neprepise_poznamku_zadosti(conn):
+    approval_id = audit.request_approval(
+        conn, approval_type="price_change", entity_type="listings",
+        entity_id=5, note='{"new_price": 12.0}')
+    audit.decide_approval(conn, approval_id, decision="approved",
+                          note="Souhlasím.")
+    note = conn.execute(
+        "SELECT note FROM approvals WHERE id = ?", (approval_id,)).fetchone()[0]
+    assert '{"new_price": 12.0}' in note and "Souhlasím." in note

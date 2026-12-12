@@ -9,8 +9,10 @@ nikdy se nevymýšlí hledanost, konkurence ani ceny.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 
+from manager.text import clean_text as _clean
 from manager import audit
 from manager.db import INFO_TYPES
 
@@ -25,8 +27,17 @@ SCORE_WEIGHTS = {
 _SCORE_COLUMNS = {name: f"score_{name}" for name in SCORE_WEIGHTS}
 
 
-def _clean(value) -> str:
-    return str(value or "").strip()
+
+
+def _validate_keyword_numbers(search_volume, competition) -> None:
+    for label, value in (("hledanost", search_volume),
+                         ("konkurence", competition)):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or not math.isfinite(value) or value < 0:
+            raise ValueError(
+                f"{label} musí být nezáporné konečné číslo, ne {value!r}.")
 
 
 # --- Bod 29: evidence klíčových slov -------------------------------------
@@ -43,9 +54,7 @@ def add_keyword(conn: sqlite3.Connection, *, term: str, language: str = "en",
         raise ValueError("Klíčové slovo nesmí být prázdné.")
     if info_type not in INFO_TYPES:
         raise ValueError(f"Neznámý typ informace: {info_type}")
-    for label, value in (("hledanost", search_volume), ("konkurence", competition)):
-        if value is not None and value < 0:
-            raise ValueError(f"{label} nesmí být záporná.")
+    _validate_keyword_numbers(search_volume, competition)
     has_measurement = search_volume is not None or competition is not None
     if (info_type == "measured" or has_measurement) and not (_clean(source) and _clean(measured_at)):
         raise ValueError(
@@ -85,6 +94,12 @@ def list_keywords(conn: sqlite3.Connection, *, niche_id: int | None = None) -> l
 
 def update_keyword(conn: sqlite3.Connection, keyword_id: int, **fields) -> None:
     """Aktualizuje povolená pole klíčového slova se stejnou validací jako vložení."""
+    allowed = ("niche_id", "term", "language", "country", "category", "search_volume",
+               "competition", "source", "period", "measured_at", "info_type")
+    unknown_fields = set(fields) - set(allowed)
+    if unknown_fields:
+        raise ValueError(
+            f"Neznámá pole klíčového slova: {sorted(unknown_fields)}")
     row = conn.execute("SELECT * FROM keywords WHERE id = ?", (keyword_id,)).fetchone()
     if row is None:
         raise ValueError(f"Klíčové slovo {keyword_id} neexistuje.")
@@ -92,14 +107,16 @@ def update_keyword(conn: sqlite3.Connection, keyword_id: int, **fields) -> None:
     data.update(fields)
     # Validace přes add_keyword na dočasném záznamu by vytvořila duplicitu;
     # proto se pravidla ověří přímo a pak se zapíše UPDATE.
+    data["term"] = _clean(data["term"])
+    if not data["term"]:
+        raise ValueError("Klíčové slovo nesmí být prázdné.")
+    _validate_keyword_numbers(data["search_volume"], data["competition"])
     if data["info_type"] not in INFO_TYPES:
         raise ValueError(f"Neznámý typ informace: {data['info_type']}")
     has_measurement = data["search_volume"] is not None or data["competition"] is not None
     if (data["info_type"] == "measured" or has_measurement) and not (
             _clean(data["source"]) and _clean(data["measured_at"])):
         raise ValueError("Naměřený údaj vyžaduje zdroj a datum měření.")
-    allowed = ("niche_id", "term", "language", "country", "category", "search_volume",
-               "competition", "source", "period", "measured_at", "info_type")
     assignments = ", ".join(f"{name} = ?" for name in allowed)
     conn.execute(
         f"UPDATE keywords SET {assignments}, updated_at = datetime('now') WHERE id = ?",
@@ -107,11 +124,33 @@ def update_keyword(conn: sqlite3.Connection, keyword_id: int, **fields) -> None:
     conn.commit()
 
 
-def delete_keyword(conn: sqlite3.Connection, keyword_id: int) -> None:
-    cursor = conn.execute("DELETE FROM keywords WHERE id = ?", (keyword_id,))
-    conn.commit()
-    if cursor.rowcount == 0:
+def delete_keyword(conn: sqlite3.Connection, keyword_id: int, *,
+                   approval_id: int | None = None, actor: str = "owner") -> None:
+    """Smaže klíčové slovo jen se schválenou bránou 'deletion' majitele.
+
+    Stejný vzor jako ostatní brány (výroba, změna ceny): bez
+    schválení se nic nemaže, schválení lze použít jen jednou
+    a smazání se zapíše do change_log. Bez approval_id se použije
+    dosud nepoužité schválení pro přesně toto klíčové slovo.
+    """
+    row = conn.execute("SELECT term FROM keywords WHERE id = ?",
+                       (keyword_id,)).fetchone()
+    if row is None:
         raise ValueError(f"Klíčové slovo {keyword_id} neexistuje.")
+    approval = audit.available_approval(
+        conn, approval_type="deletion", entity_type="keywords",
+        entity_id=keyword_id, approval_id=approval_id)
+    if approval is None:
+        raise PermissionError(
+            "Klíčové slovo nelze smazat bez platného schválení majitele "
+            "(brána mazání 'deletion' pro entity_type='keywords'; "
+            "expirované/spotřebované schválení nestačí).")
+    conn.execute("DELETE FROM keywords WHERE id = ?", (keyword_id,))
+    audit.consume_approval(
+        conn, approval, actor=actor, entity_type="keywords",
+        entity_id=keyword_id, field="deleted", old_value=row[0],
+        reason="Smazání klíčového slova po schválení majitele "
+               "(brána mazání).")
 
 
 # --- Bod 30: mikro-niky a vazby ------------------------------------------
@@ -196,6 +235,8 @@ def _listing_price(listing: dict) -> tuple[float | None, str | None]:
 
 def _competitor_id(conn: sqlite3.Connection, listing: dict, snapshot_at: str) -> int:
     shop = listing.get("Shop") or listing.get("shop") or {}
+    if isinstance(shop, str):  # exporty někdy nesou jen název obchodu
+        shop = {"shop_name": shop}
     shop_name = _clean(listing.get("shop_name") or shop.get("shop_name")
                        or shop.get("name") or "Neznámý obchod")
     shop_url = listing.get("shop_url") or shop.get("url")
@@ -240,6 +281,13 @@ def import_competitor_snapshots(conn: sqlite3.Connection, data, *, snapshot_at: 
         if not isinstance(listing, dict):
             report["skipped"] += 1
             continue
+        price, currency = _listing_price(listing)
+        currency = _clean(currency).upper() or None
+        if price is not None and (not math.isfinite(price) or price < 0):
+            # Záporná/neplatná pozorovaná cena se neukládá (zkreslila
+            # by tržní referenci); záznam se přeskočí jako nevalidní.
+            report["skipped"] += 1
+            continue
         competitor_id = _competitor_id(conn, listing, snapshot_at)
         seen_competitors.add(competitor_id)
         url = listing.get("url")
@@ -251,11 +299,12 @@ def import_competitor_snapshots(conn: sqlite3.Connection, data, *, snapshot_at: 
         if existing:
             report["skipped"] += 1
             continue
-        price, currency = _listing_price(listing)
         reviews = listing.get("num_reviews", listing.get("reviews_count"))
         try:
             reviews = int(reviews) if reviews is not None else None
         except (TypeError, ValueError):
+            reviews = None
+        if reviews is not None and reviews < 0:
             reviews = None
         tags = listing.get("tags") or []
         conn.execute(
@@ -286,10 +335,19 @@ def create_idea(conn: sqlite3.Connection, *, title: str, niche_id: int | None = 
                 solution: str | None = None, package_contents: str | None = None,
                 effort_estimate: str | None = None, risks: str | None = None,
                 status: str = "idea") -> int:
-    """Založí produktovou příležitost (idempotentně podle názvu)."""
+    """Založí produktovou příležitost (idempotentně podle názvu).
+
+    Stav in_production založit nelze — do výroby vede jen
+    transition_idea_to_production se schválením majitele (bod 34).
+    """
     title = _clean(title)
     if not title:
         raise ValueError("Název příležitosti nesmí být prázdný.")
+    status = _clean(status) or "idea"
+    if status == "in_production":
+        raise PermissionError(
+            "Příležitost nelze založit rovnou ve stavu in_production; "
+            "převod do výroby vyžaduje schválení majitele (bod 34).")
     existing = conn.execute(
         "SELECT id FROM product_ideas WHERE lower(title) = lower(?)", (title,)).fetchone()
     if existing:
@@ -362,6 +420,13 @@ def score_idea(conn: sqlite3.Connection, idea_id: int, components: dict) -> dict
         evidence[name] = {"points": value, "weight": weight, "info_type": info_type,
                           "evidence": note}
     total = None if unknown else round(sum(points.values()), 2)
+    # Pře-skórování mění podklad schválení výroby: dosud platné
+    # schválení se zneplatní a majitel musí rozhodnout znovu.
+    audit.invalidate_approvals(
+        conn, approval_type="production", entity_type="product_ideas",
+        entity_id=idea_id,
+        reason="Příležitost byla pře-skórována po schválení výroby; "
+               "schválení zneplatněno, je potřeba nové rozhodnutí.")
     assignments = ", ".join(f"{_SCORE_COLUMNS[name]} = ?" for name in SCORE_WEIGHTS)
     conn.execute(
         f"UPDATE product_ideas SET {assignments}, score_total = ?, score_evidence = ?, "
@@ -405,27 +470,35 @@ def transition_idea_to_production(conn: sqlite3.Connection, idea_id: int,
         "SELECT status FROM product_ideas WHERE id = ?", (idea_id,)).fetchone()
     if row is None:
         raise ValueError(f"Příležitost {idea_id} neexistuje.")
-    if not audit.has_approval(conn, approval_type="production",
-                              entity_type="product_ideas", entity_id=idea_id):
-        raise PermissionError(
-            "Příležitost nelze převést do výroby bez schválení majitele "
-            "(brána výroby, bod 34).")
     existing_job = conn.execute(
         "SELECT id FROM jobs WHERE idea_id = ? AND job_type = 'production' "
         "AND status IN ('pending', 'running') ORDER BY id LIMIT 1", (idea_id,)).fetchone()
     if existing_job:
+        # Idempotentní opakování téhož převodu: běžící úloha už
+        # schválení spotřebovala, nové se nevyžaduje. Po dokončení
+        # úlohy další převod vyžaduje nové schválení.
         return {"idea_id": idea_id, "job_id": existing_job[0], "created": False}
+    approval_id = audit.available_approval(
+        conn, approval_type="production", entity_type="product_ideas",
+        entity_id=idea_id)
+    if approval_id is None:
+        raise PermissionError(
+            "Příležitost nelze převést do výroby bez platného schválení "
+            "majitele (brána výroby, bod 34; expirované/spotřebované "
+            "schválení nestačí).")
     conn.execute(
         "UPDATE product_ideas SET status = 'in_production', updated_at = datetime('now') "
         "WHERE id = ?", (idea_id,))
     cursor = conn.execute(
         "INSERT INTO jobs (idea_id, job_type, status) VALUES (?, 'production', 'pending')",
         (idea_id,))
-    conn.commit()
-    audit.log_change(conn, actor=actor, entity_type="product_ideas", entity_id=idea_id,
-                     field="status", old_value=row[0], new_value="in_production",
-                     reason="Převod do výroby po schválení majitele (bod 34).")
-    return {"idea_id": idea_id, "job_id": cursor.lastrowid, "created": True}
+    job_id = cursor.lastrowid
+    audit.consume_approval(
+        conn, approval_id, actor=actor, entity_type="product_ideas",
+        entity_id=idea_id, field="status", old_value=row[0],
+        new_value="in_production",
+        reason="Převod do výroby po schválení majitele (bod 34).")
+    return {"idea_id": idea_id, "job_id": job_id, "created": True}
 
 
 # --- Bod 35: evidence AI doporučení ---------------------------------------
@@ -456,7 +529,8 @@ def add_ai_recommendation(conn: sqlite3.Connection, *, recommendation: str,
 
 def list_ai_recommendations(conn: sqlite3.Connection, *,
                             entity_type: str | None = None,
-                            entity_id: int | None = None) -> list[dict]:
+                            entity_id: int | None = None,
+                            limit: int | None = None) -> list[dict]:
     sql = "SELECT * FROM ai_recommendations WHERE 1=1"
     params: list = []
     if entity_type is not None:
@@ -466,6 +540,9 @@ def list_ai_recommendations(conn: sqlite3.Connection, *,
         sql += " AND entity_id = ?"
         params.append(entity_id)
     sql += " ORDER BY id DESC"
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(int(limit))
     return [dict(row) for row in conn.execute(sql, params)]
 
 

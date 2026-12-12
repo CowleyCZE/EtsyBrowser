@@ -5,16 +5,9 @@ import os
 import pytest
 
 pytest.importorskip("selenium")
-pytest.importorskip("selenium_stealth")
 pytest.importorskip("webdriver_manager")
 
-from src.browser_utils import _fix_driver_path, build_user_agent  # noqa: E402
-
-
-def test_user_agent_uses_real_chrome_major_version():
-    assert "Chrome/158.0.0.0 " in build_user_agent("158.0.8127.36")
-    assert "Chrome/120.0.0.0 " in build_user_agent("")        # záložní hodnota, když verze chybí
-    assert "Chrome/120.0.0.0 " in build_user_agent("neco")
+from src.browser_utils import _fix_driver_path  # noqa: E402
 
 
 def test_fix_driver_path_replaces_notice_file_with_chromedriver(tmp_path):

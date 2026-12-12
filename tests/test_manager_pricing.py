@@ -185,3 +185,145 @@ def test_brana_zmeny_ceny_bez_schvaleni_nic_nemeni(conn):
     log = conn.execute(
         "SELECT reason FROM change_log WHERE field = 'price'").fetchall()
     assert len(log) == 1 and "na Etsy neprovedeno" in log[0][0]
+
+
+# --- Opravy: fx_rates všude, validace, návrh vs. rozhodovací poznámka ---
+
+def test_fx_rates_se_protahuji_do_vsech_vypoctu(conn):
+    pricing.seed_confirmed_fee_rates_cz(conn)
+    _, listing_id = _produkt_a_listing(conn)
+    fx = {"usd": 0.90}  # kód měny se normalizuje
+    # Bez kurzu USD->EUR odmítnou všechny cesty, nejen calculate().
+    for call in (
+            lambda: pricing.calculate_for_listing(conn, listing_id, country="CZ"),
+            lambda: pricing.simulate_price_change(
+                conn, price=10, country="CZ", new_price=12),
+            lambda: pricing.propose_price(
+                conn, listing_id=listing_id, new_price=12, country="CZ"),
+            lambda: pricing.internal_recommended_price(conn, country="CZ"),
+            lambda: pricing.price_recommendation(conn, country="CZ")):
+        with pytest.raises(pricing.MissingFeeRateError):
+            call()
+    assert pricing.calculate_for_listing(
+        conn, listing_id, country="CZ", fx_rates=fx)["net_contribution"] == 8.15
+    sim = pricing.simulate_price_change(
+        conn, price=10, country="CZ", new_price=12, fx_rates=fx)
+    assert sim["current"]["net_contribution"] == 8.15
+    proposal = pricing.propose_price(
+        conn, listing_id=listing_id, new_price=12, country="CZ", fx_rates=fx)
+    assert proposal["simulation"]["current"]["net_contribution"] == 8.15
+    internal = pricing.internal_recommended_price(
+        conn, country="CZ", fx_rates=fx)
+    # Pevné částky: listing 0,20 USD * 0,9 + platební 0,30 = 0,48;
+    # cena (0,48*1,21) / (1-0,30-0,105*1,21) = 1,0137 -> nahoru 1,02.
+    assert internal["recommended_price"] == 1.02
+    rec = pricing.price_recommendation(conn, country="CZ", fx_rates=fx)
+    assert rec["internal_recommendation"]["recommended_price"] == 1.02
+
+
+def test_interni_cena_zahrnuje_vsechny_slozky_a_zaokrouhluje_nahoru(conn):
+    spolecne = dict(country="CZ", valid_from="2026-01-01",
+                    source="FIKTIVNÍ testovací sazba")
+    pricing.add_fee_rate(conn, fee_type="listing", currency="USD",
+                         rate_percent=10, fixed_amount=1.00, **spolecne)
+    pricing.add_fee_rate(conn, fee_type="transaction", currency="EUR",
+                         rate_percent=10, **spolecne)
+    pricing.add_fee_rate(conn, fee_type="payment_processing", currency="EUR",
+                         rate_percent=5, fixed_amount=0.30, **spolecne)
+    pricing.add_fee_rate(conn, fee_type="regulatory", currency="EUR",
+                         rate_percent=2, **spolecne)
+    pricing.add_fee_rate(conn, fee_type="vat_on_fees", currency="EUR",
+                         rate_percent=20, fixed_amount=0.11, **spolecne)
+    result = pricing.internal_recommended_price(
+        conn, country="CZ", costs=1.0, target_margin_percent=30,
+        fx_rates={"USD": 0.5})
+    # pct = 27 %, fixed = 1 USD*0,5 + 0,30 = 0,80, DPH 20 % + 0,11:
+    # (0,80*1,2 + 0,11 + 1) / (1 - 0,30 - 0,27*1,2) = 5,5053 -> 5,51.
+    assert result["recommended_price"] == 5.51
+
+
+def test_validace_cen_kurzu_a_sazeb(conn):
+    _fiktivni_sazby(conn)
+    nan, inf = float("nan"), float("inf")
+    for kwargs in ({"price": nan}, {"price": inf}, {"price": -1},
+                   {"price": 10, "shipping": -1},
+                   {"price": 10, "costs": nan},
+                   {"price": 10, "discount_percent": nan},
+                   {"price": 10, "discount_percent": 100},
+                   {"price": 10, "fx_rates": {"USD": 0}},
+                   {"price": 10, "fx_rates": {"USD": -0.9}},
+                   {"price": 10, "fx_rates": {"USD": nan}}):
+        with pytest.raises(ValueError):
+            pricing.calculate(conn, country="CZ", **kwargs)
+    spolecne = dict(country="CZ", valid_from="2026-01-01", source="zdroj")
+    for kwargs in ({"rate_percent": 101}, {"rate_percent": -1},
+                   {"rate_percent": nan}, {"fixed_amount": inf},
+                   {"fixed_amount": -0.2}):
+        with pytest.raises(ValueError):
+            pricing.add_fee_rate(conn, fee_type="listing", **spolecne, **kwargs)
+    with pytest.raises(ValueError):  # formát data
+        pricing.add_fee_rate(conn, fee_type="listing", country="CZ",
+                             fixed_amount=0.2, valid_from="1.1.2026",
+                             source="zdroj")
+    with pytest.raises(ValueError):  # valid_to před valid_from
+        pricing.add_fee_rate(conn, fee_type="listing", country="CZ",
+                             fixed_amount=0.2, valid_from="2026-06-01",
+                             valid_to="2026-01-01", source="zdroj")
+    with pytest.raises(ValueError):
+        pricing.add_cost(conn, product_id=1, cost_type="license", amount=nan)
+    with pytest.raises(ValueError):
+        pricing.internal_recommended_price(
+            conn, country="CZ", target_margin_percent=nan)
+
+
+def test_naklady_half_up_a_total_costs_bez_filtru(conn):
+    _fiktivni_sazby(conn)
+    # 1,005 -> HALF_UP 1,01 (ne bankovní zaokrouhlení na 1,00).
+    result = pricing.calculate(conn, price=10, country="CZ", costs=1.005)
+    assert result["costs"] == 1.01
+    assert result["net_contribution"] == 6.59
+    with pytest.raises(ValueError):
+        pricing.total_costs(conn)
+
+
+def test_rozhodovaci_poznamka_neprepise_navrh_ceny(conn):
+    _fiktivni_sazby(conn)
+    _, listing_id = _produkt_a_listing(conn)
+    proposal = pricing.propose_price(conn, listing_id=listing_id,
+                                     new_price=12.0, country="CZ")
+    audit.decide_approval(conn, proposal["approval_id"],
+                          decision="approved", note="Souhlasím, provést.")
+    applied = pricing.apply_price_change(
+        conn, listing_id=listing_id, approval_id=proposal["approval_id"])
+    assert applied["new_price"] == 12.0
+    assert pricing._listing_row(conn, listing_id)["price"] == 12.0
+
+
+def test_navrh_se_slevou_se_pri_apply_tise_nezahodi(conn):
+    _fiktivni_sazby(conn)
+    _, listing_id = _produkt_a_listing(conn)
+    proposal = pricing.propose_price(conn, listing_id=listing_id,
+                                     new_price=12.0, country="CZ",
+                                     discount_percent=20)
+    audit.decide_approval(conn, proposal["approval_id"],
+                          decision="approved", note="OK")
+    with pytest.raises(PermissionError, match="slevu"):
+        pricing.apply_price_change(
+            conn, listing_id=listing_id, approval_id=proposal["approval_id"])
+    # Cena se nezměnila a sleva se tiše nezahodila.
+    assert pricing._listing_row(conn, listing_id)["price"] == 10.0
+
+
+def test_zastarale_schvaleni_zmeny_ceny_se_odmitne(conn):
+    _fiktivni_sazby(conn)
+    _, listing_id = _produkt_a_listing(conn)
+    proposal = pricing.propose_price(conn, listing_id=listing_id,
+                                     new_price=12.0, country="CZ")
+    # Cena se mezitím změnila jinou cestou -> schválení je zastaralé.
+    conn.execute("UPDATE listings SET price = 11.0 WHERE id = ?", (listing_id,))
+    conn.commit()
+    audit.decide_approval(conn, proposal["approval_id"], decision="approved")
+    with pytest.raises(PermissionError, match="zastaralé"):
+        pricing.apply_price_change(
+            conn, listing_id=listing_id, approval_id=proposal["approval_id"])
+    assert pricing._listing_row(conn, listing_id)["price"] == 11.0

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Schválení – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>Čekající schválení</h1>
+<p class="muted">Rozhodnutí majitele pro brány výroby, publikace, změny ceny a mazání.
+Schválení platí 30 dní a je jednorázové.</p>
+
+{% if not d.db_exists %}
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů.</p>
+{% elif d.approvals %}
+<table>
+  <thead><tr><th>#</th><th>Brána</th><th>Entita</th><th>Žádá</th><th>Vytvořeno</th><th>Poznámka / návrh</th><th>Rozhodnutí</th></tr></thead>
+  <tbody>
+  {% for a in d.approvals %}
+    <tr>
+      <td>{{ a.id }}</td>
+      <td>{{ a.type_label }}</td>
+      <td>{{ a.entity_type }}:{{ a.entity_id }}</td>
+      <td>{{ a.requested_by or "" }}</td>
+      <td>{{ a.created_at }}</td>
+      <td><pre>{{ a.note or "" }}</pre></td>
+      <td>
+        <form method="post" action="/manager/approvals/{{ a.id }}/decide">
+          <input type="text" name="note" placeholder="Poznámka rozhodnutí (nepovinná)">
+          <button class="btn" type="submit" name="decision" value="approved">Schválit</button>
+          <button class="btn danger" type="submit" name="decision" value="rejected">Zamítnout</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Žádné schválení nečeká na rozhodnutí.</p>
+{% endif %}
+{% endblock %}

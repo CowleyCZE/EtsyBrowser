@@ -1,17 +1,79 @@
-"""Dotazy řídicí vrstvy pro GUI přehledy (bod 26)."""
+"""Dotazy řídicí vrstvy pro GUI přehledy (bod 26).
+
+Poškozená nebo nečitelná databáze nesmí shodit GUI stránku výjimkou:
+dotazy v takovém případě vrátí ``db_error`` se srozumitelnou českou
+hláškou (bez textu výjimky) a prázdná data. Stejně tak neplatné
+období vrátí ``period_error`` jako upozornění pro uživatele.
+"""
 
 from __future__ import annotations
 
-import os
+import logging
+import re
+import sqlite3
+from datetime import date
 from pathlib import Path
 
+from manager import backup as backup_mod
 from manager import db
 
+logger = logging.getLogger(__name__)
 
-def manager_db_path() -> Path:
-    """Cesta k databázi; lze přepsat proměnnou prostředí MANAGER_DB_PATH."""
-    override = os.environ.get("MANAGER_DB_PATH", "").strip()
-    return Path(override) if override else db.DEFAULT_DB_PATH
+# Cesta k databázi má jediné místo: manager.backup.manager_db_path
+# (výchozí db.DEFAULT_DB_PATH, přepis přes MANAGER_DB_PATH).
+manager_db_path = backup_mod.manager_db_path
+
+DB_ERROR_MESSAGE = (
+    "Databázi řídicí vrstvy se nepodařilo přečíst – soubor může být "
+    "poškozený nebo nepřístupný. Obnov ji ze zálohy podle "
+    "docs/zalohovani-databaze.md, případně zkontroluj cestu "
+    "MANAGER_DB_PATH. Stav ověří stránka Monitoring."
+)
+
+_PERIOD_RE = re.compile(r"^\d{4}-\d{2}$")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def validate_period(period: str) -> str:
+    """Chyba formátu měsíce YYYY-MM, nebo prázdný řetězec (v pořádku)."""
+    if not period:
+        return ""
+    if not _PERIOD_RE.match(period):
+        return "Období musí být ve tvaru YYYY-MM (např. 2026-12); filtr se nepoužil."
+    month = int(period[5:7])
+    if not 1 <= month <= 12:
+        return "Období musí být platný měsíc ve tvaru YYYY-MM; filtr se nepoužil."
+    return ""
+
+
+def validate_period_range(period_start: str, period_end: str) -> str:
+    """Chyba formátu/pořadí dat YYYY-MM-DD, nebo prázdný řetězec."""
+    if not period_start and not period_end:
+        return ""
+    if not period_start or not period_end:
+        return "Vyplň obě data období (od i do), nebo nech obě prázdná pro poslední období."
+    parsed = []
+    for value in (period_start, period_end):
+        if not _DATE_RE.match(value):
+            return "Data období musí být ve tvaru YYYY-MM-DD (např. 2026-12-01)."
+        try:
+            parsed.append(date.fromisoformat(value))
+        except ValueError:
+            return f"Datum {value} neexistuje; zkontroluj období."
+    if parsed[0] > parsed[1]:
+        return "Začátek období je po jeho konci; prohoď data od/do."
+    return ""
+
+
+def _open(path: Path, *, migrate: bool = False) -> sqlite3.Connection:
+    """Otevře databázi; migrace jen na výslovné přání (zápis/start).
+
+    GET přehledy migraci nespouští (vylepšení 8) — čtou schéma tak,
+    jak je; zápisové akce GUI si migraci vyžádají samy.
+    """
+    if migrate:
+        db.migrate(path)
+    return db.connect(path)
 
 
 def overview(category: str = "", status: str = "", period: str = "",
@@ -22,14 +84,20 @@ def overview(category: str = "", status: str = "", period: str = "",
     období = měsíc vytvoření záznamu ve tvaru YYYY-MM. Pokud databáze
     ještě neexistuje, vrátí prázdný přehled s příznakem db_exists=False
     (GUI pak vysvětlí, že je potřeba nejdřív importovat produkty).
+    Poškozená databáze vrátí db_error, neplatné období period_error.
     """
     path = Path(db_path) if db_path else manager_db_path()
-    result = {"db_exists": path.is_file(), "products": [], "counts": {},
-              "categories": [], "statuses": []}
+    result = {"db_exists": path.is_file(), "db_error": "", "period_error": "",
+              "products": [], "counts": {}, "categories": [], "statuses": []}
+    result["period_error"] = validate_period(period)
     if not result["db_exists"]:
         return result
-    db.migrate(path)
-    conn = db.connect(path)
+    try:
+        conn = _open(path)
+    except (sqlite3.Error, OSError):
+        logger.exception("Přehled řídicí vrstvy: databázi nelze otevřít (%s)", path)
+        result["db_error"] = DB_ERROR_MESSAGE
+        return result
     try:
         result["categories"] = [r[0] for r in conn.execute(
             "SELECT DISTINCT product_type FROM products WHERE product_type IS NOT NULL "
@@ -43,6 +111,8 @@ def overview(category: str = "", status: str = "", period: str = "",
             "pending_approvals": conn.execute(
                 "SELECT COUNT(*) FROM approvals WHERE decision = 'pending'").fetchone()[0],
         }
+        if result["period_error"]:
+            return result
         sql = (
             "SELECT p.sku, p.name, p.product_type, p.production_status, p.created_at, "
             "l.etsy_listing_id, l.state, l.price, l.currency "
@@ -61,6 +131,11 @@ def overview(category: str = "", status: str = "", period: str = "",
         sql += " ORDER BY p.sku"
         result["products"] = [dict(row) for row in conn.execute(sql, params)]
         return result
+    except (sqlite3.Error, OSError):
+        logger.exception("Přehled řídicí vrstvy: dotaz selhal (%s)", path)
+        result.update(db_error=DB_ERROR_MESSAGE, products=[], counts={},
+                      categories=[], statuses=[])
+        return result
     finally:
         conn.close()
 
@@ -70,35 +145,82 @@ def opportunity_queue(db_path: str | Path | None = None) -> dict:
     from manager import opportunities
 
     path = Path(db_path) if db_path else manager_db_path()
-    result = {"db_exists": path.is_file(), "ideas": []}
+    result = {"db_exists": path.is_file(), "db_error": "", "ideas": []}
     if not result["db_exists"]:
         return result
-    db.migrate(path)
-    conn = db.connect(path)
     try:
-        result["ideas"] = opportunities.list_opportunity_queue(conn)
-        return result
-    finally:
-        conn.close()
+        conn = _open(path)
+        try:
+            result["ideas"] = opportunities.list_opportunity_queue(conn)
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        logger.exception("Fronta příležitostí: databázi nelze přečíst (%s)", path)
+        result.update(db_error=DB_ERROR_MESSAGE, ideas=[])
+    return result
 
 
 def analytics_dashboard(period_start: str = "", period_end: str = "",
                         db_path: str | Path | None = None) -> dict:
-    """KPI dashboard a diagnostika pro GUI (body 44 a 46)."""
+    """KPI dashboard a diagnostika pro GUI (body 44 a 46).
+
+    Obě data prázdná = poslední období. Neplatný formát, chybějící
+    jedno datum nebo začátek po konci vrátí period_error a KPI se
+    nepočítá. Poškozená databáze vrátí db_error.
+    """
     from manager import analytics
 
-    if not period_start or not period_end:
+    period_error = validate_period_range(period_start, period_end)
+    if not period_start and not period_end:
         period_start, period_end = analytics.last_period()
     path = Path(db_path) if db_path else manager_db_path()
-    result = {"db_exists": path.is_file(), "period_start": period_start,
+    result = {"db_exists": path.is_file(), "db_error": "",
+              "period_error": period_error, "period_start": period_start,
               "period_end": period_end, "kpi": None, "diagnostics": []}
+    if period_error or not result["db_exists"]:
+        return result
+    try:
+        conn = _open(path)
+        try:
+            result["kpi"] = analytics.kpi_dashboard(conn, period_start, period_end)
+            result["diagnostics"] = analytics.diagnostics(conn, period_start, period_end)
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        logger.exception("Analytika řídicí vrstvy: databázi nelze přečíst (%s)", path)
+        result.update(db_error=DB_ERROR_MESSAGE, kpi=None, diagnostics=[])
+    return result
+
+
+APPROVAL_TYPE_LABELS = {
+    "production": "Výroba",
+    "publication": "Publikace",
+    "price_change": "Změna ceny",
+    "deletion": "Mazání",
+}
+
+
+def pending_approvals(db_path: str | Path | None = None) -> dict:
+    """Čekající schválení pro GUI (vylepšení 1), nejstarší první."""
+    path = Path(db_path) if db_path else manager_db_path()
+    result = {"db_exists": path.is_file(), "db_error": "", "approvals": []}
     if not result["db_exists"]:
         return result
-    db.migrate(path)
-    conn = db.connect(path)
     try:
-        result["kpi"] = analytics.kpi_dashboard(conn, period_start, period_end)
-        result["diagnostics"] = analytics.diagnostics(conn, period_start, period_end)
-        return result
-    finally:
-        conn.close()
+        conn = _open(path)
+        try:
+            rows = conn.execute(
+                "SELECT id, approval_type, entity_type, entity_id, "
+                "requested_by, note, created_at FROM approvals "
+                "WHERE decision = 'pending' ORDER BY id").fetchall()
+            result["approvals"] = [
+                {**dict(row),
+                 "type_label": APPROVAL_TYPE_LABELS.get(
+                     row["approval_type"], row["approval_type"])}
+                for row in rows]
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        logger.exception("Čekající schválení: databázi nelze přečíst (%s)", path)
+        result.update(db_error=DB_ERROR_MESSAGE, approvals=[])
+    return result

@@ -1,0 +1,107 @@
+# Changelog dokumentu systému (bod 74)
+
+Změny oproti dokumentu systému se zapisují jako nové verze zde; historie
+se nepřepisuje. Každý záznam uvádí datum, verzi, co se změnilo a kde je
+změna doložená (kód, dokument nebo commit). Pracovní název celku
+„StorkPilot AI Etsy Manager“ zatím čeká na potvrzení majitele.
+
+## v1.0 — specifikace AI Etsy Manager (11. 12. 2026)
+
+- Původní specifikace majitele: centrální systém pro průzkum trhu, výběr
+  produktů, správu digitálního Etsy obchodu a vyhodnocení prodejů.
+- Sortiment: digitální obrazy/wall-art, PDF plánovače, šablony, grafické
+  prvky; trh Evropa; rozpočet na nástroje pokud možno 0 € (poplatky Etsy
+  nulové nejsou).
+
+## v2.0 — AI Etsy Manager + EtsyBrowser (11. 12. 2026)
+
+- EtsyBrowser se nepřepisuje; zůstává výkonným jádrem a nad ním vzniká
+  řídicí vrstva (evidence, skórování příležitostí, schvalování, ceny a
+  zisk, analytika, experimenty).
+- Lokální SQLite místo NocoDB; produktové soubory zůstávají ve skladu,
+  databáze eviduje metadata a cesty.
+- Wall-art je první produktová řada; další typy až po ověření prodejů.
+- Čtyři produkty ze specifikace jsou kandidáti ke skórování, ne schválený
+  výrobní plán. AI doporučuje a připravuje; výroba, publikace, cena a
+  mazání vyžadují schválení majitele.
+- Typy informací: naměřené, pozorování, výpočet, odhad, hypotéza,
+  neznámé. Žádné záruky prodejů ani pozic ve vyhledávání.
+- Etapy implementace 0–7 převedeny do `vyvoj.md` (85 bodů) a
+  `prompt-hlavni-ai.md`.
+
+## v2.1 — rozhodnutí a implementace řídicí vrstvy (12. 12. 2026)
+
+- Rozhodnutí majitele: SQLite (bod 7), hybridní úložiště se zálohami do
+  cloudu včetně Google Drive (bod 9), Selenium jen omezený fallback
+  s útlumem (bod 13). Všechny drafty na Etsy majitel odstranil (bod 16);
+  body 14–15 (klíče) majitel odložil a blokují živé generování/publikaci.
+- Implementováno a nahráno do `main`: návrh řídicí vrstvy a schéma
+  24 tabulek s migracemi (body 8, 10–12, 21–22), Etapa 1 importy/GUI/
+  schvalování/zálohy (23–28), Etapa 2 Opportunity Engine (29–36),
+  Etapa 3 ceny a brána ceny (38–41), sazby CZ/EUR potvrzené majitelem a
+  Etapa 4 analytika (37, 42–46).
+- Sazby CZ (bez DIČ, listování v EUR): listing 0,20 USD, transakční
+  6,5 %, platební 4 % + 0,30 EUR, regulatorní žádný, DPH na poplatcích
+  21 %; seeduje `manager.pricing.seed_confirmed_fee_rates_cz`.
+
+## v2.2 — lokální dokončení etap 5–7, testů a dokumentace (12. 12. 2026, bez pushe)
+
+- Lokálně, zatím bez nahrání do `main` (majitel schválí najednou):
+  experimenty/sezónní/marketingový plán, checklisty nových typů
+  produktů, lokalizace a verze listingů, publikační brána, audit
+  API vs. Selenium a fallback bez stealth s měřením využití.
+- Testovací strategie a baseline v `docs/testovaci-strategie.md`;
+  dokumentace bodů 69–74 (README, manuál, setup, instrukce, datový
+  slovník, runbook, tento changelog).
+- Schéma databáze má po migracích v1–v6 celkem 29 tabulek řídicí vrstvy
+  plus `schema_migrations`; datový slovník je v
+  `docs/datovy-slovnik.md`.
+- Stále čeká na majitele: manuální body ve `vyvoj.md` (klíče a rotace,
+  oprávnění API, živá ověření uploadu/aktivace, inventář lokálního
+  skladu, licence, selektory, lokalizace, první publikace).
+
+## v2.3 — opravy z celkové kontroly (12. 12. 2026, lokálně, bez pushe)
+
+- Cloud export: denylist vzorů tajemství (`*token*`, `credentials*`,
+  `*.p12`, `*.pem`, `*.key`, `id_rsa*`, `.env*`, `config.json`) –
+  `etsy_tokens.json` ani `credentials.json` se do balíčku nedostanou;
+  `.gitignore` kryje `data/cloud-export/` a WAL/SHM soubory databáze.
+- `MANAGER_DB_PATH` respektují jednotně GUI dotazy, monitoring, zálohy
+  i cloud export (jediné místo: `manager.backup.manager_db_path`).
+- Monitoring nikdy nevyhodí výjimku kvůli stavu prostředí a klíče
+  hledá i v `.env` / `oauth/.env`; poškozená databáze na stránkách
+  `/manager*` ukáže srozumitelnou chybovou stránku místo 500 a neplatné
+  období upozornění. `/manager/monitoring` doplněn do přehledů
+  v README/manual/setup i obou instrukčních souborech.
+- GUI aktivace vynucuje publikační bránu `assert_can_publish`
+  (mapování složky na listing v DB; bez záznamu/licence/schválení se
+  odmítne), mazání evidovaného produktu vyžaduje schválení deletion.
+  Dokumentace poctivě uvádí, že přímé API/Selenium cesty mimo GUI
+  bránu technicky neověřují.
+- Selenium uploader: single režim respektuje `--dry-run` (nic
+  nenahrává) a skutečné použití loguje jako bulk; testy blokují
+  i DNS (`getaddrinfo`) a `connect_ex`; `ruff` je v `requirements.txt`.
+
+## v2.4 — vylepšení 1–10 z kontroly (12. 12. 2026, lokálně, bez pushe)
+
+- Schvalovací akce v GUI (`/manager/approvals`), jednotné
+  spotřebování a 30denní expirace všech schválení včetně zneplatnění
+  po pře-skórování; brány i v přímých API cestách `automation/`
+  (aktivace, mazání draftu, změna ceny, tvorba draftu evidovaného
+  produktu), neevidované položky s varováním, nečitelná DB blokuje.
+- Import CSV návštěvnosti/objednávek z GUI; migrace v7 (CHECK
+  constrainty, unikátní indexy, `approvals.expires_at/consumed_at`)
+  se zálohou a zachováním dat; CSRF token pro POST akce GUI a migrace
+  mimo GET; expirace Etsy tokenu a recence selhaných úloh
+  v monitoringu (jen metadata, hodnoty se nezobrazují).
+- Úklid mrtvého kódu a neutrální názvy (`scroll_page`,
+  `polite_delay`); vyvoj.md: výjimky ze závislostí a opravené
+  zastaralé poznámky. Testy 325 → 340, ruff čistý. Detail a stav
+  jednotlivých vylepšení: `docs/kontrola-2026-12-12.md`.
+
+## Pravidla dalšího verzování
+
+- Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se
+  nemění. Drobné opravy dokumentace bez změny systému verzi nezvyšují.
+- Změna rozhodnutí majitele, architektury, bran, sazeb nebo rozsahu
+  sortimentu vždy znamená nový záznam s datem a odkazem na důkaz.

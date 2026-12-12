@@ -3,11 +3,19 @@
 Import je idempotentní a pouze čte zdrojové složky: nikdy nemaže ani
 nepřesouvá produktové soubory. Nesrovnalosti se vrací v reportu, aby je
 mohl posoudit majitel (docs/navrh-ridici-vrstvy.md, kapitola 2.2).
+
+Cenu/měnu a stav existujícího listingu řízeného bránami (schválení
+price_change/publication, záznam změny ceny/stavu v change_log, nebo
+už publikovaný/aktivní stav) import tiše nepřepíše: ponechá hodnoty
+z databáze a rozdíl ohlásí jako konflikt v reportu. Záporná cena se
+odmítne a ohlásí; chybějící cena/stav v metadatech existující hodnoty
+nemaže.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from pathlib import Path
@@ -45,9 +53,31 @@ def _production_status(data: dict) -> str:
     return "ready_for_listing"
 
 
+def _gate_governed(conn: sqlite3.Connection, listing_id: int,
+                   approval_type: str, field: str) -> bool:
+    """True, pokud cenu/stav listingu už řídí schvalovací brána.
+
+    Důkazem je čekající/schválené schválení daného typu nebo záznam
+    provedené změny v change_log.
+    """
+    row = conn.execute(
+        "SELECT 1 FROM approvals WHERE approval_type = ? "
+        "AND entity_type = 'listings' AND entity_id = ? "
+        "AND decision IN ('pending', 'approved') "
+        "UNION SELECT 1 FROM change_log WHERE entity_type = 'listings' "
+        "AND entity_id = ? AND field = ? LIMIT 1",
+        (approval_type, listing_id, listing_id, field)).fetchone()
+    return row is not None
+
+
 def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
-                    folder: Path, report: dict) -> None:
-    """Vytvoří/aktualizuje jeden listing produktu z listing_data.json."""
+                    folder: Path, report: dict) -> str:
+    """Vytvoří/aktualizuje jeden listing produktu z listing_data.json.
+
+    Vrací výsledný stav listingu. U existujícího listingu řízeného
+    bránami se cena/měna a stav z importu nepřepisují — rozdíl se
+    ohlásí jako konflikt a zůstávají hodnoty z databáze.
+    """
     etsy = data.get("etsy") or {}
     etsy_listing_id = etsy.get("listing_id")
     if etsy_listing_id is not None:
@@ -73,6 +103,43 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
     except (TypeError, ValueError):
         _issue(report, "invalid_price", folder, f"pricing.amount není číslo: {price!r}")
         price = None
+    if price is not None and (not math.isfinite(price) or price < 0):
+        _issue(report, "negative_price", folder,
+               f"pricing.amount je záporná/neplatná cena {price}; "
+               "cena se neimportuje.")
+        price = None
+    currency = pricing.get("currency") or "EUR"
+    imported_state = str(etsy["state"]).lower() if etsy.get("state") else None
+    existing = conn.execute(
+        "SELECT id, price, currency, state FROM listings "
+        "WHERE product_id = ? ORDER BY id LIMIT 1", (product_id,)
+    ).fetchone()
+    if existing:
+        listing_id, old_price, old_currency, old_state = existing
+        live = old_state in ("published", "active")
+        # Chybějící/odmítnutá cena existující cenu ani měnu nemaže.
+        if price is None:
+            price, currency = old_price, old_currency
+        elif (price != old_price or currency != old_currency) and (
+                live or _gate_governed(conn, listing_id, "price_change", "price")):
+            _issue(report, "listing_price_conflict", folder,
+                   f"Importovaná cena {price} {currency} se liší od ceny "
+                   f"{old_price} {old_currency} řízené branou price_change; "
+                   "ponechána cena z databáze, konflikt musí posoudit majitel.")
+            price, currency = old_price, old_currency
+        if imported_state is None:
+            state = old_state
+        elif imported_state != old_state and (
+                live or _gate_governed(conn, listing_id, "publication", "state")):
+            _issue(report, "listing_state_conflict", folder,
+                   f"Importovaný stav '{imported_state}' se liší od stavu "
+                   f"'{old_state}' řízeného publikační branou; ponechán stav "
+                   "z databáze, konflikt musí posoudit majitel.")
+            state = old_state
+        else:
+            state = imported_state
+    else:
+        state = imported_state or "draft"
     tags = data.get("seo_tags") or data.get("tags") or []
     values = (
         etsy_listing_id,
@@ -82,12 +149,9 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
         json.dumps(tags, ensure_ascii=False) if isinstance(tags, list) else str(tags),
         data.get("language") or "en",
         price,
-        pricing.get("currency") or "EUR",
-        str(etsy.get("state") or "draft").lower(),
+        currency,
+        state,
     )
-    existing = conn.execute(
-        "SELECT id FROM listings WHERE product_id = ? ORDER BY id LIMIT 1", (product_id,)
-    ).fetchone()
     if existing:
         conn.execute(
             "UPDATE listings SET etsy_listing_id = ?, url = ?, title = ?, description = ?, "
@@ -101,6 +165,7 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
             "tags, language, price, currency, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (product_id, *values),
         )
+    return state
 
 
 def import_products(conn: sqlite3.Connection, warehouse_root: str | Path) -> dict:
@@ -161,7 +226,13 @@ def import_products(conn: sqlite3.Connection, warehouse_root: str | Path) -> dic
                 product_id = cursor.lastrowid
                 report["created"] += 1
             if data:
-                _upsert_listing(conn, product_id, data, folder, report)
+                final_state = _upsert_listing(conn, product_id, data, folder, report)
+                if final_state in ("published", "active"):
+                    # Stav produktu nesmí odporovat ponechanému stavu
+                    # listingu po konfliktu s publikační branou.
+                    conn.execute(
+                        "UPDATE products SET production_status = 'published', "
+                        "updated_at = datetime('now') WHERE id = ?", (product_id,))
     conn.commit()
     return report
 

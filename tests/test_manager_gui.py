@@ -75,3 +75,151 @@ def test_manager_fronta_prilezitosti(client, tmp_path):
     assert response.text.index("Silná příležitost") < response.text.index("Slabá příležitost")
     assert "European Budget Planner 2027" in response.text
     assert "neznámé" in response.text
+
+
+def test_manager_poskozena_databaze_srozumitelna_chyba(client, tmp_path):
+    (tmp_path / "manager.db").write_bytes(b"tohle neni sqlite" * 10)
+    for path in ("/manager", "/manager/opportunities",
+                 "/manager/analytics", "/manager/monitoring"):
+        response = client.get(path)
+        assert response.status_code == 200, (path, response.text[:300])
+        assert "poškozen" in response.text, path
+        # žádný text výjimky ani 500 stránka
+        assert "DatabaseError" not in response.text
+        assert "file is not a database" not in response.text
+
+
+def test_manager_validace_obdobi(client, tmp_path):
+    db.migrate(tmp_path / "manager.db")
+    response = client.get("/manager", params={"period": "2026-13"})
+    assert response.status_code == 200
+    assert "platný měsíc" in response.text
+
+    response = client.get("/manager", params={"period": "prosinec"})
+    assert "YYYY-MM" in response.text
+
+    response = client.get("/manager/analytics", params={
+        "period_start": "2026-12-10", "period_end": "2026-12-01"})
+    assert response.status_code == 200
+    assert "Začátek období je po jeho konci" in response.text
+
+    response = client.get("/manager/analytics", params={
+        "period_start": "10.12.2026", "period_end": "2026-12-20"})
+    assert "YYYY-MM-DD" in response.text
+
+    response = client.get("/manager/analytics", params={
+        "period_start": "2026-12-01"})
+    assert "Vyplň obě data" in response.text
+
+
+def _gate_setup(client, tmp_path, monkeypatch):
+    """Produkt ve skladu + záznam v DB (mapování přes složku/SKU)."""
+    import json
+    from types import SimpleNamespace
+
+    from gui import products as products_mod
+    from manager import audit
+
+    folder = "SP-261212-01-S_Botanical"
+    base = tmp_path / "singles"
+    product_path = base / folder
+    (product_path / "03_Metadata").mkdir(parents=True)
+    (product_path / "03_Metadata" / "listing_data.json").write_text(
+        json.dumps({"sku": "SP-261212-01-S", "title": "Botanical",
+                    "etsy": {"listing_id": 4242}}), encoding="utf-8")
+    monkeypatch.setitem(products_mod.KINDS, "single", ("Single", base))
+    monkeypatch.setitem(products_mod.KINDS, "bundle",
+                        ("Bundle", tmp_path / "bundles"))
+
+    db_path = tmp_path / "manager.db"
+    db.migrate(db_path)
+    conn = db.connect(db_path)
+    product_id = conn.execute(
+        "INSERT INTO products (sku, product_folder_path, name) "
+        "VALUES ('SP-261212-01-S', ?, 'Botanical')",
+        (str(product_path),)).lastrowid
+    listing_id = conn.execute(
+        "INSERT INTO listings (product_id, etsy_listing_id, title) "
+        "VALUES (?, 4242, 'Botanical')", (product_id,)).lastrowid
+    conn.commit()
+    conn.close()
+
+    started = []
+    monkeypatch.setattr(
+        gui_app, "_start_job",
+        lambda name, func, args=(): started.append(name)
+        or SimpleNamespace(id="test-job"))
+    return folder, product_path, product_id, listing_id, started, audit
+
+
+def test_gui_aktivace_vyzaduje_publikacni_branou(client, tmp_path, monkeypatch):
+    folder, _path, product_id, listing_id, started, audit = _gate_setup(
+        client, tmp_path, monkeypatch)
+    url = f"/products/single/{folder}/activate"
+
+    # Samotný checkbox nestačí: chybí licence i schválení.
+    response = client.post(url, data={"confirm": "on"},
+                           follow_redirects=False)
+    assert response.status_code == 303
+    assert "/jobs/" not in response.headers["location"]
+    assert started == []
+    page = client.get(response.headers["location"])
+    assert "publikační bránou" in page.text
+
+    # Úplná licenční evidence + schválení publikace = brána projde.
+    conn = db.connect(tmp_path / "manager.db")
+    conn.execute(
+        "INSERT INTO licenses_assets "
+        "(product_id, source, license, proof_path, allowed_use) "
+        "VALUES (?, 'vlastní tvorba', 'vlastní', 'doklady/licence.pdf', "
+        "'prodej na Etsy')", (product_id,))
+    conn.commit()
+    approval_id = audit.request_approval(
+        conn, approval_type="publication", entity_type="listings",
+        entity_id=listing_id)
+    audit.decide_approval(conn, approval_id, decision="approved")
+    conn.close()
+
+    response = client.post(url, data={"confirm": "on"},
+                           follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/jobs/test-job"
+    assert len(started) == 1
+
+
+def test_gui_aktivace_bez_databaze_odmitnuta(client, tmp_path, monkeypatch):
+    folder, _path, _pid, _lid, started, _audit = _gate_setup(
+        client, tmp_path, monkeypatch)
+    (tmp_path / "manager.db").unlink()
+    response = client.post(f"/products/single/{folder}/activate",
+                           data={"confirm": "on"}, follow_redirects=False)
+    assert response.status_code == 303
+    assert started == []
+    page = client.get(response.headers["location"])
+    assert "databáze řídicí vrstvy zatím neexistuje" in page.text
+
+
+def test_gui_mazani_evidovaneho_produktu_vyzaduje_schvaleni(
+        client, tmp_path, monkeypatch):
+    folder, product_path, product_id, _lid, _started, audit = _gate_setup(
+        client, tmp_path, monkeypatch)
+    url = f"/products/single/{folder}/delete"
+
+    response = client.post(url, data={"confirm": "on"},
+                           follow_redirects=False)
+    assert response.status_code == 303
+    assert product_path.exists()
+    page = client.get(response.headers["location"])
+    assert "chybí platné schválení mazání" in page.text
+
+    conn = db.connect(tmp_path / "manager.db")
+    approval_id = audit.request_approval(
+        conn, approval_type="deletion", entity_type="products",
+        entity_id=product_id)
+    audit.decide_approval(conn, approval_id, decision="approved")
+    conn.close()
+
+    response = client.post(url, data={"confirm": "on"},
+                           follow_redirects=False)
+    assert response.status_code == 303
+    assert not product_path.exists()
