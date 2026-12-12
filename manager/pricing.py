@@ -1,9 +1,10 @@
 """Ceny a ziskovost řídicí vrstvy (Etapa 3, body 38–41).
 
-Sazby poplatků se nikdy nevymýšlí ani neseedují: dokud majitel
-nepotvrdí zemi platebního účtu a aktuální sazby Etsy (manuální
-bod 37) a nezapíše je do fee_rates se zdrojem a datem účinnosti,
-kalkulátor odmítne počítat. Chybějící sazba je chyba, ne nula —
+Sazby poplatků se nikdy nevymýšlí. Majitel 12. 12. 2026 potvrdil
+zemi platebního účtu (Česká republika, bez DIČ, listování v EUR)
+a sazby Etsy (bod 37) — ty jsou v CONFIRMED_FEE_RATES_CZ a do
+fee_rates je idempotentně zapisuje seed_confirmed_fee_rates_cz.
+Pro jinou zemi/měnu bez zapsaných sazeb kalkulátor odmítne počítat. Chybějící sazba je chyba, ne nula —
 i nulová sazba (např. regulatorní poplatek, který se na zemi
 nevztahuje) musí být zapsaná výslovně se zdrojem.
 
@@ -81,6 +82,49 @@ def add_fee_rate(conn: sqlite3.Connection, *, fee_type: str, country: str,
     return cursor.lastrowid
 
 
+# Bod 37: sazby potvrzené majitelem 12. 12. 2026. Země platebního
+# účtu Česká republika, majitel nemá DIČ, listuje v EUR. Zdroj:
+# oficiální stránky Etsy, ověřeno 12. 12. 2026. valid_from je datum
+# ověření/potvrzení. Listing poplatek je v USD — kalkulátor ho do
+# EUR přepočte jen kurzem dodaným volajícím (fx_rates).
+CONFIRMED_FEE_RATES_CZ = (
+    {"fee_type": "listing", "country": "CZ", "currency": "USD",
+     "fixed_amount": 0.20},
+    {"fee_type": "transaction", "country": "CZ", "currency": "EUR",
+     "rate_percent": 6.5},
+    {"fee_type": "payment_processing", "country": "CZ", "currency": "EUR",
+     "rate_percent": 4.0, "fixed_amount": 0.30},
+    {"fee_type": "regulatory", "country": "CZ", "currency": "EUR",
+     "rate_percent": 0.0},
+    {"fee_type": "vat_on_fees", "country": "CZ", "currency": "EUR",
+     "rate_percent": 21.0},
+)
+CONFIRMED_FEE_RATES_CZ_SOURCE = (
+    "Oficiální stránky Etsy, ověřeno 12. 12. 2026; potvrzeno majitelem "
+    "12. 12. 2026 (ČR, bez DIČ, listování v EUR; regulatorní poplatek "
+    "se na ČR nevztahuje)")
+CONFIRMED_FEE_RATES_CZ_VALID_FROM = "2026-12-12"
+
+
+def seed_confirmed_fee_rates_cz(conn: sqlite3.Connection) -> dict:
+    """Idempotentně zapíše potvrzené sazby CZ do fee_rates (bod 37)."""
+    report = {"inserted": 0, "skipped_existing": 0}
+    for rate in CONFIRMED_FEE_RATES_CZ:
+        exists = conn.execute(
+            "SELECT 1 FROM fee_rates WHERE fee_type = ? AND country = ? "
+            "AND currency = ? AND valid_from = ? AND source = ?",
+            (rate["fee_type"], rate["country"], rate["currency"],
+             CONFIRMED_FEE_RATES_CZ_VALID_FROM,
+             CONFIRMED_FEE_RATES_CZ_SOURCE)).fetchone()
+        if exists:
+            report["skipped_existing"] += 1
+            continue
+        add_fee_rate(conn, valid_from=CONFIRMED_FEE_RATES_CZ_VALID_FROM,
+                     source=CONFIRMED_FEE_RATES_CZ_SOURCE, **rate)
+        report["inserted"] += 1
+    return report
+
+
 def get_fee_rates(conn: sqlite3.Connection, *, country: str,
                   currency: str = "EUR", on_date: str | None = None) -> dict:
     """Aktuálně platné sazby pro zemi/měnu; chybějící vyvolá chybu."""
@@ -90,11 +134,11 @@ def get_fee_rates(conn: sqlite3.Connection, *, country: str,
     for fee_type in FEE_TYPES:
         row = conn.execute(
             "SELECT * FROM fee_rates WHERE fee_type = ? AND country = ? "
-            "AND currency = ? AND valid_from <= ? "
+            "AND valid_from <= ? "
             "AND (valid_to IS NULL OR valid_to >= ?) "
-            "ORDER BY valid_from DESC, id DESC LIMIT 1",
-            (fee_type, country.strip().upper(), currency.strip().upper(),
-             on_date, on_date)).fetchone()
+            "ORDER BY (currency = ?) DESC, valid_from DESC, id DESC LIMIT 1",
+            (fee_type, country.strip().upper(), on_date, on_date,
+             currency.strip().upper())).fetchone()
         if row is None:
             missing.append(fee_type)
         else:
@@ -105,19 +149,33 @@ def get_fee_rates(conn: sqlite3.Connection, *, country: str,
     return rates
 
 
-def _fee_amount(rate: dict, base: Decimal) -> Decimal:
+def _fee_amount(rate: dict, base: Decimal, currency: str = "EUR",
+                fx_rates: dict | None = None) -> Decimal:
     amount = Decimal("0")
     if rate["rate_percent"] is not None:
         amount += base * _dec(rate["rate_percent"]) / Decimal("100")
     if rate["fixed_amount"] is not None:
-        amount += _dec(rate["fixed_amount"])
+        fixed = _dec(rate["fixed_amount"])
+        rate_currency = (rate.get("currency") or currency).upper()
+        if rate_currency != currency.upper():
+            # Pevná částka v jiné měně (listing 0,20 USD) se přepočte
+            # jen kurzem dodaným volajícím; kurz se nikdy nevymýšlí.
+            fx = (fx_rates or {}).get(rate_currency)
+            if fx is None:
+                raise MissingFeeRateError(
+                    [f"{rate['fee_type']} (chybí kurz {rate_currency}->"
+                     f"{currency.upper()})"], rate.get("country") or "?",
+                    currency.upper())
+            fixed *= _dec(fx)
+        amount += fixed
     return amount.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 def calculate(conn: sqlite3.Connection, *, price: float, country: str,
               currency: str = "EUR", shipping: float = 0.0,
               discount_percent: float = 0.0, costs: float = 0.0,
-              on_date: str | None = None) -> dict:
+              on_date: str | None = None,
+              fx_rates: dict | None = None) -> dict:
     """Poplatky a čistý příspěvek jednoho prodeje z konfigurovatelných sazeb.
 
     Procentní poplatky se počítají z ceny po slevě plus dopravy,
@@ -137,9 +195,11 @@ def calculate(conn: sqlite3.Connection, *, price: float, country: str,
     breakdown = {}
     for fee_type in ("listing", "transaction", "payment_processing",
                      "regulatory"):
-        breakdown[fee_type] = _fee_amount(rates[fee_type], gross)
+        breakdown[fee_type] = _fee_amount(rates[fee_type], gross,
+                                          currency, fx_rates)
     fees_before_vat = sum(breakdown.values(), Decimal("0"))
-    breakdown["vat_on_fees"] = _fee_amount(rates["vat_on_fees"], fees_before_vat)
+    breakdown["vat_on_fees"] = _fee_amount(rates["vat_on_fees"],
+                                           fees_before_vat, currency, fx_rates)
     total_fees = fees_before_vat + breakdown["vat_on_fees"]
     net = gross - total_fees - _dec(costs).quantize(_CENT)
     return {
@@ -155,6 +215,7 @@ def calculate(conn: sqlite3.Connection, *, price: float, country: str,
         "net_contribution": _money(net),
         "rates_used": {name: {"rate_percent": r["rate_percent"],
                               "fixed_amount": r["fixed_amount"],
+                              "currency": r["currency"],
                               "valid_from": r["valid_from"],
                               "source": r["source"]}
                        for name, r in rates.items()},
@@ -163,7 +224,9 @@ def calculate(conn: sqlite3.Connection, *, price: float, country: str,
             "DPH z ostatních poplatků.",
             "Listing poplatek započten celý na jeden prodej "
             "(amortizace přes více prodejů není známá).",
-            "Měna sazeb = měna ceny, kurzový přepočet se neprovádí.",
+            "Pevná částka v jiné měně než cena (listing USD) se "
+            "přepočítá jen kurzem dodaným volajícím (fx_rates); "
+            "bez kurzu se nepočítá.",
         ],
         "unknowns": ["Reálná konverze a počet prodejů nejsou součástí "
                      "kalkulace jednoho prodeje."],

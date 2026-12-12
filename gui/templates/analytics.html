@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Analytika – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>KPI dashboard</h1>
+<p class="muted">Období {{ d.period_start }} – {{ d.period_end }}. Chybějící data se zobrazují jako neznámá, nedopočítávají se.</p>
+<form method="get" action="/manager/analytics">
+  <label>Od <input type="date" name="period_start" value="{{ d.period_start }}"></label>
+  <label>Do <input type="date" name="period_end" value="{{ d.period_end }}"></label>
+  <button type="submit">Zobrazit</button>
+</form>
+
+{% if not d.db_exists %}
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů.</p>
+{% elif d.kpi %}
+<table>
+  <thead><tr><th>Metrika</th><th>Hodnota</th></tr></thead>
+  <tbody>
+    <tr><td>Visits</td><td>{{ d.kpi.visits if d.kpi.visits is not none else "neznámé" }}</td></tr>
+    <tr><td>Views</td><td>{{ d.kpi.views if d.kpi.views is not none else "neznámé" }}</td></tr>
+    <tr><td>Favorites</td><td>{{ d.kpi.favorites if d.kpi.favorites is not none else "neznámé" }}</td></tr>
+    <tr><td>Objednávky</td><td>{{ d.kpi.orders }}</td></tr>
+    <tr><td>Konverze (objednávky/visits)</td><td>{{ d.kpi.conversion_rate if d.kpi.conversion_rate is not none else "neznámá" }}</td></tr>
+    {% for currency, amount in d.kpi.revenue.items() %}
+    <tr><td>Revenue ({{ currency }})</td><td>{{ amount if amount is not none else "neznámé" }}</td></tr>
+    {% endfor %}
+    {% for currency, amount in d.kpi.net_contribution.items() %}
+    <tr><td>Čistý příspěvek ({{ currency }})</td><td>{{ amount if amount is not none else "neznámý" }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted">Zdroje: {{ (d.kpi.traffic_sources + d.kpi.order_sources) | join(", ") or "žádné importované" }}.</p>
+{% if d.kpi.unknown %}
+<p class="muted">Neznámé položky: {{ d.kpi.unknown | join("; ") }}.</p>
+{% endif %}
+
+<h2>Diagnostika (hypotézy, ne závěry)</h2>
+{% if d.diagnostics %}
+<ul>
+  {% for f in d.diagnostics %}
+  <li><strong>{{ f.rule }}</strong>: {{ f.observation }}
+      Možné příčiny: {{ f.possible_causes | join(", ") }}.
+      Ověření: {{ f.suggested_check }}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">Žádné diagnostické pravidlo se nespustilo.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -80,3 +80,25 @@ def opportunity_queue(db_path: str | Path | None = None) -> dict:
         return result
     finally:
         conn.close()
+
+
+def analytics_dashboard(period_start: str = "", period_end: str = "",
+                        db_path: str | Path | None = None) -> dict:
+    """KPI dashboard a diagnostika pro GUI (body 44 a 46)."""
+    from manager import analytics
+
+    if not period_start or not period_end:
+        period_start, period_end = analytics.last_period()
+    path = Path(db_path) if db_path else manager_db_path()
+    result = {"db_exists": path.is_file(), "period_start": period_start,
+              "period_end": period_end, "kpi": None, "diagnostics": []}
+    if not result["db_exists"]:
+        return result
+    db.migrate(path)
+    conn = db.connect(path)
+    try:
+        result["kpi"] = analytics.kpi_dashboard(conn, period_start, period_end)
+        result["diagnostics"] = analytics.diagnostics(conn, period_start, period_end)
+        return result
+    finally:
+        conn.close()

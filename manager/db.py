@@ -365,12 +365,44 @@ ALTER TABLE prices_costs ADD COLUMN recurrence_period TEXT;
 ALTER TABLE prices_costs ADD COLUMN note TEXT;
 """
 
+# Bod 42–43: klíč položky objednávky pro idempotenci a unikátnost
+# návštěvnosti včetně zdroje návštěvnosti (traffic_source).
+_SCHEMA_V4 = """
+ALTER TABLE order_items ADD COLUMN title TEXT;
+ALTER TABLE order_items ADD COLUMN external_key TEXT;
+CREATE UNIQUE INDEX idx_order_items_external_key
+    ON order_items(external_key) WHERE external_key IS NOT NULL;
+CREATE TABLE traffic_analytics_v4 (
+    id INTEGER PRIMARY KEY,
+    listing_id INTEGER REFERENCES listings(id),
+    period_start TEXT NOT NULL,
+    period_end TEXT NOT NULL,
+    visits INTEGER,
+    views INTEGER,
+    favorites INTEGER,
+    conversion_rate REAL,
+    traffic_source TEXT NOT NULL DEFAULT '',
+    source TEXT,
+    imported_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (listing_id, period_start, period_end, source, traffic_source)
+);
+INSERT INTO traffic_analytics_v4 (id, listing_id, period_start, period_end,
+    visits, views, favorites, conversion_rate, traffic_source, source, imported_at)
+SELECT id, listing_id, period_start, period_end, visits, views, favorites,
+    conversion_rate, COALESCE(traffic_source, ''), source, imported_at
+FROM traffic_analytics;
+DROP TABLE traffic_analytics;
+ALTER TABLE traffic_analytics_v4 RENAME TO traffic_analytics;
+CREATE INDEX idx_traffic_listing ON traffic_analytics(listing_id);
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _SCHEMA_V1),
     (2, _SCHEMA_V2),
     (3, _SCHEMA_V3),
+    (4, _SCHEMA_V4),
 ]
 
 

@@ -134,9 +134,8 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 
 ## F. Implementace — Etapa 3: ceny a ziskovost
 
-- [ ] 37. [MANUÁLNĚ] Potvrdit zemi platebního účtu a aktuální sazby poplatků Etsy pro Fee_Rates | Priorita: P1 | Závislosti: 22 | Ověření: Sazby zapsané se zdrojem a datem účinnosti
-  - Poznámka po dokončení:
-
+- [x] 37. [MANUÁLNĚ] Potvrdit zemi platebního účtu a aktuální sazby poplatků Etsy pro Fee_Rates | Priorita: P1 | Závislosti: 22 | Ověření: Sazby zapsané se zdrojem a datem účinnosti
+  - Poznámka po dokončení: Dokončeno 2026-12-12: majitel potvrdil zemi platebního účtu Česká republika, bez DIČ, listování v EUR. Sazby (oficiální stránky Etsy, ověřeno 12. 12. 2026): listing 0,20 USD, transakční 6,5 %, platební zpracování 4 % + 0,30 EUR, regulatorní 0 % (na ČR se nevztahuje, zapsáno výslovně), DPH na poplatcích 21 %. manager/pricing.py: CONFIRMED_FEE_RATES_CZ + seed_confirmed_fee_rates_cz idempotentně zapisuje do fee_rates se zdrojem a datem ověření 2026-12-12. Listing v USD se do EUR přepočte jen kurzem dodaným volajícím (fx_rates), bez kurzu kalkulátor odmítne počítat — kurz se nevymýšlí. Test seedu i kalkulace (10 EUR, kurz 0,90 jen v testu: poplatky 1,85, příspěvek 8,15).
 - [x] 38. Tabulka Fee_Rates a kalkulace poplatků a čistého příspěvku z konfigurovatelných sazeb | Priorita: P1 | Závislosti: 37 | Ověření: Jednotkové testy kalkulace; ruční přepočet sedí; změna sazby bez zásahu do kódu
   - Poznámka po dokončení: Dokončeno 2026-12-12: manager/pricing.py: add_fee_rate (zdroj+datum účinnosti+země povinné), get_fee_rates a calculate s breakdownem (listing/transakční/platební/regulatorní/DPH z poplatků), zaokrouhlování HALF_UP na centy. Bez potvrzených sazeb MissingFeeRateError — chybějící sazba není nula, ani nulová sazba se neseeduje. Skutečné sazby čekají na manuální bod 37; testy používají zjevně fiktivní sazby a ruční přepočet sedí (10 EUR → poplatky 2,40, příspěvek 6,00 při nákladech 1,60). Změna sazby jen zápisem do fee_rates (test účinnosti).
 - [x] 39. Evidence nákladů (Prices_Costs): licence, assety, software, reklama; opakované náklady | Priorita: P2 | Závislosti: 22 | Ověření: Testy evidence nákladů; náklad se projeví v čistém příspěvku
@@ -147,21 +146,16 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
   - Poznámka po dokončení: Dokončeno 2026-12-12: price_recommendation v manager/pricing.py: tržní reference ze snapshotů konkurence (medián, p25/p75, velikost vzorku, data pozorování), doporučení z market_research a interní doporučená cena z nákladů+marže vždy odděleně s popisky — interní cena se neprezentuje jako tržní průměr (test). Brána změny ceny: propose_price zakládá čekající price_change, apply_price_change bez schválení majitele odmítne a nic nemění, schválení je jednorázové, zápis jen lokálně do listings+change_log, na Etsy se neprovádí (čeká na majitele/bod 18). Skutečné sazby čekají na bod 37.
 ## G. Implementace — Etapa 4: analytika a dashboard
 
-- [ ] 42. Import objednávek a položek (Orders, Order_Items) z exportu Shop Manageru a/nebo API podle oprávnění, idempotentně | Priorita: P1 | Závislosti: 3, 22 | Ověření: Testy importu na vzorovém exportu; opakovaný import nevytvoří duplicity
-  - Poznámka po dokončení:
-
-- [ ] 43. Import návštěvnosti (Traffic_Analytics): visits, views, favorites, zdroje, období a zdroj dat | Priorita: P1 | Závislosti: 3, 22 | Ověření: Testy importu; každá metrika má zdroj, období a datum aktualizace
-  - Poznámka po dokončení:
-
-- [ ] 44. Dashboard KPI: visits, views, favorites, orders, konverze, revenue, net contribution se zdrojem a obdobím | Priorita: P1 | Závislosti: 42, 43 | Ověření: Testy GUI; konverze ze shodných definic a období
-  - Poznámka po dokončení:
-
-- [ ] 45. Týdenní report podle šablony dokumentu v2.0 bez ručního přepisování | Priorita: P2 | Závislosti: 44 | Ověření: Report vygenerován z testovacích dat; obsahuje KPI, experimenty, doporučení a úkoly
-  - Poznámka po dokončení:
-
-- [ ] 46. Diagnostická pravidla (nízká návštěvnost, návštěvnost bez objednávek apod.) jako hypotézy, ne závěry | Priorita: P2 | Závislosti: 44 | Ověření: Testy pravidel na vzorových datech; výstup označen jako hypotéza
-  - Poznámka po dokončení:
-
+- [x] 42. Import objednávek a položek (Orders, Order_Items) z exportu Shop Manageru a/nebo API podle oprávnění, idempotentně | Priorita: P1 | Závislosti: 3, 22 | Ověření: Testy importu na vzorovém exportu; opakovaný import nevytvoří duplicity
+  - Poznámka po dokončení: Dokončeno 2026-12-12: manager/analytics.py import_orders + import_orders_csv (export Shop Manageru, aliasy hlaviček EN/CS): idempotentně podle etsy_receipt_id a external_key položky (migrace v4), vazba na listing přes etsy_listing_id/SKU, nevyřešené položky v reportu, chybějící částky zůstávají neznámé, osobní údaje kupujících se neimportují. Živé API čeká na bod 3. Testy importu i opakovaného importu bez duplicit na vzorovém exportu.
+- [x] 43. Import návštěvnosti (Traffic_Analytics): visits, views, favorites, zdroje, období a zdroj dat | Priorita: P1 | Závislosti: 3, 22 | Ověření: Testy importu; každá metrika má zdroj, období a datum aktualizace
+  - Poznámka po dokončení: Dokončeno 2026-12-12: import_traffic + import_traffic_csv: visits/views/favorites, zdroj návštěvnosti, období, povinný zdroj dat a datum importu; unikátnost včetně traffic_source (migrace v4 přetváří tabulku), chybějící metrika = neznámá, záporné hodnoty a neplatné období se přeskočí. Testy idempotence a dvou zdrojů návštěvnosti téhož období.
+- [x] 44. Dashboard KPI: visits, views, favorites, orders, konverze, revenue, net contribution se zdrojem a obdobím | Priorita: P1 | Závislosti: 42, 43 | Ověření: Testy GUI; konverze ze shodných definic a období
+  - Poznámka po dokončení: Dokončeno 2026-12-12: kpi_dashboard + GUI stránka /manager/analytics: visits, views, favorites, objednávky, konverze (jen z naměřených visits a objednávek za stejné období, jinak neznámá), revenue/čistý příjem/náklady/čistý příspěvek odděleně podle měny, zdroje a období, seznam neznámých položek včetně varování na překryv období. Testy KPI i GUI (TestClient).
+- [x] 45. Týdenní report podle šablony dokumentu v2.0 bez ručního přepisování | Priorita: P2 | Závislosti: 44 | Ověření: Report vygenerován z testovacích dat; obsahuje KPI, experimenty, doporučení a úkoly
+  - Poznámka po dokončení: Dokončeno 2026-12-12: weekly_report generuje markdown report z databáze bez ručního přepisování: KPI se zdroji a neznámými položkami, experimenty, doporučení s typem informace a jistotou, diagnostické hypotézy a otevřené úkoly. Test na vzorových datech ověřuje všechny sekce.
+- [x] 46. Diagnostická pravidla (nízká návštěvnost, návštěvnost bez objednávek apod.) jako hypotézy, ne závěry | Priorita: P2 | Závislosti: 44 | Ověření: Testy pravidel na vzorových datech; výstup označen jako hypotéza
+  - Poznámka po dokončení: Dokončeno 2026-12-12: diagnostics — pravidla chybí data / nízká návštěvnost / návštěvnost bez objednávek / oblíbené bez objednávek / listing s návštěvností bez prodeje; výstup vždy info_type=hypothesis s možnými příčinami a návrhem ověření, ne závěr. Testy pravidel na vzorových datech. Celá sada po dávce 243 passed, ruff čistý.
 ## H. Implementace — Etapa 5: experimenty, sezónnost, marketing
 
 - [ ] 47. Evidence experimentů: hypotéza, jedna změna, výchozí stav, metriky před/po, rozhodnutí | Priorita: P2 | Závislosti: 44 | Ověření: Testy evidence; experiment bez výchozího stavu nelze uzavřít

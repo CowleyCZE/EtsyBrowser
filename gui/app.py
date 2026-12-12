@@ -39,6 +39,7 @@ NAV = [
     ("/products", "Sklad produktů"),
     ("/manager", "Řídicí vrstva"),
     ("/manager/opportunities", "Příležitosti"),
+    ("/manager/analytics", "Analytika"),
     ("/health", "Co doplnit"),
     ("/diagnostics", "Diagnostika"),
     ("/mockups", "Mockupy"),
@@ -111,6 +112,15 @@ def manager_opportunities_page(request: Request):
     from manager import queries as manager_queries
     data = manager_queries.opportunity_queue()
     return render(request, "opportunities.html", d=data)
+
+
+# --- Řídicí vrstva: KPI dashboard a diagnostika (body 44 a 46) ---
+@app.get("/manager/analytics", response_class=HTMLResponse)
+def manager_analytics_page(request: Request, period_start: str = "",
+                           period_end: str = ""):
+    from manager import queries as manager_queries
+    data = manager_queries.analytics_dashboard(period_start, period_end)
+    return render(request, "analytics.html", d=data)
 
 
 # --- GUI-2: Připojení k Etsy ---

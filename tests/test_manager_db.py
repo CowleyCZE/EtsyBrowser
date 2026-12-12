@@ -30,8 +30,8 @@ def test_migrace_vytvori_vsech_24_tabulek(tmp_path):
     path = tmp_path / "manager.db"
     result = db.migrate(path)
     assert result["version_before"] == 0
-    assert result["version_after"] == 3
-    assert result["applied"] == [1, 2, 3]
+    assert result["version_after"] == 4
+    assert result["applied"] == [1, 2, 3, 4]
     assert result["backup_path"] is None  # nová databáze se nezálohuje
     assert EXPECTED_TABLES <= _tables(path)
 
@@ -41,7 +41,7 @@ def test_migrace_je_idempotentni(tmp_path):
     db.migrate(path)
     result = db.migrate(path)
     assert result["applied"] == []
-    assert result["version_before"] == result["version_after"] == 3
+    assert result["version_before"] == result["version_after"] == 4
     assert result["backup_path"] is None
 
 
@@ -53,9 +53,9 @@ def test_zaloha_pred_dalsi_migraci(tmp_path):
     conn.commit()
     conn.close()
 
-    v2 = db.MIGRATIONS + [(4, "CREATE TABLE testovaci (id INTEGER PRIMARY KEY);")]
+    v2 = db.MIGRATIONS + [(99, "CREATE TABLE testovaci (id INTEGER PRIMARY KEY);")]
     result = db.migrate(path, migrations=v2)
-    assert result["applied"] == [4]
+    assert result["applied"] == [99]
     assert result["backup_path"] is not None
 
     # Záloha obsahuje data před migrací a nemá novou tabulku.
@@ -64,7 +64,7 @@ def test_zaloha_pred_dalsi_migraci(tmp_path):
     conn = db.connect(result["backup_path"])
     try:
         assert conn.execute("SELECT name FROM niches").fetchone()[0] == "botanical wall art"
-        assert db.current_version(conn) == 3
+        assert db.current_version(conn) == 4
     finally:
         conn.close()
 
