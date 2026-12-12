@@ -137,18 +137,14 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 - [ ] 37. [MANUÁLNĚ] Potvrdit zemi platebního účtu a aktuální sazby poplatků Etsy pro Fee_Rates | Priorita: P1 | Závislosti: 22 | Ověření: Sazby zapsané se zdrojem a datem účinnosti
   - Poznámka po dokončení:
 
-- [ ] 38. Tabulka Fee_Rates a kalkulace poplatků a čistého příspěvku z konfigurovatelných sazeb | Priorita: P1 | Závislosti: 37 | Ověření: Jednotkové testy kalkulace; ruční přepočet sedí; změna sazby bez zásahu do kódu
-  - Poznámka po dokončení:
-
-- [ ] 39. Evidence nákladů (Prices_Costs): licence, assety, software, reklama; opakované náklady | Priorita: P2 | Závislosti: 22 | Ověření: Testy evidence nákladů; náklad se projeví v čistém příspěvku
-  - Poznámka po dokončení:
-
-- [ ] 40. Simulace změny ceny a slevy u listingu včetně dopadu na čistý příspěvek | Priorita: P2 | Závislosti: 38 | Ověření: Testy simulace; předpoklady a neznámé položky jsou viditelné
-  - Poznámka po dokončení:
-
-- [ ] 41. Napojit doporučení ceny z market_research na kalkulaci (tržní cena vs. interní doporučená cena odděleně) | Priorita: P2 | Závislosti: 38 | Ověření: Test: doporučená cena se neprezentuje jako tržní průměr; medián má velikost vzorku
-  - Poznámka po dokončení:
-
+- [x] 38. Tabulka Fee_Rates a kalkulace poplatků a čistého příspěvku z konfigurovatelných sazeb | Priorita: P1 | Závislosti: 37 | Ověření: Jednotkové testy kalkulace; ruční přepočet sedí; změna sazby bez zásahu do kódu
+  - Poznámka po dokončení: Dokončeno 2026-12-12: manager/pricing.py: add_fee_rate (zdroj+datum účinnosti+země povinné), get_fee_rates a calculate s breakdownem (listing/transakční/platební/regulatorní/DPH z poplatků), zaokrouhlování HALF_UP na centy. Bez potvrzených sazeb MissingFeeRateError — chybějící sazba není nula, ani nulová sazba se neseeduje. Skutečné sazby čekají na manuální bod 37; testy používají zjevně fiktivní sazby a ruční přepočet sedí (10 EUR → poplatky 2,40, příspěvek 6,00 při nákladech 1,60). Změna sazby jen zápisem do fee_rates (test účinnosti).
+- [x] 39. Evidence nákladů (Prices_Costs): licence, assety, software, reklama; opakované náklady | Priorita: P2 | Závislosti: 22 | Ověření: Testy evidence nákladů; náklad se projeví v čistém příspěvku
+  - Poznámka po dokončení: Dokončeno 2026-12-12: Evidence nákladů v manager/pricing.py (add_cost/list_costs/total_costs): licence, asset, software, reklama, AI kredity, nástroj, čas; opakované náklady s obdobím (migrace v3: recurrence_period+note), násobení počtem období, náklady v jiné měně zvlášť bez přepočtu. calculate_for_listing projeví náklady produktu i listingu v čistém příspěvku (test).
+- [x] 40. Simulace změny ceny a slevy u listingu včetně dopadu na čistý příspěvek | Priorita: P2 | Závislosti: 38 | Ověření: Testy simulace; předpoklady a neznámé položky jsou viditelné
+  - Poznámka po dokončení: Dokončeno 2026-12-12: simulate_price_change + propose_price v manager/pricing.py: simulace nové ceny/slevy s dopadem na čistý příspěvek, předpoklady a neznámé (elasticita, konverze) ve výstupu; návrh ceny se ukládá jako AI doporučení (info_type calculation) s podklady. Test slevy 20 % sedí ručně. Skutečné sazby čekají na bod 37.
+- [x] 41. Napojit doporučení ceny z market_research na kalkulaci (tržní cena vs. interní doporučená cena odděleně) | Priorita: P2 | Závislosti: 38 | Ověření: Test: doporučená cena se neprezentuje jako tržní průměr; medián má velikost vzorku
+  - Poznámka po dokončení: Dokončeno 2026-12-12: price_recommendation v manager/pricing.py: tržní reference ze snapshotů konkurence (medián, p25/p75, velikost vzorku, data pozorování), doporučení z market_research a interní doporučená cena z nákladů+marže vždy odděleně s popisky — interní cena se neprezentuje jako tržní průměr (test). Brána změny ceny: propose_price zakládá čekající price_change, apply_price_change bez schválení majitele odmítne a nic nemění, schválení je jednorázové, zápis jen lokálně do listings+change_log, na Etsy se neprovádí (čeká na majitele/bod 18). Skutečné sazby čekají na bod 37.
 ## G. Implementace — Etapa 4: analytika a dashboard
 
 - [ ] 42. Import objednávek a položek (Orders, Order_Items) z exportu Shop Manageru a/nebo API podle oprávnění, idempotentně | Priorita: P1 | Závislosti: 3, 22 | Ověření: Testy importu na vzorovém exportu; opakovaný import nevytvoří duplicity

@@ -359,11 +359,18 @@ ALTER TABLE product_ideas ADD COLUMN score_evidence TEXT;
 ALTER TABLE product_ideas ADD COLUMN score_unknown TEXT;
 """
 
+# Bod 39: poznámka a období opakovaného nákladu.
+_SCHEMA_V3 = """
+ALTER TABLE prices_costs ADD COLUMN recurrence_period TEXT;
+ALTER TABLE prices_costs ADD COLUMN note TEXT;
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _SCHEMA_V1),
     (2, _SCHEMA_V2),
+    (3, _SCHEMA_V3),
 ]
 
 
