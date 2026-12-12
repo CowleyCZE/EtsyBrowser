@@ -85,8 +85,8 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 
 ## D. Implementace — Etapa 1: databáze a import
 
-- [ ] 22. Implementovat schéma databáze a verzované migrace včetně zálohy před migrací | Priorita: P1 | Závislosti: 8, 19 | Ověření: python -m pytest tests (nové testy migrací) + ruff check . --select E9,F63,F7,F82
-  - Poznámka po dokončení:
+- [x] 22. Implementovat schéma databáze a verzované migrace včetně zálohy před migrací | Priorita: P1 | Závislosti: 8, 19 | Ověření: python -m pytest tests (nové testy migrací) + ruff check . --select E9,F63,F7,F82
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): balíček manager/ (db.py) — schéma v1 s 24 tabulkami, verzované migrace, záloha před migrací existující databáze, idempotence. Nové offline testy tests/test_manager_db.py (6). Celkem 205 testů prošlo (baseline 199), ruff bez chyb. Databáze a zálohy jsou v .gitignore.
 
 - [ ] 23. Idempotentní import produktových složek a listing_data.json do Products/Listings podle SKU, bez mazání a přesouvání souborů | Priorita: P1 | Závislosti: 22 | Ověření: Testy importu (tmp_path) + opakovaný import nevytvoří duplicity; report nesrovnalostí
   - Poznámka po dokončení:

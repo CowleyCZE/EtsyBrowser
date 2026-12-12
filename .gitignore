@@ -104,3 +104,7 @@ tools/realesrgan/
 
 # Lokální konfigurace (může obsahovat přihlašovací údaje; vzor je config.example.json)
 config.json
+
+# Databáze řídicí vrstvy a její zálohy (lokální data)
+data/manager.db
+data/backups/
