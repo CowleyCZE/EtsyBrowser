@@ -43,6 +43,7 @@
   var jobId = location.pathname.split("/")[2];
   var refreshMeta = document.querySelector('meta[http-equiv="refresh"]');
   var knownLog = {{ j.log | length }};
+  var wasActive = {{ 'true' if j.active else 'false' }};
 
   function poll() {
     fetch("/jobs/" + jobId + "/api").then(function (r) { return r.json(); }).then(function (data) {
@@ -57,11 +58,11 @@
         document.getElementById("job-log").textContent = data.log.join("\n");
         knownLog = data.log.length;
       }
-      if (!data.active) location.reload();
+      if (!data.active) { clearInterval(timer); if (wasActive) location.reload(); }
     }).catch(function () { /* GUI nedostupné - zkusit znovu */ });
   }
 
-  setInterval(poll, 2000);
+  var timer = setInterval(poll, 2000);
   poll();
 })();
 </script>

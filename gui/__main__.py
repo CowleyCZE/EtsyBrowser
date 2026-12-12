@@ -1,12 +1,33 @@
 """Spuštění GUI jedním příkazem: python -m gui  ->  http://127.0.0.1:8080"""
 
+import logging
 import os
+import re
 import sys
 import webbrowser
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
+
+
+class _PollingAccessFilter(logging.Filter):
+    """Potlačí uvicorn access log pro polling endpointy úloh (úspěšné GET).
+
+    Stránky se na stav úloh ptají každé 2–3 s; bez filtru terminál zaplaví
+    řádky GET /jobs/api a GET /jobs/<id>/api. Ostatní requesty i chyby
+    (status != 200) se logují dál.
+    """
+
+    _POLLING_PATH = re.compile(r"^/jobs(/[^/]+)?/api$")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args if isinstance(record.args, tuple) else ()
+        if len(args) >= 5:
+            _client, method, path, _version, status = args[:5]
+            if method == "GET" and status == 200 and self._POLLING_PATH.match(str(path)):
+                return False
+        return True
 
 
 def _is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
@@ -53,6 +74,7 @@ def main() -> None:
             webbrowser.open(url)
         except Exception:  # noqa: BLE001
             pass
+    logging.getLogger("uvicorn.access").addFilter(_PollingAccessFilter())
     # Jen localhost: klíče a hesla nesmí být dostupné z jiných počítačů
     uvicorn.run("gui.app:app", host="127.0.0.1", port=port, log_level="info")
 

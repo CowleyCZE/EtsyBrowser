@@ -83,8 +83,8 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 
 ## C. Implementace — Etapa 0: bezpečnost a stabilizace
 
-- [ ] 14. [MANUÁLNĚ] Zneplatnit uniklý Pollinations klíč v jeho UI (bod P0 z opravy-todo.md) | Priorita: P1 | Závislosti: žádné | Ověření: Uživatel potvrdí zneplatnění; starý klíč nefunguje
-  - Poznámka po dokončení: Otevřeno. Poznámka (12. 12. 2026): majitel rozhodl pokračovat ve vývoji bez bodů 14 a 15; riziko zneužití uniklého klíče trvá do zneplatnění. Body 14–15 blokují živé generování a publikaci, ne analýzu a lokální vývoj.
+- [x] 14. [MANUÁLNĚ] Zneplatnit uniklý Pollinations klíč v jeho UI (bod P0 z opravy-todo.md) | Priorita: P1 | Závislosti: žádné | Ověření: Uživatel potvrdí zneplatnění; starý klíč nefunguje
+  - Poznámka po dokončení: Hotovo 12. 12. 2026 – majitel uniklý Pollinations klíč zneplatnil a zadal nový lokálně (mimo git). Bod 15 (rotace ostatních údajů) zůstává otevřený.
 
 - [ ] 15. [MANUÁLNĚ] Rotovat přihlašovací údaje (Etsy heslo, Groq/Pollinations klíče, oauth/.env) a ověřit funkčnost napojení | Priorita: P1 | Závislosti: 14 | Ověření: Diagnostika GUI bez chyb klíčů/tokenu; zápis do docs/cli_report_<datum>.md
   - Poznámka po dokončení:
@@ -312,4 +312,4 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - P3: 11
 - [MANUÁLNĚ]: 16
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 12. 12. 2026 (lokálně, bez pushe): hotovo [x] 62, rozpracováno [~] 9, otevřeno [ ] 14
+- Stav k 12. 12. 2026: hotovo [x] 63, rozpracováno [~] 9, otevřeno [ ] 13

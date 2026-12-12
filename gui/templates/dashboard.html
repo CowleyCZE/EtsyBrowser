@@ -76,6 +76,7 @@
 
   function poll() {
     fetch("/jobs/api").then(function (r) { return r.json(); }).then(function (data) {
+      if (!data.active) clearInterval(timer);
       var body = JSON.stringify(data.items);
       if (body === lastJson) return;
       lastJson = body;
@@ -83,7 +84,7 @@
     }).catch(function () {});
   }
 
-  setInterval(poll, 3000);
+  var timer = setInterval(poll, 3000);
   poll();
 })();
 </script>
