@@ -45,8 +45,8 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 - [x] 9. Zvolit úložiště produktových souborů a záloh (lokálně / OneDrive / hybrid) a rozhodnutí zapsat | Priorita: P1 | Závislosti: 1 | Ověření: Rozhodnutí zdokumentováno v poznámce bodu
   - Poznámka po dokončení: Doplněno (12. 12. 2026): Uživatel zvolil možnost A — hybrid (soubory lokálně jako dnes, zálohy do cloudu) a doplnil Google Drive jako cloudové úložiště záloh vedle případného OneDrive.
 
-- [ ] 10. Navrhnout rozhraní mezi řídicí a výkonnou vrstvou: zadání výroby, návrat výsledku úlohy, idempotence importů a draftů | Priorita: P1 | Závislosti: 8 | Ověření: Návrh v docs/ včetně pravidel prevence duplicit
-  - Poznámka po dokončení:
+- [x] 10. Navrhnout rozhraní mezi řídicí a výkonnou vrstvou: zadání výroby, návrat výsledku úlohy, idempotence importů a draftů | Priorita: P1 | Závislosti: 8 | Ověření: Návrh v docs/ včetně pravidel prevence duplicit
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): rozhraní vrstev a 6 pravidel idempotence/prevence duplicit v docs/navrh-ridici-vrstvy.md kap. 2.
 
 - [ ] 11. Navrhnout schvalovací brány (výroba, publikace, cena, mazání) a režimy AI (doporučovat/připravovat vs. povolené akce) | Priorita: P1 | Závislosti: 2 | Ověření: Návrh v docs/; žádná obchodní akce bez brány
   - Poznámka po dokončení:
