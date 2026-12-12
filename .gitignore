@@ -101,3 +101,6 @@ automation/03_Archive/
 # Externí AI upscaler nástroje
 tools/realesrgan/
 
+
+# Lokální konfigurace (může obsahovat přihlašovací údaje; vzor je config.example.json)
+config.json

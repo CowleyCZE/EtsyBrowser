@@ -80,8 +80,8 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 - [ ] 20. [MANUÁLNĚ] Ručně proklikat nové části GUI (hromadné akce, watchdog, synchronizace, diagnostika, náhledy ořezů, editor šablon) | Priorita: P2 | Závislosti: žádné | Ověření: Zápis výsledku a nalezených chyb do opravy-todo.md jako nové body
   - Poznámka po dokončení:
 
-- [ ] 21. Audit repozitáře na tajemství a citlivé soubory (config.json, .env, tokeny); nálezy odstranit z gitu a doplnit .gitignore | Priorita: P1 | Závislosti: 15 | Ověření: Kontrola diffu a historie; žádný klíč/heslo v repozitáři
-  - Poznámka po dokončení:
+- [x] 21. Audit repozitáře na tajemství a citlivé soubory (config.json, .env, tokeny); nálezy odstranit z gitu a doplnit .gitignore | Priorita: P1 | Závislosti: 15 | Ověření: Kontrola diffu a historie; žádný klíč/heslo v repozitáři
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): audit 116 sledovaných souborů a historie — žádný vzor klíče/tokenu/hesla nenalezen; .env ani tokeny v gitu nejsou, vzory .env.example obsahují jen zástupné hodnoty. config.json byl v gitu s prázdnými přihlašovacími poli; přidán do .gitignore a odstraněn z repozitáře (lokální soubor zůstává). Uniklý Pollinations klíč z historie řeší bod 14 (odložen majitelem).
 
 ## D. Implementace — Etapa 1: databáze a import
 
