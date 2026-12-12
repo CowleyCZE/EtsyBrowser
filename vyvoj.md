@@ -88,23 +88,23 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 - [x] 22. Implementovat schéma databáze a verzované migrace včetně zálohy před migrací | Priorita: P1 | Závislosti: 8, 19 | Ověření: python -m pytest tests (nové testy migrací) + ruff check . --select E9,F63,F7,F82
   - Poznámka po dokončení: Doplněno (12. 12. 2026): balíček manager/ (db.py) — schéma v1 s 24 tabulkami, verzované migrace, záloha před migrací existující databáze, idempotence. Nové offline testy tests/test_manager_db.py (6). Celkem 205 testů prošlo (baseline 199), ruff bez chyb. Databáze a zálohy jsou v .gitignore.
 
-- [ ] 23. Idempotentní import produktových složek a listing_data.json do Products/Listings podle SKU, bez mazání a přesouvání souborů | Priorita: P1 | Závislosti: 22 | Ověření: Testy importu (tmp_path) + opakovaný import nevytvoří duplicity; report nesrovnalostí
-  - Poznámka po dokončení:
+- [x] 23. Idempotentní import produktových složek a listing_data.json do Products/Listings podle SKU, bez mazání a přesouvání souborů | Priorita: P1 | Závislosti: 22 | Ověření: Testy importu (tmp_path) + opakovaný import nevytvoří duplicity; report nesrovnalostí
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): manager/importer.py import_products: idempotentní import Singles/Bundles a listing_data.json podle SKU do products/listings, report nesrovnalostí (chybějící/poškozená metadata, neshoda SKU, duplicitní složky i etsy_listing_id), bez mazání souborů. Testy tests/test_manager_importer.py (3 nové), celá sada 208 passed, ruff čistý.
 
-- [ ] 24. Import souborů produktů do Product_Files (cesta, typ, velikost, verze, finální ano/ne) skenem složek | Priorita: P1 | Závislosti: 23 | Ověření: Testy skenu na vzorových složkách; počty sedí s inventářem bodu 1
-  - Poznámka po dokončení:
+- [x] 24. Import souborů produktů do Product_Files (cesta, typ, velikost, verze, finální ano/ne) skenem složek | Priorita: P1 | Závislosti: 23 | Ověření: Testy skenu na vzorových složkách; počty sedí s inventářem bodu 1
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): import_product_files skenuje složky produktů do product_files (klasifikace master/print/marketing/metadata/delivery, is_final pro print a delivery, verze z názvu, velikost), idempotentní podle (product_id, path), chybějící soubory hlásí bez mazání. Test skenu na vzorové složce prošel, ruff čistý.
 
-- [ ] 25. Import uložených výzkumů do Research_Runs včetně zdroje, data a parametrů běhu | Priorita: P2 | Závislosti: 22 | Ověření: Testy importu výzkumů; každý běh má zdroj a datum
-  - Poznámka po dokončení:
+- [x] 25. Import uložených výzkumů do Research_Runs včetně zdroje, data a parametrů běhu | Priorita: P2 | Závislosti: 22 | Ověření: Testy importu výzkumů; každý běh má zdroj a datum
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): import_research_runs importuje JSON výzkumy do research_runs (query=bundle_theme, zdroj data_source jinak file_import, datum z researched_at/názvu souboru/mtime, parametry včetně ceny a klíčových slov), idempotentní podle (result_file_path, run_at), poškozené soubory hlásí. Test importu prošel, ruff čistý.
 
-- [ ] 26. Základní přehledy řídicí vrstvy v GUI: produkty, stavy, filtry podle kategorie/stavu/období | Priorita: P2 | Závislosti: 23 | Ověření: Testy GUI (TestClient) + python -m pytest tests
-  - Poznámka po dokončení:
+- [x] 26. Základní přehledy řídicí vrstvy v GUI: produkty, stavy, filtry podle kategorie/stavu/období | Priorita: P2 | Závislosti: 23 | Ověření: Testy GUI (TestClient) + python -m pytest tests
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): stránka /manager v GUI (manager/queries.py overview + šablona manager.html + položka v navigaci): počty produktů/listingů/výzkumů/čekajících schválení, tabulka produktů, filtry kategorie/stav/období, stav bez databáze. Testy TestClient tests/test_manager_gui.py prošly, ruff čistý.
 
-- [ ] 27. Zavést Approvals a Change_Log: každé schválení a významná změna se zapisuje s důvodem | Priorita: P1 | Závislosti: 22 | Ověření: Testy zápisu schválení a auditu; záznam vznikne při testovací akci
-  - Poznámka po dokončení:
+- [x] 27. Zavést Approvals a Change_Log: každé schválení a významná změna se zapisuje s důvodem | Priorita: P1 | Závislosti: 22 | Ověření: Testy zápisu schválení a auditu; záznam vznikne při testovací akci
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): manager/audit.py: request_approval/decide_approval/has_approval a log_change zapisují approvals i change_log s důvodem, opakované rozhodnutí a neplatné typy odmítají. Testy tests/test_manager_audit.py prošly, ruff čistý.
 
-- [ ] 28. Zálohování databáze a ověřená obnova; záloha před každou migrací | Priorita: P1 | Závislosti: 22 | Ověření: Test obnovy na kopii databáze; postup v docs/
-  - Poznámka po dokončení:
+- [x] 28. Zálohování databáze a ověřená obnova; záloha před každou migrací | Priorita: P1 | Závislosti: 22 | Ověření: Test obnovy na kopii databáze; postup v docs/
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): manager/backup.py: záloha přes SQLite backup API (atomický zápis), verify_database s kontrolou integrity, restore_database s bezpečnostní zálohou aktuální databáze; postup včetně cloudu v docs/zalohovani-databaze.md. Test obnovy na kopii prošel, ruff čistý.
 
 ## E. Implementace — Etapa 2: Opportunity Engine a schvalování
 

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Řídicí vrstva – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>Řídicí vrstva</h1>
+
+{% if not d.db_exists %}
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů (body 22–23 ve vyvoj.md).</p>
+{% else %}
+<p class="muted">Produktů: {{ d.counts.products }} · Listingů: {{ d.counts.listings }} ·
+Výzkumů: {{ d.counts.research_runs }} · Čekajících schválení: {{ d.counts.pending_approvals }}</p>
+
+<form method="get" action="/manager" class="filters">
+  <select name="category">
+    <option value="">Všechny kategorie</option>
+    {% for c in d.categories %}
+      <option value="{{ c }}" {% if c == category %}selected{% endif %}>{{ c }}</option>
+    {% endfor %}
+  </select>
+  <select name="status">
+    <option value="">Všechny stavy</option>
+    {% for s in d.statuses %}
+      <option value="{{ s }}" {% if s == status %}selected{% endif %}>{{ s }}</option>
+    {% endfor %}
+  </select>
+  <input type="month" name="period" value="{{ period }}">
+  <button class="btn" type="submit">Filtrovat</button>
+</form>
+
+{% if d.products %}
+<table>
+  <thead><tr><th>SKU</th><th>Název</th><th>Kategorie</th><th>Stav výroby</th>
+  <th>Etsy listing</th><th>Stav listingu</th><th>Cena</th></tr></thead>
+  <tbody>
+  {% for p in d.products %}
+    <tr>
+      <td>{{ p.sku }}</td><td>{{ p.name or "" }}</td><td>{{ p.product_type or "" }}</td>
+      <td>{{ p.production_status }}</td>
+      <td>{{ p.etsy_listing_id or "—" }}</td><td>{{ p.state or "—" }}</td>
+      <td>{% if p.price is not none %}{{ p.price }} {{ p.currency }}{% else %}—{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Žádné produkty neodpovídají filtru.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

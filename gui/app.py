@@ -37,6 +37,7 @@ NAV = [
     ("/", "Přehled"),
     ("/generate", "Generovat"),
     ("/products", "Sklad produktů"),
+    ("/manager", "Řídicí vrstva"),
     ("/health", "Co doplnit"),
     ("/diagnostics", "Diagnostika"),
     ("/mockups", "Mockupy"),
@@ -92,6 +93,15 @@ async def friendly_error(request: Request, exc: Exception):
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
     return render(request, "dashboard.html", d=core.dashboard_data(), jobs=jobs.get_manager().list(5))
+
+
+# --- Řídicí vrstva: přehled produktů z databáze (bod 26) ---
+@app.get("/manager", response_class=HTMLResponse)
+def manager_page(request: Request, category: str = "", status: str = "", period: str = ""):
+    from manager import queries as manager_queries
+    data = manager_queries.overview(category=category, status=status, period=period)
+    return render(request, "manager.html", d=data, category=category,
+                  status=status, period=period)
 
 
 # --- GUI-2: Připojení k Etsy ---
