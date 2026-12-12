@@ -51,8 +51,8 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 - [x] 11. Navrhnout schvalovací brány (výroba, publikace, cena, mazání) a režimy AI (doporučovat/připravovat vs. povolené akce) | Priorita: P1 | Závislosti: 2 | Ověření: Návrh v docs/; žádná obchodní akce bez brány
   - Poznámka po dokončení: Doplněno (12. 12. 2026): 4 brány (výroba, publikace, cena, mazání) a režimy AI v docs/navrh-ridici-vrstvy.md kap. 3; kódová cesta k obchodní akci musí ověřit schválení.
 
-- [ ] 12. Navrhnout bezpečnostní model: tajemství mimo git i databázi, nejmenší oprávnění, auditní Change_Log, zálohy a obnova | Priorita: P1 | Závislosti: 2 | Ověření: Návrh v docs/; kontrola, že schéma neobsahuje pole pro klíče/tokeny
-  - Poznámka po dokončení:
+- [x] 12. Navrhnout bezpečnostní model: tajemství mimo git i databázi, nejmenší oprávnění, auditní Change_Log, zálohy a obnova | Priorita: P1 | Závislosti: 2 | Ověření: Návrh v docs/; kontrola, že schéma neobsahuje pole pro klíče/tokeny
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): bezpečnostní model v docs/navrh-ridici-vrstvy.md kap. 4; revizí schématu ověřeno, že neobsahuje pole pro klíče/tokeny/hesla (hlídá i test v bodu 22).
 
 - [x] 13. Rozhodnout o budoucnosti Selenium uploaderu (úplné vyřazení / omezený fallback / ponechání) a rozhodnutí zapsat | Priorita: P2 | Závislosti: 3 | Ověření: Rozhodnutí zdokumentováno v poznámce bodu
   - Poznámka po dokončení: Doplněno (12. 12. 2026): Uživatel zvolil možnost A — omezený fallback s plánem útlumu v etapě 7; oficiální Etsy API je hlavní cesta, Selenium jen pro zdokumentované výjimky.
