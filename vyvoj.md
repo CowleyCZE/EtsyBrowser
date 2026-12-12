@@ -48,8 +48,8 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 - [x] 10. Navrhnout rozhraní mezi řídicí a výkonnou vrstvou: zadání výroby, návrat výsledku úlohy, idempotence importů a draftů | Priorita: P1 | Závislosti: 8 | Ověření: Návrh v docs/ včetně pravidel prevence duplicit
   - Poznámka po dokončení: Doplněno (12. 12. 2026): rozhraní vrstev a 6 pravidel idempotence/prevence duplicit v docs/navrh-ridici-vrstvy.md kap. 2.
 
-- [ ] 11. Navrhnout schvalovací brány (výroba, publikace, cena, mazání) a režimy AI (doporučovat/připravovat vs. povolené akce) | Priorita: P1 | Závislosti: 2 | Ověření: Návrh v docs/; žádná obchodní akce bez brány
-  - Poznámka po dokončení:
+- [x] 11. Navrhnout schvalovací brány (výroba, publikace, cena, mazání) a režimy AI (doporučovat/připravovat vs. povolené akce) | Priorita: P1 | Závislosti: 2 | Ověření: Návrh v docs/; žádná obchodní akce bez brány
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): 4 brány (výroba, publikace, cena, mazání) a režimy AI v docs/navrh-ridici-vrstvy.md kap. 3; kódová cesta k obchodní akci musí ověřit schválení.
 
 - [ ] 12. Navrhnout bezpečnostní model: tajemství mimo git i databázi, nejmenší oprávnění, auditní Change_Log, zálohy a obnova | Priorita: P1 | Závislosti: 2 | Ověření: Návrh v docs/; kontrola, že schéma neobsahuje pole pro klíče/tokeny
   - Poznámka po dokončení:
