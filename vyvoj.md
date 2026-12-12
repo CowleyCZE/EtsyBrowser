@@ -39,8 +39,8 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 - [x] 7. Zvolit databázi řídicí vrstvy (SQLite / NocoDB / Postgres) a rozhodnutí zapsat | Priorita: P1 | Závislosti: 2 | Ověření: Rozhodnutí zdokumentováno v poznámce bodu
   - Poznámka po dokončení: Doplněno (12. 12. 2026): Uživatel zvolil možnost A — lokální SQLite (zdarma, bez hostingu, běží vedle stávajícího GUI, záloha jako jeden soubor).
 
-- [ ] 8. Navrhnout schéma databáze: 20 tabulek ze specifikace + Research_Runs, Jobs, Approvals, Fee_Rates a vazby na SKU, složku produktu a etsy_listing_id | Priorita: P1 | Závislosti: 7 | Ověření: Schéma v docs/; revize proti kapitole 5 dokumentu v2.0
-  - Poznámka po dokončení:
+- [x] 8. Navrhnout schéma databáze: 20 tabulek ze specifikace + Research_Runs, Jobs, Approvals, Fee_Rates a vazby na SKU, složku produktu a etsy_listing_id | Priorita: P1 | Závislosti: 7 | Ověření: Schéma v docs/; revize proti kapitole 5 dokumentu v2.0
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): schéma 24 tabulek (20 ze specifikace + research_runs, jobs, approvals, fee_rates) v docs/navrh-ridici-vrstvy.md kap. 1, včetně vazeb SKU/složka/etsy_listing_id. Baseline před dávkou: 199 testů prošlo, ruff bez chyb.
 
 - [x] 9. Zvolit úložiště produktových souborů a záloh (lokálně / OneDrive / hybrid) a rozhodnutí zapsat | Priorita: P1 | Závislosti: 1 | Ověření: Rozhodnutí zdokumentováno v poznámce bodu
   - Poznámka po dokončení: Doplněno (12. 12. 2026): Uživatel zvolil možnost A — hybrid (soubory lokálně jako dnes, zálohy do cloudu) a doplnil Google Drive jako cloudové úložiště záloh vedle případného OneDrive.
