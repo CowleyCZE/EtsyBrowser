@@ -353,10 +353,17 @@ CREATE INDEX idx_change_log_entity ON change_log(entity_type, entity_id);
 CREATE INDEX idx_approvals_entity ON approvals(entity_type, entity_id);
 """
 
+# Bod 32: podklady a neznámé složky bodovacího modelu příležitostí.
+_SCHEMA_V2 = """
+ALTER TABLE product_ideas ADD COLUMN score_evidence TEXT;
+ALTER TABLE product_ideas ADD COLUMN score_unknown TEXT;
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _SCHEMA_V1),
+    (2, _SCHEMA_V2),
 ]
 
 

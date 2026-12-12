@@ -52,3 +52,26 @@ def test_manager_prehled_a_filtry(client, tmp_path):
 
     wrong_period = client.get("/manager", params={"period": "2020-01"})
     assert "Žádné produkty" in wrong_period.text
+
+
+def test_manager_fronta_prilezitosti(client, tmp_path):
+    """Bod 33: fronta příležitostí v GUI seřazená podle skóre."""
+    from manager import opportunities as opp
+
+    db_path = tmp_path / "manager.db"
+    db.migrate(db_path)
+    conn = db.connect(db_path)
+    try:
+        low = opp.create_idea(conn, title="Slabá příležitost")
+        high = opp.create_idea(conn, title="Silná příležitost")
+        opp.seed_test_product_ideas(conn)
+        opp.score_idea(conn, low, {n: 1 for n in opp.SCORE_WEIGHTS})
+        opp.score_idea(conn, high, {n: w for n, w in opp.SCORE_WEIGHTS.items()})
+    finally:
+        conn.close()
+
+    response = client.get("/manager/opportunities")
+    assert response.status_code == 200
+    assert response.text.index("Silná příležitost") < response.text.index("Slabá příležitost")
+    assert "European Budget Planner 2027" in response.text
+    assert "neznámé" in response.text

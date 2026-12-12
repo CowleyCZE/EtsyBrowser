@@ -38,6 +38,7 @@ NAV = [
     ("/generate", "Generovat"),
     ("/products", "Sklad produktů"),
     ("/manager", "Řídicí vrstva"),
+    ("/manager/opportunities", "Příležitosti"),
     ("/health", "Co doplnit"),
     ("/diagnostics", "Diagnostika"),
     ("/mockups", "Mockupy"),
@@ -102,6 +103,14 @@ def manager_page(request: Request, category: str = "", status: str = "", period:
     data = manager_queries.overview(category=category, status=status, period=period)
     return render(request, "manager.html", d=data, category=category,
                   status=status, period=period)
+
+
+# --- Řídicí vrstva: fronta příležitostí podle skóre (bod 33) ---
+@app.get("/manager/opportunities", response_class=HTMLResponse)
+def manager_opportunities_page(request: Request):
+    from manager import queries as manager_queries
+    data = manager_queries.opportunity_queue()
+    return render(request, "opportunities.html", d=data)
 
 
 # --- GUI-2: Připojení k Etsy ---

@@ -63,3 +63,20 @@ def overview(category: str = "", status: str = "", period: str = "",
         return result
     finally:
         conn.close()
+
+
+def opportunity_queue(db_path: str | Path | None = None) -> dict:
+    """Fronta příležitostí pro GUI (bod 33), seřazená podle skóre."""
+    from manager import opportunities
+
+    path = Path(db_path) if db_path else manager_db_path()
+    result = {"db_exists": path.is_file(), "ideas": []}
+    if not result["db_exists"]:
+        return result
+    db.migrate(path)
+    conn = db.connect(path)
+    try:
+        result["ideas"] = opportunities.list_opportunity_queue(conn)
+        return result
+    finally:
+        conn.close()

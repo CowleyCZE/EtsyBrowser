@@ -108,29 +108,29 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 
 ## E. Implementace — Etapa 2: Opportunity Engine a schvalování
 
-- [ ] 29. Evidence klíčových slov (Keywords): výraz, jazyk, země, hledanost, konkurence, zdroj, období, datum měření | Priorita: P1 | Závislosti: 22 | Ověření: Testy CRUD a validace; záznam bez zdroje/data nelze uložit jako naměřený údaj
-  - Poznámka po dokončení:
+- [x] 29. Evidence klíčových slov (Keywords): výraz, jazyk, země, hledanost, konkurence, zdroj, období, datum měření | Priorita: P1 | Závislosti: 22 | Ověření: Testy CRUD a validace; záznam bez zdroje/data nelze uložit jako naměřený údaj
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): manager/opportunities.py add/list/update/delete_keyword — validace typu informace, naměřený údaj bez zdroje a data měření se odmítne, idempotentní aktualizace téhož měření. Testy tests/test_manager_opportunities.py prošly, celá sada 227 passed, ruff čistý.
 
-- [ ] 30. Evidence mikro-nik (Niches) a vazba na klíčová slova a výzkumné běhy | Priorita: P1 | Závislosti: 29 | Ověření: Testy vazeb; nika zobrazí svá slova a výzkumy
-  - Poznámka po dokončení:
+- [x] 30. Evidence mikro-nik (Niches) a vazba na klíčová slova a výzkumné běhy | Priorita: P1 | Závislosti: 29 | Ověření: Testy vazeb; nika zobrazí svá slova a výzkumy
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): add_niche (idempotentní), link_keyword_to_niche, link_research_run_to_niche a niche_detail (slova, výzkumy, příležitosti). Test vazeb prošel, ruff čistý.
 
-- [ ] 31. Snapshoty konkurenčních listingů (Competitors, Competitor_Listings) z market_research včetně data pozorování | Priorita: P2 | Závislosti: 25 | Ověření: Testy importu snapshotu; historie ceny téhož listingu je dohledatelná
-  - Poznámka po dokončení:
+- [x] 31. Snapshoty konkurenčních listingů (Competitors, Competitor_Listings) z market_research včetně data pozorování | Priorita: P2 | Závislosti: 25 | Ověření: Testy importu snapshotu; historie ceny téhož listingu je dohledatelná
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): import_competitor_snapshots z dat market_research/Etsy API (obchod, cena s dělením amount/divisor, recenze, tagy, datum pozorování), idempotentní pro týž snapshot, competitor_price_history pro historii ceny. Test importu a historie prošel, ruff čistý.
 
-- [ ] 32. Bodovací model příležitostí 100 bodů (poptávka 25, konkurence 20, zisk 20, trend 15, odlišení 15, náročnost 5) s podklady každé složky | Priorita: P1 | Závislosti: 30 | Ověření: Jednotkové testy skóre na vzorových vstupech; chybějící vstup = označeno jako neznámé
-  - Poznámka po dokončení:
+- [x] 32. Bodovací model příležitostí 100 bodů (poptávka 25, konkurence 20, zisk 20, trend 15, odlišení 15, náročnost 5) s podklady každé složky | Priorita: P1 | Závislosti: 30 | Ověření: Jednotkové testy skóre na vzorových vstupech; chybějící vstup = označeno jako neznámé
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): score_idea — model 100 bodů (25/20/20/15/15/5), podklady a typ informace každé složky v score_evidence (migrace v2), neznámé složky v score_unknown a celkové skóre NULL, pásma doporučení dle dokumentu v2.0. Jednotkové testy prošly, ruff čistý.
 
-- [ ] 33. Fronta příležitostí v GUI seřazená podle skóre, s odůvodněním a stavem | Priorita: P1 | Závislosti: 32 | Ověření: Testy GUI (TestClient); pořadí odpovídá skóre
-  - Poznámka po dokončení:
+- [x] 33. Fronta příležitostí v GUI seřazená podle skóre, s odůvodněním a stavem | Priorita: P1 | Závislosti: 32 | Ověření: Testy GUI (TestClient); pořadí odpovídá skóre
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): stránka /manager/opportunities (queries.opportunity_queue + šablona + navigace) — fronta seřazená podle skóre, neznámé skóre na konci, doporučení, neznámé složky, stav schválení výroby. Test TestClient prošel, ruff čistý.
 
-- [ ] 34. Schvalovací brána výroby: bez schválení majitele nelze příležitost převést do výroby | Priorita: P1 | Závislosti: 27, 33 | Ověření: Test: neschválená příležitost výrobu nespustí; schválení je v Approvals
-  - Poznámka po dokončení:
+- [x] 34. Schvalovací brána výroby: bez schválení majitele nelze příležitost převést do výroby | Priorita: P1 | Závislosti: 27, 33 | Ověření: Test: neschválená příležitost výrobu nespustí; schválení je v Approvals
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): transition_idea_to_production odmítne převod bez schválené brány production (PermissionError, stav se nemění); po schválení nastaví in_production, založí úlohu výroby idempotentně a zapíše change_log. Test brány prošel, ruff čistý.
 
-- [ ] 35. Evidence AI doporučení (AI_Recommendations) s podklady, předpoklady, mírou jistoty a označením typu informace | Priorita: P2 | Závislosti: 32 | Ověření: Testy zápisu doporučení; doporučení bez podkladů je označeno jako hypotéza
-  - Poznámka po dokončení:
+- [x] 35. Evidence AI doporučení (AI_Recommendations) s podklady, předpoklady, mírou jistoty a označením typu informace | Priorita: P2 | Závislosti: 32 | Ověření: Testy zápisu doporučení; doporučení bez podkladů je označeno jako hypotéza
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): add/list_ai_recommendations — podklady, předpoklady, míra jistoty 0–1 a typ informace; doporučení bez podkladů se vždy označí jako hypotéza. Testy prošly, ruff čistý.
 
-- [ ] 36. Zařadit čtyři testovací produkty ze specifikace v1.0 do fronty příležitostí ke skórování (ne jako hotový plán) | Priorita: P2 | Závislosti: 33 | Ověření: Produkty jsou ve frontě se skóre, nebo s označením chybějících dat
-  - Poznámka po dokončení:
+- [x] 36. Zařadit čtyři testovací produkty ze specifikace v1.0 do fronty příležitostí ke skórování (ne jako hotový plán) | Priorita: P2 | Závislosti: 33 | Ověření: Produkty jsou ve frontě se skóre, nebo s označením chybějících dat
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): seed_test_product_ideas zařadí European Budget Planner 2027, Wedding Planner Bundle, Small Business Manager a Wildflower Wedding Canva Kit do fronty se všemi složkami skóre neznámými (žádná vymyšlená hledanost/ceny), idempotentně. Test seedu a GUI fronty prošel, celá sada 227 passed, ruff čistý.
 
 ## F. Implementace — Etapa 3: ceny a ziskovost
 

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Příležitosti – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>Fronta příležitostí</h1>
+
+{% if not d.db_exists %}
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů (body 22–23 ve vyvoj.md).</p>
+{% elif d.ideas %}
+<p class="muted">Seřazeno podle celkového skóre (model 100 bodů). Příležitosti s neznámými vstupy nemají celkové skóre — chybějící data se nevymýšlí.</p>
+<table>
+  <thead><tr><th>Příležitost</th><th>Nika</th><th>Skóre</th><th>Doporučení</th>
+  <th>Neznámé složky</th><th>Stav</th><th>Schválení výroby</th></tr></thead>
+  <tbody>
+  {% for i in d.ideas %}
+    <tr>
+      <td>{{ i.title }}</td>
+      <td>{{ i.niche_name or "—" }}</td>
+      <td>{% if i.score_total is not none %}{{ i.score_total }}{% else %}neznámé{% endif %}</td>
+      <td>{{ i.band }}</td>
+      <td>{{ i.unknown | join(", ") if i.unknown else "—" }}</td>
+      <td>{{ i.status }}</td>
+      <td>{{ "schváleno" if i.production_approved else "čeká" }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Fronta příležitostí je prázdná.</p>
+{% endif %}
+{% endblock %}
