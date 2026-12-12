@@ -16,11 +16,11 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 
 ## A. Analýza a požadavky
 
-- [ ] 1. Inventarizovat stávající data: produktové složky Singles/Bundles, listing_data.json, sku_registry.json, uložené výzkumy, jobs_history.json a products.csv; sepsat počty a nesrovnalosti do docs/ | Priorita: P1 | Závislosti: žádné | Ověření: Report v docs/ s počty; kontrola proti sku_registry.json bez mazání dat
-  - Poznámka po dokončení:
+- [~] 1. Inventarizovat stávající data: produktové složky Singles/Bundles, listing_data.json, sku_registry.json, uložené výzkumy, jobs_history.json a products.csv; sepsat počty a nesrovnalosti do docs/ | Priorita: P1 | Závislosti: žádné | Ověření: Report v docs/ s počty; kontrola proti sku_registry.json bez mazání dat
+  - Poznámka po dokončení: Částečně (12. 12. 2026): inventář repozitáře v docs/analyza-body-1-6_2026-12-12.md (115 souborů, data/ 8 souborů, products.csv prázdný). Zbývá inventář lokálního skladu Singles/Bundles na počítači majitele.
 
-- [ ] 2. Potvrdit požadavky řídicí vrstvy podle dokumentu systému v2.0: moduly, KPI, schvalovací brány a akceptační kritéria převést na ověřitelné podmínky | Priorita: P1 | Závislosti: 1 | Ověření: Seznam podmínek v docs/ navázaný na kapitoly dokumentu v2.0
-  - Poznámka po dokončení:
+- [x] 2. Potvrdit požadavky řídicí vrstvy podle dokumentu systému v2.0: moduly, KPI, schvalovací brány a akceptační kritéria převést na ověřitelné podmínky | Priorita: P1 | Závislosti: 1 | Ověření: Seznam podmínek v docs/ navázaný na kapitoly dokumentu v2.0
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): 12 ověřitelných podmínek a KPI v docs/analyza-body-1-6_2026-12-12.md, včetně rozhodnutí bodů 7, 9 a 13.
 
 - [ ] 3. [MANUÁLNĚ] Ověřit rozsah oprávnění Etsy API aplikace (objednávky, statistiky, aktivace draftu) v Etsy Developer Console a Shop Manageru | Priorita: P1 | Závislosti: žádné | Ověření: Zápis výsledku do docs/cli_report_<datum>.md; bez živých změn na Etsy
   - Poznámka po dokončení:
@@ -28,11 +28,11 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 - [ ] 4. [MANUÁLNĚ] Ověřit aktuální limity free tarifů používaných AI služeb (Groq, Pollinations) a zapsat je včetně data | Priorita: P2 | Závislosti: žádné | Ověření: Zápis do docs/ s datem ověření a zdrojem
   - Poznámka po dokončení:
 
-- [ ] 5. Zaznamenat výchozí stav katalogu a obchodu (počty produktů/draftů/publikovaných listingů) jako baseline pro pozdější měření | Priorita: P2 | Závislosti: 1 | Ověření: Baseline report v docs/; shoda s inventářem bodu 1
-  - Poznámka po dokončení:
+- [~] 5. Zaznamenat výchozí stav katalogu a obchodu (počty produktů/draftů/publikovaných listingů) jako baseline pro pozdější měření | Priorita: P2 | Závislosti: 1 | Ověření: Baseline report v docs/; shoda s inventářem bodu 1
+  - Poznámka po dokončení: Částečně (12. 12. 2026): baseline v docs/analyza-body-1-6_2026-12-12.md — drafty 0 po odstranění majitelem, SKU registr a historie úloh z repozitáře. Zbývá počet publikovaných listingů a lokálních produktů.
 
-- [ ] 6. Audit licencí stávajících produktů: fonty, assety a AI původ; označit produkty bez dokladu o licenci | Priorita: P2 | Závislosti: 1 | Ověření: Seznam produktů bez licence v docs/; žádný takový produkt se nepublikuje
-  - Poznámka po dokončení:
+- [~] 6. Audit licencí stávajících produktů: fonty, assety a AI původ; označit produkty bez dokladu o licenci | Priorita: P2 | Závislosti: 1 | Ověření: Seznam produktů bez licence v docs/; žádný takový produkt se nepublikuje
+  - Poznámka po dokončení: Částečně (12. 12. 2026): v repozitáři není evidence licencí ani původ mockup šablon; všechny stávající produkty jsou do auditu lokálního skladu licenčně neověřené. Detail v docs/analyza-body-1-6_2026-12-12.md.
 
 ## B. Návrh
 
@@ -60,13 +60,13 @@ Zdroj: dokument systému „AI Etsy Manager + EtsyBrowser“ v2.0 (11. 12. 2026)
 ## C. Implementace — Etapa 0: bezpečnost a stabilizace
 
 - [ ] 14. [MANUÁLNĚ] Zneplatnit uniklý Pollinations klíč v jeho UI (bod P0 z opravy-todo.md) | Priorita: P1 | Závislosti: žádné | Ověření: Uživatel potvrdí zneplatnění; starý klíč nefunguje
-  - Poznámka po dokončení:
+  - Poznámka po dokončení: Otevřeno. Poznámka (12. 12. 2026): majitel rozhodl pokračovat ve vývoji bez bodů 14 a 15; riziko zneužití uniklého klíče trvá do zneplatnění. Body 14–15 blokují živé generování a publikaci, ne analýzu a lokální vývoj.
 
 - [ ] 15. [MANUÁLNĚ] Rotovat přihlašovací údaje (Etsy heslo, Groq/Pollinations klíče, oauth/.env) a ověřit funkčnost napojení | Priorita: P1 | Závislosti: 14 | Ověření: Diagnostika GUI bez chyb klíčů/tokenu; zápis do docs/cli_report_<datum>.md
   - Poznámka po dokončení:
 
-- [ ] 16. [MANUÁLNĚ] Rozhodnout o nekompletním draftu 4633694877: dokončit nahráním chybějícího ZIP, nebo smazat; nepublikovat nekompletní | Priorita: P1 | Závislosti: žádné | Ověření: Stav draftu potvrzen v Etsy UI a zapsán do docs/
-  - Poznámka po dokončení:
+- [x] 16. [MANUÁLNĚ] Rozhodnout o nekompletním draftu 4633694877: dokončit nahráním chybějícího ZIP, nebo smazat; nepublikovat nekompletní | Priorita: P1 | Závislosti: žádné | Ověření: Stav draftu potvrzen v Etsy UI a zapsán do docs/
+  - Poznámka po dokončení: Doplněno (12. 12. 2026): majitel odstranil všechny drafty včetně nekompletního draftu 4633694877; žádný nekompletní draft se nebude publikovat.
 
 - [ ] 17. [MANUÁLNĚ] Řízeně ověřit upload velkého digitálního ZIP po opravě timeoutu na draftu (jen se souhlasem uživatele) | Priorita: P1 | Závislosti: 15, 16 | Ověření: Report v docs/; všechny soubory draftu nahrané, nebo popsaná chyba
   - Poznámka po dokončení:
