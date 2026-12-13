@@ -3,8 +3,47 @@
 {% block content %}
 <h1>Řídicí vrstva</h1>
 
+<form method="post" action="/manager/import">
+  <button class="btn" type="submit">Importovat sklad a výzkumy</button>
+  <span class="muted">Načte produkty, jejich soubory a uložené výzkumy do databáze
+  řídicí vrstvy. Import je idempotentní a zdrojové soubory jen čte – nic nemaže
+  ani nepřesouvá. Nesrovnalosti se po importu vypíšou níže.</span>
+</form>
+
+{% if import_report %}
+<h2>Výsledek importu</h2>
+<ul>
+  <li>Produkty: vytvořeno {{ import_report.products.created }},
+    aktualizováno {{ import_report.products.updated }},
+    přeskočeno {{ import_report.products.skipped }},
+    nesrovnalostí {{ import_report.products.issues|length }}</li>
+  <li>Soubory produktů: vytvořeno {{ import_report.files.created }},
+    aktualizováno {{ import_report.files.updated }},
+    nesrovnalostí {{ import_report.files.issues|length }}</li>
+  <li>Výzkumy: vytvořeno {{ import_report.research.created }},
+    aktualizováno {{ import_report.research.updated }},
+    přeskočeno {{ import_report.research.skipped }},
+    nesrovnalostí {{ import_report.research.issues|length }}</li>
+</ul>
+{% set all_issues = import_report.products.issues + import_report.files.issues + import_report.research.issues %}
+{% if all_issues %}
+<h3>Nesrovnalosti ({{ all_issues|length }})</h3>
+<table>
+  <thead><tr><th>Typ</th><th>Cesta</th><th>Detail</th></tr></thead>
+  <tbody>
+  {% for issue in all_issues[:100] %}
+    <tr><td>{{ issue.kind }}</td><td>{{ issue.path }}</td><td>{{ issue.detail }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if all_issues|length > 100 %}
+<p class="muted">Zobrazeno prvních 100 nesrovnalostí z {{ all_issues|length }}.</p>
+{% endif %}
+{% endif %}
+{% endif %}
+
 {% if not d.db_exists %}
-<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů (body 22–23 ve vyvoj.md).</p>
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne prvním importem tlačítkem výše (body 22–25 ve vyvoj.md).</p>
 {% else %}
 <p class="muted">Produktů: {{ d.counts.products }} · Listingů: {{ d.counts.listings }} ·
 Výzkumů: {{ d.counts.research_runs }} · Čekajících schválení: {{ d.counts.pending_approvals }}</p>

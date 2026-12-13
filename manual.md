@@ -23,7 +23,11 @@ Spusťte `bash start.sh` nebo `python -m gui` a otevřete
 vrstvy:
 
 - `/manager` – počty produktů, listingů, výzkumů a čekajících schválení;
-  tabulka produktů s filtry kategorie/stav/období (`YYYY-MM`).
+  tabulka produktů s filtry kategorie/stav/období (`YYYY-MM`). Tlačítko
+  „Importovat sklad a výzkumy“ založí/aktualizuje databázi ze skladu
+  (Singles/Bundles, soubory produktů) a uložených výzkumů a hned vypíše
+  report včetně nesrovnalostí; import je idempotentní a zdrojové soubory
+  jen čte.
 - `/manager/opportunities` – fronta příležitostí seřazená podle skóre;
   neznámé skóre je na konci a stav schválení výroby je viditelný.
 - `/manager/approvals` – čekající schválení bran s tlačítky
@@ -41,10 +45,10 @@ vrstvy:
   chyba serveru; neplatné období jako upozornění nad formulářem.
 
 Databáze je `data/manager.db` (přepis přes `MANAGER_DB_PATH`). Když ještě
-neexistuje, přehledy vysvětlí, že je potřeba nejdřív importovat data.
-Zápisy (import produktů/souborů/výzkumů/objednávek/návštěvnosti, skórování,
-schválení, kalkulace, plánování, zálohy) provádějí funkce balíčku
-`manager/`; vlastní CLI řídicí vrstva zatím nemá. Importy jsou idempotentní
+neexistuje, založí ji první import tlačítkem na stránce `/manager`.
+Zápisy provádějí funkce balíčku `manager/` volané z GUI akcí (import
+skladu/výzkumů, CSV importy, schválení) nebo programově (skórování,
+kalkulace, plánování, zálohy); vlastní CLI řídicí vrstva zatím nemá. Importy jsou idempotentní
 a soubory skladu nemažou ani nepřesouvají. Zálohy a obnovu popisuje
 [docs/zalohovani-databaze.md](./docs/zalohovani-databaze.md) a
 [docs/provozni-runbook.md](./docs/provozni-runbook.md).

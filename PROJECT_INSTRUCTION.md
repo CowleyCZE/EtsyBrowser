@@ -12,7 +12,8 @@ Jediný zdroj pravidel AI; komunikace a commity v češtině.
   sezónní/marketingový plán, checklisty typů produktů, lokalizace, verze
   listingů, zálohy. GUI stránky řídicí vrstvy: `/manager`,
   `/manager/opportunities`, `/manager/analytics`, `/manager/monitoring`
-  (přehledové; zápisy přes funkce `manager/`).
+  (přehledové; zápisy přes funkce `manager/`; import skladu a výzkumů
+  tlačítkem na `/manager`, `POST /manager/import`).
 - Stack: Python 3.12, FastAPI+Uvicorn+Jinja2 (`python -m gui`, port 8080),
   SQLite (stdlib, verzované migrace v `manager/db.py`), Selenium jen jako
   omezený fallback bez stealth (měřené využití, `src/fallback_log.py`),

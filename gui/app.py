@@ -177,6 +177,42 @@ def manager_page(request: Request, category: str = "", status: str = "", period:
                            status=status, period=period)
 
 
+@app.post("/manager/import", response_class=HTMLResponse)
+def manager_import(request: Request):
+    """Import skladu a výzkumů do řídicí vrstvy přímo z GUI (body 23-25).
+
+    Bez tohoto tlačítka nešlo databázi řídicí vrstvy vůbec založit:
+    importní funkce existovaly jen jako knihovní volání. Import je
+    idempotentní, zdrojové soubory jen čte (nic nemaže ani nepřesouvá)
+    a report včetně nesrovnalostí se ukáže hned na stránce, aby šel
+    použít jako inventář lokálního skladu (body 1, 5 a 6).
+    """
+    from manager import db as manager_db, importer, queries as manager_queries
+
+    db_path = manager_queries.manager_db_path()
+    try:
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            report = {
+                "products": importer.import_products(conn, core.WAREHOUSE_DIR),
+                "files": importer.import_product_files(conn, core.WAREHOUSE_DIR),
+                "research": importer.import_research_runs(conn, tasks.RESEARCH_DIR),
+            }
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - srozumitelná chyba místo 500
+        logger.exception("Import skladu do řídicí vrstvy selhal")
+        return _manager_error_page(
+            request,
+            "Import skladu do řídicí vrstvy se nezdařil. Zkontroluj cestu "
+            "ke skladu v Nastavení a stránku Monitoring; podrobnosti "
+            "najdeš v konzoli, kde GUI běží.")
+    data = manager_queries.overview()
+    return _manager_render(request, "manager.html", data, category="",
+                           status="", period="", import_report=report)
+
+
 # --- Řídicí vrstva: fronta příležitostí podle skóre (bod 33) ---
 @app.get("/manager/opportunities", response_class=HTMLResponse)
 def manager_opportunities_page(request: Request):

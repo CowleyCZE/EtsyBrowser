@@ -23,7 +23,8 @@ Zdroj pravdy: `PROJECT_INSTRUCTION.md` v kořeni repozitáře — přečti si ho
   (v7: CHECKy, unikátní indexy, expirace/spotřebování schválení),
   záloha před migrací; GUI `/manager`, `/manager/opportunities`,
   `/manager/approvals`, `/manager/analytics` (+ CSV import),
-  `/manager/monitoring`. Zápisy přes funkce `manager/` a GUI akce,
+  `/manager/monitoring`. Import skladu a výzkumů tlačítkem na `/manager`
+  (`POST /manager/import`). Zápisy přes funkce `manager/` a GUI akce,
   importy idempotentní, CSRF token na POST akcích, migrace mimo GET.
 - Brány výroba/publikace/cena/mazání vyžadují schválení majitele; publikace
   navíc úplnou licenční evidenci. Bez schválení akci odmítni a stav neměň.

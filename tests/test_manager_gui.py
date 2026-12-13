@@ -23,6 +23,47 @@ def test_manager_bez_databaze(client):
     assert "zatím neexistuje" in response.text
 
 
+def test_manager_import_z_gui_zalozi_databazi(client, tmp_path, monkeypatch):
+    """Import skladu/výzkumů musí jít spustit z GUI, jinak DB nevznikne."""
+    from gui import app as gui_app_module
+    from gui import core, tasks
+
+    warehouse = tmp_path / "02_Warehouse"
+    meta = warehouse / "Singles" / "SP-261212-01-S_Botanical" / "03_Metadata"
+    meta.mkdir(parents=True)
+    (meta / "listing_data.json").write_text(
+        '{"sku": "SP-261212-01-S", "title": "Botanical Wall Art"}',
+        encoding="utf-8")
+    (warehouse / "Bundles").mkdir(parents=True)
+    # Produkt bez metadat se má ohlásit jako nesrovnalost, ne shodit import.
+    (warehouse / "Singles" / "SP-261212-02-S_BezMetadat").mkdir(parents=True)
+    research = tmp_path / "research"
+    research.mkdir()
+    (research / "261212-120000-vyzkum.json").write_text(
+        '{"bundle_theme": "Botanical", "data_source": "test"}',
+        encoding="utf-8")
+    monkeypatch.setattr(core, "WAREHOUSE_DIR", warehouse)
+    monkeypatch.setattr(tasks, "RESEARCH_DIR", research)
+    assert gui_app_module.core is core
+
+    page = client.get("/manager")
+    assert "Importovat sklad a výzkumy" in page.text
+
+    response = client.post("/manager/import")
+    assert response.status_code == 200
+    assert "Výsledek importu" in response.text
+    assert "Botanical Wall Art" in response.text
+    assert "Produktů: 2" in response.text
+    assert "missing_listing_data" in response.text
+    assert (tmp_path / "manager.db").is_file()
+
+    # Opakovaný import je idempotentní: žádné duplicity produktů.
+    again = client.post("/manager/import")
+    assert again.status_code == 200
+    assert "Produktů: 2" in again.text
+    assert "aktualizováno 2" in again.text
+
+
 def test_manager_prehled_a_filtry(client, tmp_path):
     warehouse = tmp_path / "02_Warehouse"
     for kind, folder, title in [
