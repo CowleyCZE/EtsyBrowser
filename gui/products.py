@@ -43,6 +43,18 @@ def _marketing_images(path: Path) -> List[str]:
     return sorted(f.name for f in folder.iterdir() if f.is_file() and f.suffix.lower() in MEDIA_EXTS)
 
 
+def registry_listing_id(sku: str) -> Optional[Any]:
+    """listing_id z centrálního registru data/listing_registry.json podle SKU."""
+    if not sku:
+        return None
+    try:
+        registry = json.loads((core.PROJECT_ROOT / "data" / "listing_registry.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    entry = (registry.get("listings") or {}).get(str(sku)) if isinstance(registry, dict) else None
+    return entry.get("listing_id") if isinstance(entry, dict) else None
+
+
 def _read_meta(path: Path) -> Dict[str, Any]:
     try:
         return json.loads((path / "03_Metadata" / "listing_data.json").read_text(encoding="utf-8"))
@@ -63,7 +75,7 @@ def list_products(query: str = "", status: str = "") -> List[Dict[str, Any]]:
             etsy = meta.get("etsy") or {}
             pricing = meta.get("pricing") or {}
             tags = meta.get("seo_tags")
-            item_status = core.STATUS_LABELS.get(etsy.get("state"), "nový")
+            item_status = core.status_label(etsy)
             title = meta.get("title") or folder.name
             if status and item_status != status:
                 continue
@@ -106,8 +118,9 @@ def get_product(kind: str, folder: str) -> Dict[str, Any]:
         "description": meta.get("description_generated", ""),
         "tags": ", ".join(meta.get("seo_tags", [])),
         "price": (meta.get("pricing") or {}).get("amount", ""),
-        "status": core.STATUS_LABELS.get(etsy.get("state"), "nový"),
+        "status": core.status_label(etsy),
         "listing_id": etsy.get("listing_id"),
+        "registry_listing_id": registry_listing_id(str(meta.get("sku", ""))),
         "files_uploaded": bool(etsy.get("files_uploaded")),
         "images": _marketing_images(path),
         "has_meta": bool(meta),
@@ -130,7 +143,7 @@ def _publish_preview(kind: str, path: Path, meta: Dict[str, Any]) -> Dict[str, A
     images = _marketing_images(path)
     delivery = _delivery_files(path)
     price = pricing.get("amount")
-    download_url = str((meta.get("delivery") or {}).get("download_url", ""))
+    download_url = str((meta.get("delivery") or {}).get("download_url", "")).strip()
     issues: List[str] = []
     if not str(meta.get("title", "")).strip():
         issues.append("Chybí titulek.")
@@ -142,8 +155,9 @@ def _publish_preview(kind: str, path: Path, meta: Dict[str, Any]) -> Dict[str, A
         issues.append("Chybí platná cena (min. 0.20 EUR).")
     if not images:
         issues.append("Produkt nemá žádné mockup obrázky (02_Marketing_Assets).")
-    if kind == "bundle" and not download_url:
-        issues.append("Bundle nemá odkaz ke stažení plných souborů — draft nelze vytvořit.")
+    if kind == "bundle" and not re.match(r"^https?://\S+$", download_url):
+        issues.append("Bundle nemá platný odkaz ke stažení plných souborů — připrav ZIP, nahraj ho "
+                      "na Drive/Dropbox a vlož odkaz výše; bez něj draft nelze vytvořit.")
     if kind == "single" and not delivery:
         issues.append("Single nemá digitální soubory ve složce 04_Delivery.")
     return {
@@ -261,6 +275,8 @@ def health_report() -> List[Dict[str, Any]]:
             meta = _read_meta(folder)
             etsy = meta.get("etsy") or {}
             issues: List[str] = []
+            if not meta:
+                issues.append("Chybí nebo je poškozený soubor 03_Metadata/listing_data.json.")
             if meta and meta.get("seo_generated") is False:
                 issues.append("Obecné SEO (nevygenerované) — před publikací uprav titulek, popis a tagy.")
             warnings = meta.get("warnings")
@@ -270,8 +286,10 @@ def health_report() -> List[Dict[str, Any]]:
                 issues.append("Digitální soubory se na Etsy nenahrály — draft nelze zveřejnit.")
             if not _marketing_images(folder):
                 issues.append("Produkt nemá žádné mockup obrázky (02_Marketing_Assets).")
-            if kind_key == "bundle" and meta and not (meta.get("delivery") or {}).get("download_url"):
-                issues.append("Bundle nemá odkaz ke stažení — draft se nevytvoří.")
+            download_url = str((meta.get("delivery") or {}).get("download_url", "")).strip()
+            if kind_key == "bundle" and not re.match(r"^https?://\S+$", download_url):
+                issues.append("Bundle nemá platný odkaz ke stažení — připrav ZIP v detailu produktu, "
+                              "nahraj ho na Drive/Dropbox a vlož odkaz; bez něj se draft nevytvoří.")
             if issues:
                 items.append({
                     "kind": kind_key,

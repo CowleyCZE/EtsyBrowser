@@ -155,19 +155,28 @@ def run_sync(client) -> Dict[str, Any]:
             differences.append({"kind": entry["kind"], "folder": entry["folder"], "listing_id": lid,
                                 "pole": pole, "lokalne": str(before[pole]), "etsy": str(value)})
 
+    remote_only = [
+        {"listing_id": lid, "title": str(listing.get("title", "")), "state": str(listing.get("state", ""))}
+        for lid, listing in sorted(remote.items()) if lid not in local
+    ]
     report: Dict[str, Any] = {
         "synced_at": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
         "local_with_listing": len(local),
         "remote_listings": len(remote),
+        "matched": sum(1 for lid in local if lid in remote),
+        "remote_only": remote_only,
         "updated": updated,
         "differences": differences,
         "fetch_errors": fetch_errors,
+        "incomplete": bool(fetch_errors),
     }
+    if len(fetch_errors) == len(SYNC_STATES):
+        # Úplné selhání nesmí přepsat poslední dobrý report.
+        raise RuntimeError("Etsy API nevrátilo žádné listingy (chyba připojení, klíče nebo tokenu). "
+                           "Poslední úspěšný report zůstal zachován; podrobnosti jsou v logu úlohy.")
     _save_report(report)
     emit("sync", logging.INFO,
-         f"Synchronizace z Etsy: lokálně {len(local)}, na Etsy {len(remote)}, aktualizováno {updated}, "
-         f"rozdílů {len(differences)}" + (f", chyby načtení: {', '.join(fetch_errors)}" if fetch_errors else ""))
-    if len(fetch_errors) == len(SYNC_STATES):
-        raise RuntimeError("Etsy API nevrátilo žádné listingy (chyba připojení, klíče nebo tokenu). "
-                           "Podrobnosti jsou v logu úlohy.")
+         f"Synchronizace z Etsy: lokálně {len(local)}, na Etsy {len(remote)}, spárováno {report['matched']}, "
+         f"jen na Etsy {len(remote_only)}, aktualizováno {updated}, rozdílů {len(differences)}"
+         + (f", NEPODAŘILO SE načíst stavy: {', '.join(fetch_errors)} (report je neúplný)" if fetch_errors else ""))
     return report

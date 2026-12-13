@@ -89,7 +89,7 @@ def process_queue(only_files=None):
     result = _robot().run_solo_mode(interactive=False, only_files=selected) or {}
     if result.get("failed") and not result.get("ok"):
         raise RuntimeError(f"Nepodařilo se zpracovat žádný obrázek ({result['failed']} selhalo). Podrobnosti jsou v logu úlohy.")
-    return f"Vytvořeno {result.get('ok', 0)} produktů, selhalo {result.get('failed', 0)}."
+    return f"Vytvořeno: {core.pocet_produktu(result.get('ok', 0))}, selhalo {result.get('failed', 0)}."
 
 
 def generate_from_list():
@@ -110,7 +110,10 @@ def prepare_archive_zip(product_dir: str):
 
 def publish_draft(product_dir: str):
     """Nahraje produkt na Etsy jako draft (bez zveřejnění)."""
-    return _robot().publish_to_etsy(product_dir)
+    if not _robot().publish_to_etsy(product_dir):
+        raise RuntimeError("Nahrání draftu selhalo – podrobnosti jsou v logu úlohy "
+                           "(možná duplicita, chybějící odkaz bundlu nebo chyba Etsy API).")
+    return "Draft byl nahrán na Etsy."
 
 
 def activate_listing(product_dir: str):
@@ -157,7 +160,7 @@ def bulk_action(items: List[str], action: str):
             failed += 1
             errors.append(f"{folder or kind}: {exc}")
     if failed and not ok:
-        raise RuntimeError(f"Všech {failed} produktů selhalo. " + "; ".join(errors))
+        raise RuntimeError(f"Selhalo vše ({core.pocet_produktu(failed)}). " + "; ".join(errors))
     summary = f"Hotovo {ok}, selhalo {failed}."
     if errors:
         summary += " Chyby: " + "; ".join(errors)

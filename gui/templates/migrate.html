@@ -15,8 +15,10 @@
 
 <div class="card">
   <h2>Náhled</h2>
-  {% if not exists %}
+  {% if not exists and submitted %}
     <div class="flash bad">Složka neexistuje: <code>{{ source }}</code>. Zadej správnou cestu a znovu zobraz náhled.</div>
+  {% elif not exists %}
+    <p class="muted">Výchozí složka <code>{{ source }}</code> zatím neexistuje. Pokud máš staré produkty jinde, zadej cestu výše a zobraz náhled; pokud žádné staré produkty nemigruješ, tuto stránku můžeš ignorovat.</p>
   {% elif not plan %}
     <p class="muted">Ve složce nejsou žádné podsložky s produkty.</p>
   {% else %}

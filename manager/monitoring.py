@@ -151,7 +151,11 @@ def _database_checks(db_path: Path) -> list[dict]:
     return checks
 
 
-def _backup_check(backup_dir: Path, now: datetime) -> dict:
+def _backup_check(backup_dir: Path, now: datetime, db_exists: bool = True) -> dict:
+    if not db_exists:
+        return _check("Záloha databáze", WARN,
+                      "Databáze zatím neexistuje, není co zálohovat.",
+                      "Po prvním importu vytvoř zálohu podle docs/zalohovani-databaze.md.")
     try:
         files = sorted(backup_dir.glob("*.db"), key=lambda p: p.stat().st_mtime) \
             if backup_dir.is_dir() else []
@@ -224,7 +228,7 @@ def _token_check(token_file: Path, now: datetime) -> dict:
     expiry = datetime.fromtimestamp(expires_at, tz=timezone.utc).astimezone()
     now_aware = now if now.tzinfo else now.astimezone()
     remaining = (expiry - now_aware).total_seconds()
-    stamp = expiry.strftime("%Y-%m-%d %H:%M")
+    stamp = expiry.strftime("%d.%m.%Y %H:%M")
     if remaining <= 0:
         return _check(
             "Etsy token", WARN,
@@ -233,7 +237,7 @@ def _token_check(token_file: Path, now: datetime) -> dict:
             "Klient ho při dalším volání obnoví refresh tokenem."
             if has_refresh else
             "Připoj se znovu na stránce Etsy připojení.")
-    if remaining < 3600:
+    if remaining < 600:
         return _check(
             "Etsy token", WARN,
             f"Access token expiruje brzy ({stamp}, za "
@@ -270,7 +274,7 @@ def run_monitoring(db_path: str | Path | None = None,
     for name, fn in (
         ("Databáze řídicí vrstvy", lambda: _database_checks(resolved_db)),
         ("Volné místo na disku", lambda: [_disk_check(resolved_db)]),
-        ("Záloha databáze", lambda: [_backup_check(backup_path, now)]),
+        ("Záloha databáze", lambda: [_backup_check(backup_path, now, resolved_db.is_file())]),
     ):
         try:
             checks.extend(fn())

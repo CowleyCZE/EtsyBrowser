@@ -8,7 +8,7 @@ varování: {{ d.summary.warn }}, v pořádku: {{ d.summary.ok }}.
 Živé ověření klíčů je na stránce Diagnostika.</p>
 <ul class="diag-list">
   {% for c in d.checks %}
-  <li class="diag {{ 'ok' if c.ok else 'bad' }}">
+  <li class="diag {{ c.severity }}">
     <strong>{{ '✓' if c.severity == 'ok' else ('!' if c.severity == 'warn' else '✗') }}
     {{ c.name }}</strong>
     <span class="muted">{{ c.detail }}</span>

@@ -6,7 +6,7 @@
 Schválení platí 30 dní a je jednorázové.</p>
 
 {% if not d.db_exists %}
-<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů.</p>
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů. <a href="/manager">Import spustíš na stránce Řídicí vrstva</a>.</p>
 {% elif d.approvals %}
 <table>
   <thead><tr><th>#</th><th>Brána</th><th>Entita</th><th>Žádá</th><th>Vytvořeno</th><th>Poznámka / návrh</th><th>Rozhodnutí</th></tr></thead>

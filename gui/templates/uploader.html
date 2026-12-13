@@ -8,9 +8,9 @@
   <p class="muted">Otevře se prohlížeč Chrome, přihlásí se na Etsy a nahraje produkty z <code>products.csv</code> (uložená verze níže). Upload přes prohlížeč podléhá změnám webu Etsy a může vést k omezení účtu; spolehlivější je publikace přes API v detailu produktu. Zpoždění a limit za hodinu se nastavují v <a href="/settings">Nastavení</a>.</p>
   {% if creds_missing %}<div class="flash bad">Nejdřív doplň v <a href="/settings">Nastavení</a>: {{ creds_missing | join(', ') }}.</div>{% endif %}
   {% if selectors.found and selectors.empty %}
-    <p class="muted warn-text">Selektory: {{ selectors.empty }} z {{ selectors.total }} je prázdných, použijí se výchozí (nemusí odpovídat aktuálnímu webu Etsy).</p>
+    <p class="muted">Selektory v <code>src/selectors.json</code> jsou prázdné ({{ selectors.empty }} z {{ selectors.total }}) — upload používá vestavěné selektory v kódu, vyplňovat je nemusíš. Recorder níže slouží jen k diagnostice, když se web Etsy změní.</p>
   {% elif not selectors.found %}
-    <p class="muted warn-text">Soubor <code>src/selectors.json</code> nebyl nalezen, použijí se výchozí selektory.</p>
+    <p class="muted">Soubor <code>src/selectors.json</code> nebyl nalezen — upload používá vestavěné selektory v kódu.</p>
   {% endif %}
   <form method="post" action="/uploader/run">
     <label>Režim
@@ -20,14 +20,15 @@
       </select>
     </label>
     <label class="check"><input type="checkbox" name="confirm"> Rozumím, že se budou nahrávat produkty na můj Etsy účet.</label>
-    <button class="btn" type="submit" {% if creds_missing or not saved_count %}disabled{% endif %}>Spustit upload ({{ saved_count }} produktů)</button>
+    <button class="btn" type="submit" {% if creds_missing or not saved_count %}disabled{% endif %}>Spustit upload ({{ saved_count }} {{ 'produkt' if saved_count == 1 else 'produkty' if 2 <= saved_count <= 4 else 'produktů' }})</button>
+    {% if not saved_count %}<p class="muted warn-text"><code>products.csv</code> je prázdný, proto je spuštění zakázané. Doplň produkty ze skladu tlačítkem v sekci níže, nebo vyplň nový produkt a ulož.</p>{% endif %}
   </form>
   <p class="muted">Při 2FA nebo captche dokonči ověření ručně v okně Chrome, aplikace počká až 5 minut. Průběh a výsledek uvidíš v <a href="/jobs">Úlohách</a>.</p>
 </div>
 
 <div class="card">
   <h2>Selektory formuláře</h2>
-  <p class="muted">Recorder otevře Chrome, automaticky projde stránku Etsy a uloží nalezené selektory do <code>src/selectors.json</code> (použij je, pokud upload přestal fungovat kvůli změně webu). Interaktivní režim (klikání na elementy) zůstává v terminálu: <code>python src/selector_recorder.py --url "ADRESA" --mode interactive</code>.</p>
+  <p class="muted">Recorder otevře Chrome, automaticky projde stránku Etsy a uloží nalezené selektory do <code>src/selectors.json</code> (diagnostika při změně webu Etsy; upload uložené selektory zatím nepoužívá, jede na vestavěných). Interaktivní režim (klikání na elementy) zůstává v terminálu: <code>python src/selector_recorder.py --url "ADRESA" --mode interactive</code>.</p>
   <form method="post" action="/uploader/recorder">
     <label>Adresa stránky Etsy
       <input type="text" name="url" value="{{ recorder_default_url }}">

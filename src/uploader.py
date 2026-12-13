@@ -84,7 +84,7 @@ def load_selectors(selectors_file: str = "src/selectors.json") -> dict:
         empty_count = sum(1 for v in selectors.values() if not v.get('primary'))
         
         if empty_count > 0:
-            logger.warning(f"{empty_count} selektorů je prázdných, používám výchozí jako fallback")
+            logger.info(f"{empty_count} selektorů v souboru je prázdných; upload používá vestavěné selektory")
         
         logger.info(f"Selektory načteny z {selectors_file}")
         return selectors

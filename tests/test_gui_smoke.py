@@ -784,7 +784,7 @@ def test_diagnostics_page_and_checks(client, tmp_path, monkeypatch):
     monkeypatch.setattr(diagnostics.core, "TOKEN_FILE", tmp_path / "tokens.json")
 
     checks = diagnostics.run_checks()
-    assert {c["name"] for c in checks} >= {"Groq API klíč", "Pollinations dostupnost", "Etsy API klíč",
+    assert {c["name"] for c in checks} >= {"Groq API klíč", "Pollinations API klíč", "Etsy API klíč",
                                            "Etsy připojení (token)", "Volné místo na disku"}
     assert all(c["ok"] for c in checks if c["name"] != "Upscaler")
     assert "https://api.groq.com" in pings[0] and "pollinations" in pings[1]

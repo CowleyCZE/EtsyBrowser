@@ -1,6 +1,6 @@
 # EtsyBrowser - TODO List
 
-**Poslední aktualizace:** 12. prosince 2026 (úklid bodu 84 vyvoj.md, lokálně bez pushe)
+**Poslední aktualizace:** 13. prosince 2026 (nálezy uživatelského testu GUI, lokálně bez pushe)
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
 **Stav ověření:** automatické testy (`python -m pytest tests`) prošly (11. 12. 2026: 199/199 včetně testů V-1..V-11, S-7 náhledů ořezů a výběru velikostí — viz git historie), GUI startuje a jeho stránky vrací 200, Chrome se spouští z Pythonu (headless test s example.com). Ověřeno na živém Etsyu (6. 12. 2026, report `docs/cli_report_2026-12-06.md`): připojení k Etsy (automatická obnova tokenu) a vytvoření draftu 4633694877 přes API (8/8 obrázků, `listing_id` v `listing_data.json`). NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), zveřejnění (aktivace) draftu, Selenium upload na Etsy, editor šablon, migrace a ruční proklik nových GUI částí (hromadné akce, watchdog, synchronizace, diagnostika, náhledy ořezů).
 
@@ -38,6 +38,8 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 - [ ] **GUI-14: Postupné nasazení** - doporučené pořadí: (1) kostra + dashboard + připojení k Etsy + nastavení, (2) sklad produktů + publikace, (3) generování a SOLO, (4) mockupy a editor šablon, (5) uploader, archivace, logy
 
 - [x] **GUI-15: Import řídicí vrstvy z GUI** #nová-chyba - importní funkce bodů 23–25 vyvoj.md (`import_products`, `import_product_files`, `import_research_runs`) nešly nikde spustit, takže databázi řídicí vrstvy nešlo založit a inventář lokálního skladu (body 1, 5, 6) neměl vstup. Doplněno (13. 12. 2026): tlačítko „Importovat sklad a výzkumy“ na `/manager` (`POST /manager/import`, CSRF jako ostatní POST akce), report s počty a nesrovnalostmi hned na stránce, import idempotentní a jen čte zdrojové soubory. Test `test_manager_import_z_gui_zalozi_databazi`. Zbývá: majitel po `git pull` import spustí na svém skladu a report použije pro body 1, 5, 6.
+
+- [x] **GUI-16: Nálezy uživatelského testu GUI 13. 12. 2026** #nová-chyba - opraveno lokálně (bez pushe): nesrovnalost draftu (sync report remote_only/fetch_errors, ochrana proti duplicitnímu nahrání přes metadata+registr, atomický zápis vazby, import nemaže etsy_listing_id), /jobs prázdný stav a skloňování, barva odkazů, /migrate prázdný stav, úplné maskování tajemství v Nastavení, jedna aktivní položka navigace, vysvětlení ukázkové grafiky mockupů + štítek panoramatického rámu, validace download odkazu bundlů v /health, srozumitelné texty /uploader (vestavěné selektory, prázdné CSV), diagnostika klíčů (reload .env, Pollinations ping s klíčem, rozlišení 401/403/429), prázdné stavy /manager* a komunikace expirace tokenu. Testy `tests/test_gui_user_test_fixes.py`. Zbývá na majitele: obnova vazby Melníka z registru/logu, import na /manager, download odkazy bundlů 03-B/05-B, klíče/rotace (bod 15), selektory (bod 61), push po schválení.
 
 ---
 

@@ -67,8 +67,21 @@ def list_templates() -> List[Dict[str, Any]]:
             mode, label = "perspective", "perspektiva (4 rohy)"
         else:
             mode, label = "rect", "obdélník"
+        ratio = None
+        if cfg:
+            try:
+                if (cfg.get("w") or cfg.get("width")) and (cfg.get("h") or cfg.get("height")):
+                    ratio = float(cfg.get("w") or cfg["width"]) / float(cfg.get("h") or cfg["height"])
+                elif cfg.get("corners"):
+                    xs = [float(c[0]) for c in cfg["corners"]]
+                    ys = [float(c[1]) for c in cfg["corners"]]
+                    ratio = (max(xs) - min(xs)) / max(max(ys) - min(ys), 1)
+            except (TypeError, ValueError, ZeroDivisionError):
+                ratio = None
         items.append({"name": path.name, "category": category, "mode": mode, "mode_label": label,
-                      "configured": cfg is not None})
+                      "configured": cfg is not None,
+                      "ratio": round(ratio, 2) if ratio else None,
+                      "panorama": bool(ratio and ratio >= 1.6)})
     return items
 
 

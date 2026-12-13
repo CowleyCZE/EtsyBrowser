@@ -13,7 +13,7 @@
     <span class="brand">EtsyBrowser</span>
     <nav>
       {% for href, label in nav %}
-        <a href="{{ href }}" class="{{ 'active' if path == href or (href != '/' and path.startswith(href + '/')) else '' }}">{{ label }}</a>
+        <a href="{{ href }}" class="{{ 'active' if href == active_href else '' }}">{{ label }}</a>
       {% endfor %}
     </nav>
   </header>

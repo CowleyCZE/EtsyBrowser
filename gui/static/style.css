@@ -1,11 +1,14 @@
 :root {
   --bg: #f6f7f9; --fg: #1c2128; --muted: #667085; --card: #fff; --line: #e1e4e8;
-  --accent: #f1641e; --ok: #1a7f37; --bad: #cf222e; --warn: #9a6700;
+  --accent: #f1641e; --ok: #1a7f37; --bad: #cf222e; --warn: #9a6700; --link: #0969da;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #14171c; --fg: #e6e9ee; --muted: #9aa4b2; --card: #1d2229; --line: #2c333d; }
+  :root { --bg: #14171c; --fg: #e6e9ee; --muted: #9aa4b2; --card: #1d2229; --line: #2c333d; --link: #58a6ff; --warn: #d29922; }
 }
 * { box-sizing: border-box; }
+a { color: var(--link); }
+a:visited { color: var(--link); }
+.flash a { color: inherit; text-decoration: underline; }
 body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
 .top { display: flex; align-items: center; gap: 24px; padding: 12px 24px; background: var(--card); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .brand { font-weight: 700; color: var(--accent); }
@@ -61,6 +64,8 @@ label textarea { display: block; width: 100%; margin-top: 4px; padding: 8px 10px
 .diag { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
 .diag.ok strong { color: var(--ok); }
 .diag.bad strong { color: var(--bad); }
+.diag.warn strong { color: var(--warn); }
+.badge.warn { background: var(--warn); }
 .inline-form { margin-top: 8px; }
 .csv-row { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 16px; padding: 4px 16px 8px; }
 .csv-row legend { color: var(--muted); font-size: 14px; padding: 0 6px; }

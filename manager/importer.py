@@ -111,11 +111,11 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
     currency = pricing.get("currency") or "EUR"
     imported_state = str(etsy["state"]).lower() if etsy.get("state") else None
     existing = conn.execute(
-        "SELECT id, price, currency, state FROM listings "
+        "SELECT id, price, currency, state, etsy_listing_id FROM listings "
         "WHERE product_id = ? ORDER BY id LIMIT 1", (product_id,)
     ).fetchone()
     if existing:
-        listing_id, old_price, old_currency, old_state = existing
+        listing_id, old_price, old_currency, old_state, _old_etsy_id = existing
         live = old_state in ("published", "active")
         # Chybějící/odmítnutá cena existující cenu ani měnu nemaže.
         if price is None:
@@ -141,6 +141,11 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
     else:
         state = imported_state or "draft"
     tags = data.get("seo_tags") or data.get("tags") or []
+    if existing and not etsy_listing_id and len(existing) > 4 and existing[4]:
+        etsy_listing_id = existing[4]
+        _issue(report, "listing_id_preserved", folder,
+               "Importovaná metadata nemají etsy_listing_id; ponechána existující vazba "
+               f"{etsy_listing_id} z databáze.")
     values = (
         etsy_listing_id,
         f"https://www.etsy.com/listing/{etsy_listing_id}" if etsy_listing_id else None,

@@ -40,7 +40,19 @@ def _row(name: str, ok: bool, detail: str, tip: str = "") -> Dict[str, Any]:
     return {"name": name, "ok": ok, "detail": detail, "tip": tip}
 
 
+def _http_detail(code_detail: str) -> str:
+    """Srozumitelný význam HTTP kódu z detailu _ping."""
+    if "401" in code_detail:
+        return "klíč odmítnut (401) – zkontroluj, že je v Nastavení uložený aktuální klíč"
+    if "403" in code_detail:
+        return "přístup zakázán (403) – oprávnění/blokace, ne nutně špatný klíč; ověř skutečným generováním"
+    if "429" in code_detail:
+        return "limit požadavků (429) – zkus to později"
+    return code_detail
+
+
 def run_checks() -> List[Dict[str, Any]]:
+    core.reload_env()  # diagnostika musí testovat právě uložené klíče, ne stav při startu
     cfg = core.read_config()
     checks: List[Dict[str, Any]] = []
 
@@ -50,16 +62,20 @@ def run_checks() -> List[Dict[str, Any]]:
                            "Doplň klíč v Nastavení."))
     else:
         ok, detail = _ping(GROQ_MODELS_URL, {"Authorization": f"Bearer {groq_key}"})
-        checks.append(_row("Groq API klíč", ok, "Klíč platí, API odpovídá." if ok else f"Klíč odmítnut ({detail}).",
-                           "" if ok else "Zkontroluj klíč v Nastavení."))
+        checks.append(_row("Groq API klíč", ok, "Klíč platí, API odpovídá." if ok else f"Groq: {_http_detail(detail)}.",
+                           "" if ok else "Zkontroluj klíč v Nastavení (po uložení restart GUI není potřeba)."))
 
-    ok, detail = _ping(POLLINATIONS_URL)
-    checks.append(_row("Pollinations dostupnost", ok, "API je dostupné." if ok else f"Nedostupné ({detail}).",
-                       "" if ok else "Zkontroluj připojení k internetu (případně firewall)."))
-    if os.getenv("POLLINATIONS_API_KEY", "").strip():
-        checks.append(_row("Pollinations API klíč", True, "Nastaven."))
+    poll_key = os.getenv("POLLINATIONS_API_KEY", "").strip()
+    headers = {"Authorization": f"Bearer {poll_key}"} if poll_key else None
+    ok, detail = _ping(POLLINATIONS_URL, headers)
+    if poll_key:
+        checks.append(_row("Pollinations API klíč", ok,
+                           "Klíč platí, API odpovídá." if ok else f"Pollinations: {_http_detail(detail)}.",
+                           "" if ok else "Zkontroluj klíč v Nastavení (po uložení restart GUI není potřeba)."))
     else:
-        checks.append(_row("Pollinations API klíč", True, "Není nastaven — generování funguje i bez klíče, ale s limity.",
+        checks.append(_row("Pollinations API klíč", True,
+                           "Není nastaven — generování funguje i bez klíče, ale s limity "
+                           f"(anonymní ping: {detail}).",
                            "Pro vyšší limity doplň klíč v Nastavení."))
 
     etsy_key = os.getenv("ETSY_API_KEY", "").strip()
@@ -67,7 +83,7 @@ def run_checks() -> List[Dict[str, Any]]:
                        "" if etsy_key else "Doplň klíč v Nastavení (potřebný pro API publikaci i token)."))
 
     token = core.token_status()
-    checks.append(_row("Etsy připojení (token)", token["kind"] == "ok", token["detail"],
+    checks.append(_row("Etsy připojení (token)", token["kind"] in ("ok", "warn"), token["detail"],
                        "Připoj se na stránce Etsy." if token["kind"] != "ok" else ""))
 
     image_cfg = cfg.get("image")

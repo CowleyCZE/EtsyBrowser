@@ -4,7 +4,7 @@
 <h1>Fronta příležitostí</h1>
 
 {% if not d.db_exists %}
-<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů (body 22–23 ve vyvoj.md).</p>
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne při prvním importu produktů. <a href="/manager">Import spustíš na stránce Řídicí vrstva</a>.</p>
 {% elif d.ideas %}
 <p class="muted">Seřazeno podle celkového skóre (model 100 bodů). Příležitosti s neznámými vstupy nemají celkové skóre — chybějící data se nevymýšlí.</p>
 <table>
@@ -25,6 +25,6 @@
   </tbody>
 </table>
 {% else %}
-<p class="muted">Fronta příležitostí je prázdná.</p>
+<p class="muted">Fronta příležitostí je prázdná. Příležitosti vznikají z výzkumu trhu; zatím žádná není evidovaná.</p>
 {% endif %}
 {% endblock %}

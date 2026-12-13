@@ -34,7 +34,14 @@
   <p class="muted">Stáhne stavy, titulky a ceny listingů z Etsy a aktualizuje lokální produkty (jen ty s listing_id). Ukáže i ručně smazané/deaktivované listingy.</p>
   <form method="post" action="/etsy/sync"><button class="btn secondary" type="submit">Synchronizovat s Etsy</button></form>
   {% if sync_report %}
-  <p class="muted">Poslední synchronizace: <strong>{{ sync_report.synced_at }}</strong> — lokálně {{ sync_report.local_with_listing }}, na Etsy {{ sync_report.remote_listings }}, aktualizováno {{ sync_report.updated }}, rozdílů {{ sync_report.differences | length }}.</p>
+  <p class="muted">Poslední synchronizace: <strong>{{ sync_report.synced_at }}</strong> — lokálně {{ sync_report.local_with_listing }}, na Etsy {{ sync_report.remote_listings }}, spárováno {{ sync_report.matched or 0 }}, jen na Etsy {{ (sync_report.remote_only or []) | length }}, aktualizováno {{ sync_report.updated }}, rozdílů {{ sync_report.differences | length }}.</p>
+  {% if sync_report.fetch_errors %}<div class="flash warn">Report je neúplný: nepodařilo se načíst listingy ve stavu {{ sync_report.fetch_errors | join(', ') }}. Počty „na Etsy“ proto nemusí odpovídat skutečnosti.</div>{% endif %}
+  {% if sync_report.remote_only %}
+  <p class="muted">Listingy na Etsy bez lokální vazby (sync je sám nepřiřadí; ověř je na Etsy a vazbu doplň ručně, jinak hrozí duplicitní draft):</p>
+  <table><thead><tr><th>listing_id</th><th>Stav</th><th>Titulek</th></tr></thead><tbody>
+  {% for r in sync_report.remote_only %}<tr><td>{{ r.listing_id }}</td><td>{{ r.state }}</td><td>{{ r.title }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% endif %}
   {% if sync_report.differences %}
   <table>
     <thead><tr><th>Produkt</th><th>Pole</th><th>Lokálně</th><th>Etsy</th></tr></thead>

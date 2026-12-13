@@ -149,18 +149,19 @@ def rows_from_warehouse() -> List[Dict[str, str]]:
     return rows
 
 
-def append_warehouse_rows(columns: List[str], existing: List[Dict[str, str]]) -> int:
-    """Přidá produkty ze skladu, které v CSV ještě nejsou (podle titulku). Vrátí počet přidaných."""
+def append_warehouse_rows(columns: List[str], existing: List[Dict[str, str]]) -> tuple:
+    """Přidá produkty ze skladu, které v CSV ještě nejsou. Vrací (přidáno, celkem ve skladu)."""
     have = {" ".join(r.get("title", "").split()).lower() for r in existing if r.get("title")}
     new: List[Dict[str, str]] = []
-    for row in rows_from_warehouse():
+    warehouse_rows = rows_from_warehouse()
+    for row in warehouse_rows:
         key = " ".join(row.get("title", "").split()).lower()
         if key and key not in have:
             have.add(key)
             new.append(row)
     if new:
         write_rows(columns, existing + new)
-    return len(new)
+    return len(new), len(warehouse_rows)
 
 
 def write_rows(columns: List[str], rows: List[Dict[str, str]]) -> None:
@@ -174,7 +175,7 @@ def write_rows(columns: List[str], rows: List[Dict[str, str]]) -> None:
 
 
 def selectors_status() -> Dict[str, Any]:
-    """Kolik selektorů v src/selectors.json je vyplněných (prázdné se nahradí výchozími)."""
+    """Kolik selektorů v src/selectors.json je vyplněných (upload jede na vestavěných)."""
     try:
         data = json.loads(SELECTORS_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):

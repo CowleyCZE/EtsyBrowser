@@ -91,8 +91,10 @@ def write_env_updates(path: Path, updates: Dict[str, str]) -> None:
         key = None
         if stripped and not stripped.startswith("#") and "=" in stripped:
             key = stripped.split("=", 1)[0].replace("export ", "").strip()
-        if key in remaining:
-            out.append(f"{key}={_format_env_value(remaining.pop(key))}")
+        if key in updates:
+            if key in remaining:
+                out.append(f"{key}={_format_env_value(remaining.pop(key))}")
+            # další duplicity téhož klíče se zahodí: účinná musí být nová hodnota
         else:
             out.append(raw)
     for key, value in remaining.items():
@@ -111,11 +113,17 @@ def reload_env() -> None:
 
 
 def mask_secret(value: str) -> str:
-    if not value:
-        return "nenastaveno"
-    if len(value) <= 8:
-        return "••••"
-    return "••••••" + value[-4:]
+    """Úplné maskování: z tajemství se nezobrazuje žádná část hodnoty."""
+    return "nastaveno" if value else "nenastaveno"
+
+
+def pocet_produktu(n: int) -> str:
+    """České skloňování: 1 produkt / 2–4 produkty / jinak produktů."""
+    if n == 1:
+        return "1 produkt"
+    if 2 <= n <= 4:
+        return f"{n} produkty"
+    return f"{n} produktů"
 
 
 # ---------------------------------------------------------------------------
@@ -394,6 +402,8 @@ def apply_settings(form) -> List[str]:
         if raw is None:
             continue
         value = str(raw).strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1].strip()
         if secret and value == "":
             continue  # prázdné tajné pole = beze změny
         updates[file_key][key] = value
@@ -424,10 +434,12 @@ def token_status() -> Dict[str, Any]:
         if remaining > 120:
             return {"state": "valid", "label": "Připojeno", "kind": "ok",
                     "detail": f"Přístupový token platí do {until} (poté se sám obnoví)."}
-        return {"state": "refreshable", "label": "Připojeno (token se obnoví)", "kind": "ok",
-                "detail": "Přístupový token vypršel, při dalším volání API se automaticky obnoví. "
-                          "Pokud se obnova nezdaří (refresh token platí 90 dní), připoj se znovu."}
-    return {"state": "unknown", "label": "Připojeno", "kind": "ok", "detail": "Platnost tokenu není známa."}
+        return {"state": "refreshable", "label": "Token vypršel (obnoví se při volání API)", "kind": "warn",
+                "detail": f"Přístupový token vypršel ({until}), při dalším volání API se automaticky obnoví. "
+                          "Pokud jsi aplikaci déle než ~90 dní nepoužíval, refresh token mohl vypršet "
+                          "a bude potřeba nové připojení."}
+    return {"state": "unknown", "label": "Připojeno (platnost neznámá)", "kind": "warn",
+            "detail": "Platnost tokenu není známa; ověří ji až volání API (tlačítko Otestovat spojení)."}
 
 
 # ---------------------------------------------------------------------------
@@ -509,6 +521,16 @@ def oauth_snapshot() -> Dict[str, Any]:
 STATUS_LABELS = {"active": "publikováno", "draft": "draft na Etsy", "inactive": "neaktivní (Etsy)"}
 
 
+def status_label(etsy: Dict[str, Any]) -> str:
+    """Stav produktu; listing_id bez stavu = nesrovnalost, ne „nový“."""
+    label = STATUS_LABELS.get(etsy.get("state"))
+    if label:
+        return label
+    if etsy.get("listing_id"):
+        return "nesrovnalost (listing_id bez stavu)"
+    return "nový"
+
+
 def list_products() -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     for kind, base in (("Single", SINGLES_DIR), ("Bundle", BUNDLES_DIR)):
@@ -529,7 +551,7 @@ def list_products() -> List[Dict[str, Any]]:
                     "folder": folder.name,
                     "sku": data.get("sku", ""),
                     "title": data.get("title") or folder.name,
-                    "status": STATUS_LABELS.get(etsy.get("state"), "nový"),
+                    "status": status_label(etsy),
                     "listing_id": etsy.get("listing_id"),
                     "mtime": folder.stat().st_mtime,
                 }
@@ -549,7 +571,7 @@ def dashboard_data() -> Dict[str, Any]:
         "token": token_status(),
         "singles": sum(1 for p in products if p["kind"] == "Single"),
         "bundles": sum(1 for p in products if p["kind"] == "Bundle"),
-        "drafts": sum(1 for p in products if p["status"] == "draft na Etsy"),
+        "drafts": sum(1 for p in products if p["status"] in ("draft na Etsy", "nesrovnalost (listing_id bez stavu)")),
         "published": sum(1 for p in products if p["status"] == "publikováno"),
         "queue": queue,
         "recent": products[:8],

@@ -43,7 +43,7 @@
 {% endif %}
 
 {% if not d.db_exists %}
-<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne prvním importem tlačítkem výše (body 22–25 ve vyvoj.md).</p>
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne prvním importem tlačítkem výše.</p>
 {% else %}
 <p class="muted">Produktů: {{ d.counts.products }} · Listingů: {{ d.counts.listings }} ·
 Výzkumů: {{ d.counts.research_runs }} · Čekajících schválení: {{ d.counts.pending_approvals }}</p>
@@ -81,7 +81,7 @@ Výzkumů: {{ d.counts.research_runs }} · Čekajících schválení: {{ d.count
   </tbody>
 </table>
 {% else %}
-<p class="muted">Žádné produkty neodpovídají filtru.</p>
+{% if d.counts.products == 0 %}<p class="muted">Databáze zatím neobsahuje žádné produkty – zkontroluj sklad a spusť import tlačítkem výše.</p>{% else %}<p class="muted">Žádné produkty neodpovídají filtru.</p>{% endif %}
 {% endif %}
 {% endif %}
 {% endblock %}

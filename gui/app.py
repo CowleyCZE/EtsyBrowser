@@ -54,9 +54,17 @@ NAV = [
 ]
 
 
+def active_href(path: str) -> str:
+    """Aktivní položka navigace = nejdelší odpovídající href (jen jedna)."""
+    matches = [href for href, _ in NAV
+               if path == href or (href != "/" and path.startswith(href + "/"))]
+    return max(matches, key=len) if matches else ""
+
+
 def render(request: Request, name: str, **ctx):
     ctx.setdefault("nav", NAV)
     ctx.setdefault("path", request.url.path)
+    ctx.setdefault("active_href", active_href(ctx["path"]))
     ctx["flash"] = request.query_params.get("msg")
     ctx["flash_kind"] = request.query_params.get("kind", "ok")
     status_code = ctx.pop("status_code", 200)
@@ -118,7 +126,7 @@ async def friendly_error(request: Request, exc: Exception):
     logger.exception("Neošetřená chyba na %s", request.url.path)
     return HTMLResponse(
         templates.get_template("error.html").render(
-            request=request, nav=NAV, path=request.url.path, flash=None, flash_kind="ok",
+            request=request, nav=NAV, path=request.url.path, active_href=active_href(request.url.path), flash=None, flash_kind="ok",
             message=f"{type(exc).__name__}: {exc}",
         ),
         status_code=500,
@@ -146,7 +154,7 @@ _MANAGER_DB_ERROR = (
 def _manager_error_page(request: Request, message: str):
     return HTMLResponse(
         templates.get_template("error.html").render(
-            request=request, nav=NAV, path=request.url.path, flash=None,
+            request=request, nav=NAV, path=request.url.path, active_href=active_href(request.url.path), flash=None,
             flash_kind="ok", message=message,
         ),
         status_code=200,
@@ -158,7 +166,7 @@ def _manager_render(request: Request, name: str, data: dict, **ctx):
     period_error = upozornění (flash) nad stránkou."""
     if data.get("db_error"):
         return _manager_error_page(request, data["db_error"])
-    ctx.update(d=data, nav=NAV, path=request.url.path,
+    ctx.update(d=data, nav=NAV, path=request.url.path, active_href=active_href(request.url.path),
                flash=data.get("period_error") or request.query_params.get("msg"),
                flash_kind="warn" if data.get("period_error")
                else request.query_params.get("kind", "ok"))
@@ -737,7 +745,7 @@ def _editor_page(request: Request, name: str, errors=None, mode=None, points=Non
     entry = mockups._config_index().get(name)
     return templates.TemplateResponse(
         request, "mockup_editor.html",
-        {"nav": NAV, "path": request.url.path, "flash": request.query_params.get("msg"),
+        {"nav": NAV, "path": request.url.path, "active_href": active_href(request.url.path), "flash": request.query_params.get("msg"),
          "flash_kind": request.query_params.get("kind", "ok"), "errors": errors or [],
          "name": name, "width": width, "height": height,
          "mode": mode or saved_mode, "points": saved_points if points is None else points,
@@ -811,7 +819,7 @@ async def uploader_csv_save(request: Request):
     if errors:
         return _uploader_page(request, columns, rows, errors, status_code=400)
     csvtools.write_rows(columns, rows)
-    return redirect("/uploader", f"Soubor products.csv byl uložen ({len(rows)} produktů).")
+    return redirect("/uploader", f"Soubor products.csv byl uložen ({core.pocet_produktu(len(rows))}).")
 
 
 @app.post("/uploader/run")
@@ -831,7 +839,7 @@ async def uploader_run(request: Request):
     if missing:
         return redirect("/uploader", "Chybí v Nastavení: " + ", ".join(missing), "bad")
     headless = form.get("mode") == "headless"
-    job = _start_job(f"Selenium upload na Etsy ({len(rows)} produktů, {'bez okna' if headless else 'viditelné okno'})",
+    job = _start_job(f"Selenium upload na Etsy ({core.pocet_produktu(len(rows))}, {'bez okna' if headless else 'viditelné okno'})",
                      tasks.run_uploader, (headless,))
     return redirect(f"/jobs/{job.id}")
 
@@ -840,9 +848,12 @@ async def uploader_run(request: Request):
 async def uploader_import_warehouse(request: Request):
     """Doplní products.csv o produkty ze skladu, které v něm ještě nejsou (podle titulku)."""
     columns, rows = csvtools.read_rows()
-    added = csvtools.append_warehouse_rows(columns, rows)
+    added, warehouse_total = csvtools.append_warehouse_rows(columns, rows)
     if added:
-        return redirect("/uploader", f"Ze skladu bylo doplněno {added} produktů.")
+        return redirect("/uploader", f"Ze skladu bylo doplněno: {core.pocet_produktu(added)}.")
+    if not warehouse_total:
+        return redirect("/uploader", "Sklad je prázdný (nebo produkty nemají titulek) – "
+                                     "není co doplnit. Nejdřív produkty vytvoř ve Generovat.", "warn")
     return redirect("/uploader", "Ze skladu nebylo co doplnit – produkty už v CSV jsou.", "warn")
 
 
@@ -866,10 +877,11 @@ async def uploader_recorder_run(request: Request):
 def migrate_page(request: Request, source: str = ""):
     from automation import migrate_products
 
+    submitted = bool(source.strip())
     source = source.strip() or migrate_products.default_source()
     exists = os.path.isdir(source)
     plan = migrate_products.plan_migration(source) if exists else []
-    return render(request, "migrate.html", source=source, exists=exists, plan=plan,
+    return render(request, "migrate.html", source=source, exists=exists, submitted=submitted, plan=plan,
                   todo=sum(1 for p in plan if not p["already_migrated"]))
 
 
@@ -1112,8 +1124,15 @@ def product_archive_zip(request: Request, kind: str, folder: str):
 def product_publish(request: Request, kind: str, folder: str):
     try:
         path = products.product_dir(kind, folder)
+        product = products.get_product(kind, folder)
     except FileNotFoundError:
         return _not_found(request)
+    existing = product["listing_id"] or product["registry_listing_id"]
+    if existing:
+        return redirect(f"/products/{quote(kind)}/{quote(folder)}",
+                        f"Nahrání zablokováno: produkt už má listing_id {existing} "
+                        "(metadata nebo registr) – druhé nahrání by vytvořilo duplicitní draft. "
+                        "Nejdřív ověř draft na Etsy a obnov lokální vazbu.", "bad")
     job = _start_job(f"Nahrání draftu na Etsy: {folder}", tasks.publish_draft, (str(path),))
     return redirect(f"/jobs/{job.id}")
 
@@ -1138,7 +1157,7 @@ async def product_activate(request: Request, kind: str, folder: str):
 def _not_found(request: Request):
     return HTMLResponse(
         templates.get_template("error.html").render(
-            request=request, nav=NAV, path=request.url.path, flash=None, flash_kind="ok",
+            request=request, nav=NAV, path=request.url.path, active_href=active_href(request.url.path), flash=None, flash_kind="ok",
             message="Produkt nebo soubor nebyl nalezen.",
         ),
         status_code=404,
@@ -1165,7 +1184,7 @@ async def products_bulk(request: Request):
         except FileNotFoundError:
             return _not_found(request)
     label = "Příprava ZIPů ke stažení" if action == "zip" else "Nahrání draftů na Etsy"
-    job = _start_job(f"{label} ({len(items)} produktů)", tasks.bulk_action, (items, action))
+    job = _start_job(f"{label} ({core.pocet_produktu(len(items))})", tasks.bulk_action, (items, action))
     return redirect(f"/jobs/{job.id}")
 
 

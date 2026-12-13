@@ -26,7 +26,7 @@
   </tbody>
 </table>
 <p class="muted" id="jobs-empty" {% if items %}hidden{% endif %}>Žádné úlohy v tomto filtru.</p>
-<p class="muted">Zatím nebyla spuštěna žádná úloha. Začni na stránce <a href="/generate">Generovat</a>.</p>
+<p class="muted" id="jobs-intro" {% if items %}hidden{% endif %}>Zatím nebyla spuštěna žádná úloha. Začni na stránce <a href="/generate">Generovat</a>.</p>
 
 <script>
 (function () {
@@ -72,7 +72,7 @@
     tbody.innerHTML = visible.map(rowHtml).join("");
     var nothingAtAll = items.length === 0;
     if (emptyNote) emptyNote.hidden = !(visible.length === 0 && !nothingAtAll);
-    var intro = document.querySelector("#jobs-table ~ p.muted");
+    var intro = document.getElementById("jobs-intro");
     if (intro) intro.hidden = !nothingAtAll || currentFilter !== "all";
   }
 

@@ -64,9 +64,14 @@
 {% if p.has_meta %}
 <div class="card">
   <h2>Etsy</h2>
-  {% if p.status == 'nový' %}
+  {% if p.listing_id or p.registry_listing_id %}
+    <div class="flash warn">Produkt už má evidovaný listing_id {{ p.listing_id or p.registry_listing_id }}
+    {% if not p.listing_id %}(jen v registru, v metadatech chybí){% endif %}.
+    Nahrání dalšího draftu je zablokované, aby nevznikla duplicita — ověř draft na Etsy
+    a obnov lokální vazbu v <code>listing_data.json</code> (klíč <code>etsy</code>).</div>
+  {% elif p.status == 'nový' %}
     <p class="muted">Nejdřív ulož případné úpravy níže. Vytvoří se draft přes Etsy API (včetně obrázků a digitálních souborů); nezveřejní se.</p>
-    <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}/publish"><button class="btn" type="submit">Nahrát jako draft na Etsy</button></form>
+    <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}/publish"><button class="btn" type="submit" {% if not p.preview.ready %}disabled title="Nejdřív doplň chybějící náležitosti v kontrolním náhledu výše"{% endif %}>Nahrát jako draft na Etsy</button></form>
   {% elif p.status == 'draft na Etsy' %}
     {% if p.files_uploaded %}
     <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}/activate">

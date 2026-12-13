@@ -1,6 +1,6 @@
 # Selector Recorder - Návod k použití
 
-Nástroj pro automatické zaznamenávání CSS selektorů z Etsy formulářů. Umožňuje dynamickou konfiguraci bez nutnosti ruční úpravy kódu.
+Nástroj pro automatické zaznamenávání CSS selektorů z Etsy formulářů. Slouží k diagnostice selektorů při změně webu Etsy. Pozn.: upload zatím používá vestavěné selektory v kódu (`F_*` v `src/uploader.py`); uložené selektory v `src/selectors.json` ho neovlivňují (stav 13. 12. 2026).
 
 ## Obsah
 

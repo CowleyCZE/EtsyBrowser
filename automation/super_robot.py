@@ -1947,15 +1947,32 @@ def _record_listing_state(sku, listing_id, state) -> None:
         emit("super_robot", logging.WARNING, f"   ⚠️ Evidenci listingů se nepodařilo uložit ({e}).")
 
 
-def _save_etsy_state(metadata_path: str, data: dict, listing_id, state: str, files_uploaded: bool) -> None:
-    """Zapíše do listing_data.json stav na Etsy (brní duplicitám a umožňuje pozdější zveřejnění)."""
+def registry_listing_id(sku) -> object:
+    """listing_id z centrálního registru podle SKU (ochrana proti duplicitě)."""
+    if not sku:
+        return None
+    try:
+        with open(os.path.join(DATA_DIR, "listing_registry.json"), "r", encoding="utf-8") as f:
+            registry = json.load(f)
+    except (OSError, ValueError):
+        return None
+    entry = (registry.get("listings") or {}).get(str(sku)) if isinstance(registry, dict) else None
+    return entry.get("listing_id") if isinstance(entry, dict) else None
+
+
+def _save_etsy_state(metadata_path: str, data: dict, listing_id, state: str, files_uploaded: bool) -> bool:
+    """Atomicky zapíše stav na Etsy; False = vazba se neuložila (draft přesto existuje)."""
     data["etsy"] = {"listing_id": listing_id, "state": state, "files_uploaded": files_uploaded}
     _record_listing_state(data.get("sku"), listing_id, state)
     try:
-        with open(metadata_path, "w", encoding="utf-8") as f:
+        tmp = metadata_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, metadata_path)
+        return True
     except OSError as e:
-        emit("super_robot", logging.WARNING, f"   ⚠️ Stav listingu se nepodařilo uložit do {metadata_path}: {e}")
+        emit("super_robot", logging.ERROR, f"   ❌ Stav listingu se nepodařilo uložit do {metadata_path}: {e}")
+        return False
 
 
 def activate_etsy_listing(product_dir: str) -> bool:
@@ -2032,7 +2049,7 @@ def publish_to_etsy(product_dir):
         return False
     
     # 1. Příprava dat pro listing
-    existing_id = (data.get("etsy") or {}).get("listing_id")
+    existing_id = (data.get("etsy") or {}).get("listing_id") or registry_listing_id(data.get("sku"))
     if existing_id:
         emit("super_robot", logging.WARNING, f"⚠️ Produkt už byl na Etsy nahrán (listing_id {existing_id}) - duplicitní nahrání zablokováno. "
               f"Pro nový pokus smaž draft na Etsy a klíč 'etsy' v {metadata_path}.")
@@ -2063,7 +2080,11 @@ def publish_to_etsy(product_dir):
     listing_id = client.create_listing(listing_payload, sku=data.get("sku"))
     if not listing_id:
         return False
-    _save_etsy_state(metadata_path, data, listing_id, "draft", False)
+    if not _save_etsy_state(metadata_path, data, listing_id, "draft", False):
+        emit("super_robot", logging.ERROR, f"❌ Draft {listing_id} na Etsy vznikl, ale lokální vazbu se "
+             "nepodařilo uložit. NENAHRÁVEJ produkt znovu (vznikla by duplicita); vazbu obnov ručně "
+             f"z data/listing_registry.json do {metadata_path}.")
+        return False
 
     # 2b. Digitální soubory (to, co kupující dostane po nákupu)
     files_ok = True
