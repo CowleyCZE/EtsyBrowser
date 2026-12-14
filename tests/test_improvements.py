@@ -135,8 +135,8 @@ def test_migrace_v7_z_v6_zachova_data_a_zalohuje(tmp_path):
     conn.close()
 
     result = db.migrate(path)
-    assert result["applied"] == [7]
-    assert result["version_after"] == 7
+    assert result["applied"] == [7, 8]
+    assert result["version_after"] == 8
     assert result["backup_path"] is not None
 
     conn = db.connect(path)

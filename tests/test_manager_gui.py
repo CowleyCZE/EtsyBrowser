@@ -179,9 +179,12 @@ def _gate_setup(client, tmp_path, monkeypatch):
         "INSERT INTO products (sku, product_folder_path, name) "
         "VALUES ('SP-261212-01-S', ?, 'Botanical')",
         (str(product_path),)).lastrowid
+    # Vazba ověřená synchronizací, aby test mířil na publikační
+    # bránu, ne na blokaci neověřené vazby.
     listing_id = conn.execute(
-        "INSERT INTO listings (product_id, etsy_listing_id, title) "
-        "VALUES (?, 4242, 'Botanical')", (product_id,)).lastrowid
+        "INSERT INTO listings (product_id, etsy_listing_id, title, "
+        "link_verified_at, link_source) VALUES (?, 4242, 'Botanical', "
+        "datetime('now'), 'etsy_sync')", (product_id,)).lastrowid
     conn.commit()
     conn.close()
 
@@ -237,7 +240,9 @@ def test_gui_aktivace_bez_databaze_odmitnuta(client, tmp_path, monkeypatch):
     assert response.status_code == 303
     assert started == []
     page = client.get(response.headers["location"])
-    assert "databáze řídicí vrstvy zatím neexistuje" in page.text
+    # Bez databáze vazbu nic neověřilo: aktivace se odmítne jako
+    # neověřená vazba dřív, než by se řešila publikační brána.
+    assert "neověřená vazba na Etsy" in page.text
 
 
 def test_gui_mazani_evidovaneho_produktu_vyzaduje_schvaleni(

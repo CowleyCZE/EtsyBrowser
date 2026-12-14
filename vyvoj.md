@@ -42,6 +42,7 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 
 - [~] 1. Inventarizovat stávající data: produktové složky Singles/Bundles, listing_data.json, sku_registry.json, uložené výzkumy, jobs_history.json a products.csv; sepsat počty a nesrovnalosti do docs/ | Priorita: P1 | Závislosti: žádné | Ověření: Report v docs/ s počty; kontrola proti sku_registry.json bez mazání dat
   - Poznámka po dokončení: Částečně (12. 12. 2026): inventář repozitáře v docs/analyza-body-1-6_2026-12-12.md (115 souborů, data/ 8 souborů, products.csv prázdný). Zbývá inventář lokálního skladu Singles/Bundles na počítači majitele.
+  - Aktualizace 14. 12. 2026: import z GUI majitele = inventář lokálního skladu (5 produktů, 171 souborů, 3 výzkumy, 0 nesrovnalostí importu); soupis a nesrovnalosti v docs/licencni-audit-2026-12-14.md. Bod zůstává [~]: listing_id v metadatech všech 5 produktů tvoří podezřele sekvenční řadu 4541234567–4541234571 a nejsou ověřená proti Etsy (sync 12. 12. u 3 produktů draft na Etsy nenašel), importní report neuvádí, které 2 produkty jsou neúplné, a chybí download odkazy bundlů. Uzavření vyžaduje ověření/opravu ID majitelem a doplnění těchto údajů.
 
 - [x] 2. Potvrdit požadavky řídicí vrstvy podle dokumentu systému v2.0: moduly, KPI, schvalovací brány a akceptační kritéria převést na ověřitelné podmínky | Priorita: P1 | Závislosti: 1 | Ověření: Seznam podmínek v docs/ navázaný na kapitoly dokumentu v2.0
   - Poznámka po dokončení: Doplněno (12. 12. 2026): 12 ověřitelných podmínek a KPI v docs/analyza-body-1-6_2026-12-12.md, včetně rozhodnutí bodů 7, 9 a 13.
@@ -54,9 +55,11 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 
 - [~] 5. Zaznamenat výchozí stav katalogu a obchodu (počty produktů/draftů/publikovaných listingů) jako baseline pro pozdější měření | Priorita: P2 | Závislosti: 1 | Ověření: Baseline report v docs/; shoda s inventářem bodu 1
   - Poznámka po dokončení: Částečně (12. 12. 2026): baseline v docs/analyza-body-1-6_2026-12-12.md — drafty 0 po odstranění majitelem, SKU registr a historie úloh z repozitáře. Zbývá počet publikovaných listingů a lokálních produktů.
+  - Aktualizace 14. 12. 2026: baseline z importu majitele v docs/licencni-audit-2026-12-14.md — 5 lokálních produktů (1 single, 4 bundly), 171 souborů, 3 výzkumy, ceny 5,90–14,90 EUR (průměr 10,14), 2 neúplné, 0 publikovaných z 5 evidovaných draftů. Bod zůstává [~]: existence draftů na Etsy není ověřená (neověřené sekvenční listing_id, viz bod 1 a 86), takže počet skutečných draftů baseline zatím nepotvrzuje.
 
 - [~] 6. Audit licencí stávajících produktů: fonty, assety a AI původ; označit produkty bez dokladu o licenci | Priorita: P2 | Závislosti: 1 | Ověření: Seznam produktů bez licence v docs/; žádný takový produkt se nepublikuje
   - Poznámka po dokončení: Částečně (12. 12. 2026): v repozitáři není evidence licencí ani původ mockup šablon; všechny stávající produkty jsou do auditu lokálního skladu licenčně neověřené. Detail v docs/analyza-body-1-6_2026-12-12.md.
+  - Aktualizace 14. 12. 2026: audit v docs/licencni-audit-2026-12-14.md — licenčně ověřeno 0 z 5 produktů a 0 z 13 mockup šablon; u každého produktu i šablon je sepsáno, co přesně musí majitel doložit (původ obrázků a podmínky AI generování, fonty, šablony, práva třetích osob) a evidence se zapíše do licenses_assets. Bod zůstává [~], dokud majitel licence nedoloží; neověřené produkty se nepublikují.
 
 ## B. Návrh
 
@@ -304,12 +307,15 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - [ ] 85. Retrospektiva po každé etapě: co fungovalo, co změnit, nové body do vyvoj.md | Priorita: P3 | Závislosti: 80 | Ověření: Retrospektiva v docs/; nové body mají prioritu a závislosti
   - Poznámka po dokončení:
 
+- [x] 86. Neověřená vazba na Etsy z metadat: importované etsy_listing_id označit jako neověřené, hlásit podezřele sekvenční ID, sjednotit stavy sklad/import/sync a blokovat duplicitní nahrání i u vazby jen z databáze/registru | Priorita: P1 | Závislosti: 1, 23 | Ověření: python -m pytest tests (tests/test_listing_links.py) + ruff check . --select E9,F63,F7,F82
+  - Poznámka po dokončení: 14. 12. 2026 lokálně, bez pushe a bez živého Etsy: migrace v8 (listings.link_verified_at/link_source, existující vazby = metadata_import bez URL), importer hlásí unverified_etsy_link a suspicious_sequential_listing_ids (řada 3+ ID), GUI /manager i detail/sklad zobrazují „neověřená vazba na Etsy – ověřit proti Etsy, nenahrávat znovu“, produkt s vazbou jen v databázi/registru není „nový“ (nesrovnalost) a nahrání/aktivace je blokovaná, sync nalezený listing ověří (etsy_sync, obnoví ID i do metadat) a při úplném stažení nenalezený ověření zruší, skutečné vytvoření draftu přes API vazbu ověří (api_upload). Původ sekvenčních ID z importu majitele: listing_data.json lokálního skladu, ne kód/seed/repozitář. Ověření skutečných ID na Etsy zůstává na majiteli (body 1 a 5).
+
 ## Statistika
 
-- Celkem bodů: 85
-- P1: 40
+- Celkem bodů: 86
+- P1: 41
 - P2: 34
 - P3: 11
 - [MANUÁLNĚ]: 16
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 12. 12. 2026: hotovo [x] 63, rozpracováno [~] 9, otevřeno [ ] 13
+- Stav k 14. 12. 2026: hotovo [x] 64, rozpracováno [~] 9, otevřeno [ ] 13

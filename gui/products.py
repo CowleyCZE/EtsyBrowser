@@ -45,14 +45,12 @@ def _marketing_images(path: Path) -> List[str]:
 
 def registry_listing_id(sku: str) -> Optional[Any]:
     """listing_id z centrálního registru data/listing_registry.json podle SKU."""
-    if not sku:
-        return None
-    try:
-        registry = json.loads((core.PROJECT_ROOT / "data" / "listing_registry.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    entry = (registry.get("listings") or {}).get(str(sku)) if isinstance(registry, dict) else None
-    return entry.get("listing_id") if isinstance(entry, dict) else None
+    return core.registry_listing_id(sku)
+
+
+def db_listing_link(sku: str, folder: str) -> Optional[Dict[str, Any]]:
+    """Vazba produktu z databáze řídicí vrstvy (jen čtení), nebo None."""
+    return core.db_link_for(core.db_links(), sku, folder)
 
 
 def _read_meta(path: Path) -> Dict[str, Any]:
@@ -65,6 +63,7 @@ def _read_meta(path: Path) -> Dict[str, Any]:
 def list_products(query: str = "", status: str = "") -> List[Dict[str, Any]]:
     query = query.strip().lower()
     items = []
+    links = core.db_links()
     for kind_key, (kind_label, base) in KINDS.items():
         if not base.is_dir():
             continue
@@ -75,7 +74,10 @@ def list_products(query: str = "", status: str = "") -> List[Dict[str, Any]]:
             etsy = meta.get("etsy") or {}
             pricing = meta.get("pricing") or {}
             tags = meta.get("seo_tags")
-            item_status = core.status_label(etsy)
+            sku = meta.get("sku", "") or folder.name.split("_")[0]
+            db_link = core.db_link_for(links, sku, folder.name)
+            registry_id = registry_listing_id(str(sku))
+            item_status = core.status_label(etsy, db_link, registry_id)
             title = meta.get("title") or folder.name
             if status and item_status != status:
                 continue
@@ -94,6 +96,12 @@ def list_products(query: str = "", status: str = "") -> List[Dict[str, Any]]:
                     "currency": pricing.get("currency", "EUR"),
                     "tags": [str(t) for t in tags] if isinstance(tags, list) else [],
                     "listing_id": etsy.get("listing_id"),
+                    "registry_listing_id": registry_id,
+                    "db_listing_id": db_link.get("etsy_listing_id") if db_link else None,
+                    "effective_listing_id": etsy.get("listing_id") or registry_id or (
+                        db_link.get("etsy_listing_id") if db_link else None),
+                    "link_verified": bool(db_link and db_link.get("verified")),
+                    "link_warning": core.link_warning(etsy, db_link, registry_id),
                     "thumb": images[0] if images else None,
                     "mtime": folder.stat().st_mtime,
                     "date": datetime.fromtimestamp(folder.stat().st_mtime).strftime("%d.%m.%Y"),
@@ -109,6 +117,9 @@ def get_product(kind: str, folder: str) -> Dict[str, Any]:
     etsy = meta.get("etsy") or {}
     research = meta.get("research") or {}
     similar_theme = str(research.get("bundle_theme") or meta.get("title") or "") if isinstance(research, dict) else ""
+    sku = meta.get("sku", "") or folder.split("_")[0]
+    db_link = db_listing_link(str(sku), folder)
+    registry_id = registry_listing_id(str(sku))
     return {
         "kind": kind,
         "kind_label": KINDS[kind][0],
@@ -118,9 +129,20 @@ def get_product(kind: str, folder: str) -> Dict[str, Any]:
         "description": meta.get("description_generated", ""),
         "tags": ", ".join(meta.get("seo_tags", [])),
         "price": (meta.get("pricing") or {}).get("amount", ""),
-        "status": core.status_label(etsy),
+        "status": core.status_label(etsy, db_link, registry_id),
         "listing_id": etsy.get("listing_id"),
-        "registry_listing_id": registry_listing_id(str(meta.get("sku", ""))),
+        "registry_listing_id": registry_id,
+        "db_listing_id": db_link.get("etsy_listing_id") if db_link else None,
+        "db_link_state": db_link.get("state") if db_link else None,
+        "effective_listing_id": etsy.get("listing_id") or registry_id or (
+            db_link.get("etsy_listing_id") if db_link else None),
+        "link_verified": bool(db_link and db_link.get("verified")
+                              and str(db_link.get("etsy_listing_id")) == str(
+                                  etsy.get("listing_id") or registry_id or
+                                  db_link.get("etsy_listing_id"))),
+        "link_verified_at": db_link.get("link_verified_at") if db_link else None,
+        "link_source": db_link.get("link_source") if db_link else None,
+        "link_warning": core.link_warning(etsy, db_link, registry_id),
         "files_uploaded": bool(etsy.get("files_uploaded")),
         "images": _marketing_images(path),
         "has_meta": bool(meta),
@@ -266,6 +288,7 @@ def delete_product(kind: str, folder: str) -> None:
 def health_report() -> List[Dict[str, Any]]:
     """V-5: produkty, které nejsou zcela hotové (SEO, varování, chybějící soubory, odkaz bundlu)."""
     items: List[Dict[str, Any]] = []
+    links = core.db_links()
     for kind_key, (kind_label, base) in KINDS.items():
         if not base.is_dir():
             continue
@@ -284,6 +307,20 @@ def health_report() -> List[Dict[str, Any]]:
                 issues.extend(str(w) for w in warnings if w)
             if etsy.get("state") and not etsy.get("files_uploaded"):
                 issues.append("Digitální soubory se na Etsy nenahrály — draft nelze zveřejnit.")
+            sku = meta.get("sku", "") or folder.name.split("_")[0]
+            db_link = core.db_link_for(links, sku, folder.name)
+            registry_id = registry_listing_id(str(sku))
+            if not etsy.get("listing_id") and (
+                    registry_id or (db_link and db_link.get("etsy_listing_id"))):
+                issues.append(
+                    "Nesrovnalost vazby: listing_id "
+                    f"{registry_id or db_link.get('etsy_listing_id')} je jen "
+                    "v databázi/registru, v metadatech chybí — produkt "
+                    "není nový a nahrání dalšího draftu je zablokované.")
+            warning = core.link_warning(etsy, db_link, registry_id)
+            if warning:
+                issues.append(f"{warning[0].upper() + warning[1:]} (listing_id "
+                              f"{etsy.get('listing_id') or registry_id or db_link.get('etsy_listing_id')}).")
             if not _marketing_images(folder):
                 issues.append("Produkt nemá žádné mockup obrázky (02_Marketing_Assets).")
             download_url = str((meta.get("delivery") or {}).get("download_url", "")).strip()
@@ -309,7 +346,7 @@ def export_csv() -> str:
     for p in list_products():
         writer.writerow([
             p["kind_label"], p["folder"], p["sku"], p["title"], p["price"], p["currency"], p["status"],
-            ", ".join(p["tags"]), p["listing_id"] or "", datetime.fromtimestamp(p["mtime"]).strftime("%d.%m.%Y %H:%M"),
+            ", ".join(p["tags"]), p["effective_listing_id"] or "", datetime.fromtimestamp(p["mtime"]).strftime("%d.%m.%Y %H:%M"),
         ])
     return buffer.getvalue()
 

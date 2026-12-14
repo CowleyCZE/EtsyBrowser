@@ -3,8 +3,13 @@
 {% block content %}
 <p><a href="/products">← Zpět na sklad</a></p>
 <h1>{{ p.kind_label }} {{ p.sku or p.folder }}</h1>
-<p class="muted">Stav: <strong>{{ p.status }}</strong>{% if p.listing_id %} · listing_id {{ p.listing_id }}{% endif %}</p>
-{% if p.status != 'nový' %}
+<p class="muted">Stav: <strong>{{ p.status }}</strong>{% if p.effective_listing_id %} · listing_id {{ p.effective_listing_id }}{% endif %}</p>
+{% if p.link_warning %}
+<div class="flash warn">⚠ {{ p.link_warning[0] | upper ~ p.link_warning[1:] }}. ID pochází jen z lokální evidence (metadata/registr/databáze), synchronizace ho na Etsy zatím nepotvrdila – může jít i o zástupné ID. Nahrání dalšího draftu je zablokované, aby nevznikla duplicita.</div>
+{% elif p.link_verified %}
+<div class="flash ok">Vazba na Etsy je ověřená{% if p.link_source %} (zdroj: {{ p.link_source }}){% endif %}{% if p.link_verified_at %} dne {{ p.link_verified_at }}{% endif %}.</div>
+{% endif %}
+{% if p.status != 'nový' and not p.link_warning %}
 <div class="flash warn">Produkt už je na Etsy. Úpravy se uloží jen lokálně a na Etsy se nepromítnou.</div>
 {% endif %}
 
@@ -64,16 +69,19 @@
 {% if p.has_meta %}
 <div class="card">
   <h2>Etsy</h2>
-  {% if p.listing_id or p.registry_listing_id %}
-    <div class="flash warn">Produkt už má evidovaný listing_id {{ p.listing_id or p.registry_listing_id }}
-    {% if not p.listing_id %}(jen v registru, v metadatech chybí){% endif %}.
+  {% if p.effective_listing_id %}
+    <div class="flash warn">Produkt už má evidovaný listing_id {{ p.effective_listing_id }}
+    {% if not p.listing_id %}(jen v {% if p.registry_listing_id %}registru{% else %}databázi řídicí vrstvy{% endif %}, v metadatech chybí – nesrovnalost, produkt není nový){% endif %}.
+    {% if p.link_warning %}{{ p.link_warning[0] | upper ~ p.link_warning[1:] }}.{% endif %}
     Nahrání dalšího draftu je zablokované, aby nevznikla duplicita — ověř draft na Etsy
     a obnov lokální vazbu v <code>listing_data.json</code> (klíč <code>etsy</code>).</div>
   {% elif p.status == 'nový' %}
     <p class="muted">Nejdřív ulož případné úpravy níže. Vytvoří se draft přes Etsy API (včetně obrázků a digitálních souborů); nezveřejní se.</p>
     <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}/publish"><button class="btn" type="submit" {% if not p.preview.ready %}disabled title="Nejdřív doplň chybějící náležitosti v kontrolním náhledu výše"{% endif %}>Nahrát jako draft na Etsy</button></form>
   {% elif p.status == 'draft na Etsy' %}
-    {% if p.files_uploaded %}
+    {% if p.link_warning %}
+    <div class="flash warn">Zveřejnění není nabízeno: {{ p.link_warning }}. Nejdřív spusť synchronizaci s Etsy (stránka Etsy připojení), která vazbu potvrdí, nebo ID oprav podle skutečného draftu.</div>
+    {% elif p.files_uploaded %}
     <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}/activate">
       <label class="check"><input type="checkbox" name="confirm"> Draft jsem zkontroloval(a) na Etsy a rozumím, že zveřejnění je zpoplatněné (Etsy účtuje poplatek za listing).</label>
       <button class="btn" type="submit">Zveřejnit na Etsy</button>

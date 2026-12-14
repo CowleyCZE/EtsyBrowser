@@ -10,6 +10,13 @@ už publikovaný/aktivní stav) import tiše nepřepíše: ponechá hodnoty
 z databáze a rozdíl ohlásí jako konflikt v reportu. Záporná cena se
 odmítne a ohlásí; chybějící cena/stav v metadatech existující hodnoty
 nemaže.
+
+etsy.listing_id z metadat je jen tvrzení lokálního souboru, ne důkaz
+existence listingu na Etsy: import ho zapisuje jako neověřenou vazbu
+(link_source='metadata_import', bez URL) a hlásí v reportu, včetně
+podezření na zástupná ID, když 3+ importovaných ID tvoří souvislou
+řadu. Ověřenou vazbu (manager.listing_links) import ruší jen při
+změně ID; stejné už ověřené ID ověření ponechává.
 """
 
 from __future__ import annotations
@@ -19,6 +26,8 @@ import math
 import re
 import sqlite3
 from pathlib import Path
+
+from manager import listing_links
 
 SKU_RE = re.compile(r"^(SP-\d{6}-\d{2}-[SB])(?:_(.*))?$")
 _KIND_DIRS = (("Singles", "single"), ("Bundles", "bundle"))
@@ -71,12 +80,14 @@ def _gate_governed(conn: sqlite3.Connection, listing_id: int,
 
 
 def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
-                    folder: Path, report: dict) -> str:
+                    folder: Path, report: dict) -> tuple[str, int | None]:
     """Vytvoří/aktualizuje jeden listing produktu z listing_data.json.
 
-    Vrací výsledný stav listingu. U existujícího listingu řízeného
-    bránami se cena/měna a stav z importu nepřepisují — rozdíl se
-    ohlásí jako konflikt a zůstávají hodnoty z databáze.
+    Vrací (výsledný stav listingu, importované etsy_listing_id).
+    U existujícího listingu řízeného bránami se cena/měna a stav
+    z importu nepřepisují — rozdíl se ohlásí jako konflikt a zůstávají
+    hodnoty z databáze. Vazba z metadat je neověřená, dokud ji
+    nepotvrdí synchronizace s Etsy nebo skutečné nahrání přes API.
     """
     etsy = data.get("etsy") or {}
     etsy_listing_id = etsy.get("listing_id")
@@ -87,6 +98,10 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
             _issue(report, "invalid_etsy_listing_id", folder,
                    f"etsy.listing_id není číslo: {etsy_listing_id!r}")
             etsy_listing_id = None
+    if etsy_listing_id is not None and etsy_listing_id <= 0:
+        _issue(report, "invalid_etsy_listing_id", folder,
+               f"etsy.listing_id není kladné ID: {etsy_listing_id}")
+        etsy_listing_id = None
     if etsy_listing_id is not None:
         other = conn.execute(
             "SELECT product_id FROM listings WHERE etsy_listing_id = ?", (etsy_listing_id,)
@@ -111,11 +126,13 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
     currency = pricing.get("currency") or "EUR"
     imported_state = str(etsy["state"]).lower() if etsy.get("state") else None
     existing = conn.execute(
-        "SELECT id, price, currency, state, etsy_listing_id FROM listings "
+        "SELECT id, price, currency, state, etsy_listing_id, "
+        "link_verified_at, link_source FROM listings "
         "WHERE product_id = ? ORDER BY id LIMIT 1", (product_id,)
     ).fetchone()
     if existing:
-        listing_id, old_price, old_currency, old_state, _old_etsy_id = existing
+        (listing_id, old_price, old_currency, old_state, old_etsy_id,
+         old_verified_at, old_link_source) = existing
         live = old_state in ("published", "active")
         # Chybějící/odmítnutá cena existující cenu ani měnu nemaže.
         if price is None:
@@ -141,14 +158,35 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
     else:
         state = imported_state or "draft"
     tags = data.get("seo_tags") or data.get("tags") or []
-    if existing and not etsy_listing_id and len(existing) > 4 and existing[4]:
-        etsy_listing_id = existing[4]
+    imported_etsy_id = etsy_listing_id
+    if existing and not etsy_listing_id and old_etsy_id:
+        etsy_listing_id = old_etsy_id
         _issue(report, "listing_id_preserved", folder,
                "Importovaná metadata nemají etsy_listing_id; ponechána existující vazba "
                f"{etsy_listing_id} z databáze.")
+    # Ověření vazby: stejné ID, které už potvrdila synchronizace/API,
+    # si ověření ponechává. Nová nebo změněná vazba z metadat (i vazba
+    # ponechaná z databáze bez ověření) je neověřená a hlásí se.
+    if etsy_listing_id and existing and old_etsy_id == etsy_listing_id \
+            and old_verified_at:
+        link_verified_at, link_source = old_verified_at, old_link_source
+    elif etsy_listing_id:
+        link_verified_at, link_source = None, "metadata_import"
+        _issue(report, "unverified_etsy_link", folder,
+               f"Vazba na Etsy listing {etsy_listing_id} pochází jen "
+               "z lokálních metadat a není ověřená proti Etsy "
+               f"({listing_links.UNVERIFIED_WARNING}). Nahrání dalšího "
+               "draftu zůstává zablokované, dokud vazbu nepotvrdí "
+               "synchronizace s Etsy, nebo se neprokáže jako chybná "
+               "a majitel ji ručně neodstraní.")
+    else:
+        link_verified_at, link_source = None, None
     values = (
         etsy_listing_id,
-        f"https://www.etsy.com/listing/{etsy_listing_id}" if etsy_listing_id else None,
+        # URL jen u ověřené vazby; z neověřeného ID se nesmí
+        # prezentovat jako skutečný odkaz na Etsy.
+        f"https://www.etsy.com/listing/{etsy_listing_id}"
+        if etsy_listing_id and link_verified_at else None,
         data.get("title") or None,
         data.get("description_generated") or data.get("description") or None,
         json.dumps(tags, ensure_ascii=False) if isinstance(tags, list) else str(tags),
@@ -156,21 +194,25 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
         price,
         currency,
         state,
+        link_verified_at,
+        link_source,
     )
     if existing:
         conn.execute(
             "UPDATE listings SET etsy_listing_id = ?, url = ?, title = ?, description = ?, "
             "tags = ?, language = ?, price = ?, currency = ?, state = ?, "
+            "link_verified_at = ?, link_source = ?, "
             "updated_at = datetime('now') WHERE id = ?",
             (*values, existing[0]),
         )
     else:
         conn.execute(
             "INSERT INTO listings (product_id, etsy_listing_id, url, title, description, "
-            "tags, language, price, currency, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "tags, language, price, currency, state, link_verified_at, link_source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (product_id, *values),
         )
-    return state
+    return state, imported_etsy_id
 
 
 def import_products(conn: sqlite3.Connection, warehouse_root: str | Path) -> dict:
@@ -182,6 +224,7 @@ def import_products(conn: sqlite3.Connection, warehouse_root: str | Path) -> dic
     root = Path(warehouse_root)
     report = {"created": 0, "updated": 0, "skipped": 0, "issues": []}
     seen_skus: dict[str, Path] = {}
+    imported_links: list[tuple[str, int]] = []
     for dir_name, product_type in _KIND_DIRS:
         kind_dir = root / dir_name
         if not kind_dir.is_dir():
@@ -231,13 +274,28 @@ def import_products(conn: sqlite3.Connection, warehouse_root: str | Path) -> dic
                 product_id = cursor.lastrowid
                 report["created"] += 1
             if data:
-                final_state = _upsert_listing(conn, product_id, data, folder, report)
+                final_state, imported_id = _upsert_listing(
+                    conn, product_id, data, folder, report)
+                if imported_id:
+                    imported_links.append((sku, imported_id))
                 if final_state in ("published", "active"):
                     # Stav produktu nesmí odporovat ponechanému stavu
                     # listingu po konfliktu s publikační branou.
                     conn.execute(
                         "UPDATE products SET production_status = 'published', "
                         "updated_at = datetime('now') WHERE id = ?", (product_id,))
+    for run in listing_links.sequential_runs(
+            [etsy_id for _sku, etsy_id in imported_links]):
+        skus = [sku for sku, etsy_id in imported_links if etsy_id in run]
+        _issue(report, "suspicious_sequential_listing_ids", root,
+               "Importovaná etsy_listing_id tvoří souvislou řadu "
+               f"{run[0]}–{run[-1]} ({len(run)} ID, produkty "
+               f"{', '.join(skus)}). Skutečná ID přiděluje Etsy napříč "
+               "celým tržištěm, souvislá řada jednoho obchodu proto "
+               "vypadá jako zástupná/vymyšlená ID v metadatech. "
+               "Vazby jsou neověřené – ověřit proti Etsy, nenahrávat "
+               "znovu a ID v listing_data.json opravit podle "
+               "skutečných draftů, případně je odstranit.")
     conn.commit()
     return report
 

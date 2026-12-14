@@ -74,7 +74,10 @@ Výzkumů: {{ d.counts.research_runs }} · Čekajících schválení: {{ d.count
     <tr>
       <td>{{ p.sku }}</td><td>{{ p.name or "" }}</td><td>{{ p.product_type or "" }}</td>
       <td>{{ p.production_status }}</td>
-      <td>{{ p.etsy_listing_id or "—" }}</td><td>{{ p.state or "—" }}</td>
+      <td>{% if p.etsy_listing_id %}{{ p.etsy_listing_id }}
+        {% if p.link_warning %}<br><span class="muted">⚠ {{ p.link_warning }}</span>
+        {% elif p.link_verified %}<br><span class="muted">ověřená vazba{% if p.link_source %} ({{ p.link_source }}){% endif %}{% if p.url %} · <a href="{{ p.url }}">Etsy</a>{% endif %}</span>{% endif %}
+        {% else %}—{% endif %}</td><td>{{ p.state or "—" }}</td>
       <td>{% if p.price is not none %}{{ p.price }} {{ p.currency }}{% else %}—{% endif %}</td>
     </tr>
   {% endfor %}

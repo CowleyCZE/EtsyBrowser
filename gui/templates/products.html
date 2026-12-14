@@ -7,7 +7,7 @@
   <input type="text" name="q" value="{{ q }}" placeholder="Hledat podle názvu nebo SKU">
   <select name="status">
     <option value="">Všechny stavy</option>
-    {% for s in ['nový', 'draft na Etsy', 'publikováno'] %}
+    {% for s in ['nový', 'draft na Etsy', 'publikováno', 'nesrovnalost (listing_id bez stavu)', 'nesrovnalost (vazba jen v databázi/registru)'] %}
       <option value="{{ s }}" {% if s == status %}selected{% endif %}>{{ s }}</option>
     {% endfor %}
   </select>
@@ -32,6 +32,7 @@
           <strong>{{ p.title }}</strong>
           <span class="muted">{{ p.kind_label }} · {{ p.sku or p.folder }}</span>
           <span class="muted">{{ p.status }} · {{ p.date }}</span>
+          {% if p.link_warning %}<span class="muted">⚠ {{ p.link_warning }}</span>{% endif %}
         </div>
       </a>
     </div>

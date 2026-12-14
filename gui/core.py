@@ -519,20 +519,81 @@ def oauth_snapshot() -> Dict[str, Any]:
 # Sklad produktů
 # ---------------------------------------------------------------------------
 STATUS_LABELS = {"active": "publikováno", "draft": "draft na Etsy", "inactive": "neaktivní (Etsy)"}
+UNVERIFIED_LINK_WARNING = "neověřená vazba na Etsy – ověřit proti Etsy, nenahrávat znovu"
+MISMATCH_DB_REGISTRY = "nesrovnalost (vazba jen v databázi/registru)"
 
 
-def status_label(etsy: Dict[str, Any]) -> str:
-    """Stav produktu; listing_id bez stavu = nesrovnalost, ne „nový“."""
+def registry_listing_id(sku: str) -> Optional[Any]:
+    """listing_id z centrálního registru data/listing_registry.json podle SKU."""
+    if not sku:
+        return None
+    try:
+        registry = json.loads((PROJECT_ROOT / "data" / "listing_registry.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    entry = (registry.get("listings") or {}).get(str(sku)) if isinstance(registry, dict) else None
+    return entry.get("listing_id") if isinstance(entry, dict) else None
+
+
+def db_links() -> Dict[str, Any]:
+    """Vazby z databáze řídicí vrstvy (jen čtení); bez DB prázdné mapy."""
+    try:
+        from manager import listing_links
+
+        return listing_links.all_db_links()
+    except Exception:  # noqa: BLE001 - sklad nesmí spadnout kvůli DB
+        return {"by_sku": {}, "by_folder": {}, "db_error": True}
+
+
+def db_link_for(links: Dict[str, Any], sku: str, folder: str) -> Optional[Dict[str, Any]]:
+    """Vazba z přednačtených map db_links() podle SKU/složky."""
+    if sku and str(sku) in links.get("by_sku", {}):
+        return links["by_sku"][str(sku)]
+    if folder and str(folder) in links.get("by_folder", {}):
+        return links["by_folder"][str(folder)]
+    if folder:
+        return links.get("by_sku", {}).get(str(folder).split("_")[0])
+    return None
+
+
+def status_label(etsy: Dict[str, Any], db_link: Optional[Dict[str, Any]] = None,
+                 registry_id: Any = None) -> str:
+    """Stav produktu sjednocený přes metadata, databázi a registr.
+
+    listing_id bez stavu = nesrovnalost, ne „nový“. Produkt, jehož
+    vazbu zná jen databáze/registr (v metadatech ID chybí), také
+    nesmí vypadat jako nový – nahrání by vytvořilo duplicitní draft.
+    """
     label = STATUS_LABELS.get(etsy.get("state"))
     if label:
         return label
     if etsy.get("listing_id"):
         return "nesrovnalost (listing_id bez stavu)"
+    if (db_link and db_link.get("etsy_listing_id")) or registry_id:
+        return MISMATCH_DB_REGISTRY
     return "nový"
+
+
+def link_warning(etsy: Dict[str, Any], db_link: Optional[Dict[str, Any]] = None,
+                 registry_id: Any = None) -> str:
+    """Varování, když vazba na Etsy není ověřená synchronizací/API.
+
+    Ověřená je jen vazba se stejným ID a link_verified_at v databázi;
+    samotná metadata/registr ověření nedokazují.
+    """
+    effective_id = etsy.get("listing_id") or registry_id or (
+        db_link.get("etsy_listing_id") if db_link else None)
+    if not effective_id:
+        return ""
+    if db_link and db_link.get("verified") and str(
+            db_link.get("etsy_listing_id")) == str(effective_id):
+        return ""
+    return UNVERIFIED_LINK_WARNING
 
 
 def list_products() -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
+    links = db_links()
     for kind, base in (("Single", SINGLES_DIR), ("Bundle", BUNDLES_DIR)):
         if not base.is_dir():
             continue
@@ -545,14 +606,19 @@ def list_products() -> List[Dict[str, Any]]:
             except (OSError, ValueError):
                 pass
             etsy = data.get("etsy") or {}
+            sku = data.get("sku", "") or folder.name.split("_")[0]
+            db_link = db_link_for(links, sku, folder.name)
+            registry_id = registry_listing_id(str(sku))
             items.append(
                 {
                     "kind": kind,
                     "folder": folder.name,
                     "sku": data.get("sku", ""),
                     "title": data.get("title") or folder.name,
-                    "status": status_label(etsy),
-                    "listing_id": etsy.get("listing_id"),
+                    "status": status_label(etsy, db_link, registry_id),
+                    "listing_id": etsy.get("listing_id") or registry_id or (
+                        db_link.get("etsy_listing_id") if db_link else None),
+                    "link_warning": link_warning(etsy, db_link, registry_id),
                     "mtime": folder.stat().st_mtime,
                 }
             )
@@ -571,7 +637,7 @@ def dashboard_data() -> Dict[str, Any]:
         "token": token_status(),
         "singles": sum(1 for p in products if p["kind"] == "Single"),
         "bundles": sum(1 for p in products if p["kind"] == "Bundle"),
-        "drafts": sum(1 for p in products if p["status"] in ("draft na Etsy", "nesrovnalost (listing_id bez stavu)")),
+        "drafts": sum(1 for p in products if p["status"] in ("draft na Etsy", "nesrovnalost (listing_id bez stavu)", MISMATCH_DB_REGISTRY)),
         "published": sum(1 for p in products if p["status"] == "publikováno"),
         "queue": queue,
         "recent": products[:8],

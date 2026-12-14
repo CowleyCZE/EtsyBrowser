@@ -36,6 +36,8 @@
   {% if sync_report %}
   <p class="muted">Poslední synchronizace: <strong>{{ sync_report.synced_at }}</strong> — lokálně {{ sync_report.local_with_listing }}, na Etsy {{ sync_report.remote_listings }}, spárováno {{ sync_report.matched or 0 }}, jen na Etsy {{ (sync_report.remote_only or []) | length }}, aktualizováno {{ sync_report.updated }}, rozdílů {{ sync_report.differences | length }}.</p>
   {% if sync_report.fetch_errors %}<div class="flash warn">Report je neúplný: nepodařilo se načíst listingy ve stavu {{ sync_report.fetch_errors | join(', ') }}. Počty „na Etsy“ proto nemusí odpovídat skutečnosti.</div>{% endif %}
+  {% if sync_report.verified_links is defined %}<p class="muted">Ověřené vazby (listing nalezen na Etsy): {{ sync_report.verified_links | length }} · Neověřené vazby (listing na Etsy nenalezen – ověřit proti Etsy, nenahrávat znovu): {{ sync_report.unverified_links | length }}{% if sync_report.unverified_links %} ({{ sync_report.unverified_links | join(', ') }}){% endif %}.</p>{% endif %}
+  {% if sync_report.db_link_error %}<div class="flash warn">{{ sync_report.db_link_error }}</div>{% endif %}
   {% if sync_report.remote_only %}
   <p class="muted">Listingy na Etsy bez lokální vazby (sync je sám nepřiřadí; ověř je na Etsy a vazbu doplň ručně, jinak hrozí duplicitní draft):</p>
   <table><thead><tr><th>listing_id</th><th>Stav</th><th>Titulek</th></tr></thead><tbody>

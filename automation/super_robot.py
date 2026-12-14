@@ -1960,6 +1960,26 @@ def registry_listing_id(sku) -> object:
     return entry.get("listing_id") if isinstance(entry, dict) else None
 
 
+def db_listing_id(sku) -> object:
+    """listing_id z databáze řídicí vrstvy podle SKU (ochrana proti duplicitě).
+
+    I neověřená vazba z importu metadat blokuje nahrání. Existující,
+    ale nečitelná databáze vrací sentinel "db_error" – volající má
+    nahrání zablokovat, protože vazbu nelze ověřit.
+    """
+    if not sku:
+        return None
+    try:
+        from manager import listing_links
+
+        link = listing_links.lookup_db_link(sku=str(sku))
+    except Exception:  # noqa: BLE001 - bez DB vazbu drží metadata/registr
+        return None
+    if link and link.get("db_error"):
+        return "db_error"
+    return link.get("etsy_listing_id") if link else None
+
+
 def _save_etsy_state(metadata_path: str, data: dict, listing_id, state: str, files_uploaded: bool) -> bool:
     """Atomicky zapíše stav na Etsy; False = vazba se neuložila (draft přesto existuje)."""
     data["etsy"] = {"listing_id": listing_id, "state": state, "files_uploaded": files_uploaded}
@@ -2049,10 +2069,16 @@ def publish_to_etsy(product_dir):
         return False
     
     # 1. Příprava dat pro listing
-    existing_id = (data.get("etsy") or {}).get("listing_id") or registry_listing_id(data.get("sku"))
+    existing_id = (data.get("etsy") or {}).get("listing_id") or registry_listing_id(data.get("sku")) \
+        or db_listing_id(data.get("sku"))
+    if existing_id == "db_error":
+        emit("super_robot", logging.WARNING, "⚠️ Databázi řídicí vrstvy nelze přečíst, takže nelze "
+              "ověřit, zda produkt už nemá vazbu na Etsy - nahrání zablokováno.")
+        return False
     if existing_id:
-        emit("super_robot", logging.WARNING, f"⚠️ Produkt už byl na Etsy nahrán (listing_id {existing_id}) - duplicitní nahrání zablokováno. "
-              f"Pro nový pokus smaž draft na Etsy a klíč 'etsy' v {metadata_path}.")
+        emit("super_robot", logging.WARNING, f"⚠️ Produkt už má evidovanou vazbu na Etsy (listing_id {existing_id}, "
+              "metadata/registr/databáze; i neověřená vazba blokuje) - duplicitní nahrání zablokováno. "
+              f"Ověř draft na Etsy; pro nový pokus smaž draft na Etsy a klíč 'etsy' v {metadata_path}.")
         return False
 
     report(5, "Zjišťuji kategorii na Etsy")

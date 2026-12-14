@@ -270,8 +270,10 @@ Zdroj plnění: import `listing_data.json`, synchronizace/API evidence, lokáln�
 |---|---|---|---|
 | `id` | INTEGER | ano | primární klíč |
 | `product_id` | INTEGER | ano | → products.id |
-| `etsy_listing_id` | INTEGER | ne | — |
-| `url` | TEXT | ne | — |
+| `etsy_listing_id` | INTEGER | ne | jedinečné; z metadat je neověřené, dokud ho nepotvrdí sync/API |
+| `url` | TEXT | ne | jen u ověřené vazby; z neověřeného ID se neprezentuje |
+| `link_verified_at` | TEXT | ne | kdy vazbu potvrdila synchronizace s Etsy nebo vytvoření draftu přes API (migrace v8) |
+| `link_source` | TEXT | ne | metadata_import (neověřeno) / etsy_sync / api_upload |
 | `title` | TEXT | ne | — |
 | `description` | TEXT | ne | — |
 | `tags` | TEXT | ne | — |

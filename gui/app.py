@@ -1127,12 +1127,21 @@ def product_publish(request: Request, kind: str, folder: str):
         product = products.get_product(kind, folder)
     except FileNotFoundError:
         return _not_found(request)
-    existing = product["listing_id"] or product["registry_listing_id"]
+    existing = product["effective_listing_id"]
     if existing:
+        source = ("metadata" if product["listing_id"] else
+                  "registr" if product["registry_listing_id"] else "databáze")
+        warning = (f" Jde o {product['link_warning']}."
+                   if product["link_warning"] else "")
         return redirect(f"/products/{quote(kind)}/{quote(folder)}",
                         f"Nahrání zablokováno: produkt už má listing_id {existing} "
-                        "(metadata nebo registr) – druhé nahrání by vytvořilo duplicitní draft. "
+                        f"({source}) – druhé nahrání by vytvořilo duplicitní draft.{warning} "
                         "Nejdřív ověř draft na Etsy a obnov lokální vazbu.", "bad")
+    if core.db_links().get("db_error"):
+        return redirect(f"/products/{quote(kind)}/{quote(folder)}",
+                        "Nahrání zablokováno: databázi řídicí vrstvy nelze přečíst, "
+                        "takže nelze ověřit, zda produkt už nemá vazbu na Etsy. "
+                        "Zkontroluj stránku Monitoring.", "bad")
     job = _start_job(f"Nahrání draftu na Etsy: {folder}", tasks.publish_draft, (str(path),))
     return redirect(f"/jobs/{job.id}")
 
@@ -1146,6 +1155,11 @@ async def product_activate(request: Request, kind: str, folder: str):
     form = await request.form()
     if form.get("confirm") != "on":
         return redirect(f"/products/{quote(kind)}/{quote(folder)}", "Zveřejnění je nutné potvrdit zaškrtnutím políčka.", "warn")
+    product = products.get_product(kind, folder)
+    if product["link_warning"]:
+        return redirect(f"/products/{quote(kind)}/{quote(folder)}",
+                        f"Zveřejnění odmítnuto: {product['link_warning']}. "
+                        "Nejdřív spusť synchronizaci s Etsy.", "bad")
     gate_error = _publication_gate_error(path, folder)
     if gate_error:
         return redirect(f"/products/{quote(kind)}/{quote(folder)}", gate_error, "bad")

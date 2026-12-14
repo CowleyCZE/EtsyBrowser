@@ -983,6 +983,23 @@ CREATE UNIQUE INDEX idx_competitor_snapshot_identity ON competitor_listings(
     url, snapshot_at, COALESCE(source, '')) WHERE url IS NOT NULL;
 """
 
+# v8 (14. 12. 2026): původ a ověření vazby na Etsy. etsy_listing_id
+# z listing_data.json je jen tvrzení lokálních metadat, ne důkaz, že
+# listing na Etsy existuje; ověřenou vazbu (link_verified_at) smí
+# zapsat jen synchronizace, která listing na Etsy našla, nebo
+# skutečné vytvoření draftu přes Etsy API. Existující vazby proto
+# migrace označuje jako neověřené z importu metadat a jejich URL
+# (odvozenou z neověřeného ID) maže, aby se neprezentovala jako
+# ověřená. Neověřená vazba přesto dál blokuje duplicitní nahrání.
+_SCHEMA_V8 = """
+ALTER TABLE listings ADD COLUMN link_verified_at TEXT;
+ALTER TABLE listings ADD COLUMN link_source TEXT
+    CHECK (link_source IS NULL OR link_source IN
+           ('metadata_import', 'etsy_sync', 'api_upload'));
+UPDATE listings SET link_source = 'metadata_import', url = NULL
+WHERE etsy_listing_id IS NOT NULL;
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
@@ -993,6 +1010,7 @@ MIGRATIONS: list[tuple[int, str]] = [
     (5, _SCHEMA_V5),
     (6, _SCHEMA_V6),
     (7, _SCHEMA_V7),
+    (8, _SCHEMA_V8),
 ]
 
 

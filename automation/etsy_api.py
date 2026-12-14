@@ -395,6 +395,25 @@ class EtsyClient:
             if response.status_code == 201:
                 listing_id = response.json().get("listing_id")
                 emit("etsy_api", logging.INFO, f"✅ Listing vytvořen! ID: {listing_id}")
+                # Draft právě vznikl přes API: vazba je ověřená
+                # (link_source='api_upload'), ne jen z metadat.
+                try:
+                    conn, _lid, product_id, _iid = _manager_lookup(sku=sku)
+                    if conn is not None:
+                        try:
+                            if product_id is not None and listing_id:
+                                from manager import listing_links
+                                listing_links.record_api_upload(
+                                    conn, sku, listing_id)
+                                conn.commit()
+                        finally:
+                            conn.close()
+                except Exception as exc:  # noqa: BLE001 - draft už existuje
+                    emit("etsy_api", logging.WARNING,
+                         f"⚠️ Ověřenou vazbu draftu {listing_id} se "
+                         f"nepodařilo zapsat do databáze ({exc}); "
+                         "vazbu drží metadata a registr, synchronizace "
+                         "ji ověří dodatečně.")
                 return listing_id
             emit("etsy_api", logging.ERROR, f"❌ Chyba při vytváření listingu: {response.status_code} - {response.text}")
             return None

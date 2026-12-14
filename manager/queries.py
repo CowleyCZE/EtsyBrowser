@@ -15,7 +15,7 @@ from datetime import date
 from pathlib import Path
 
 from manager import backup as backup_mod
-from manager import db
+from manager import db, listing_links
 
 logger = logging.getLogger(__name__)
 
@@ -113,9 +113,18 @@ def overview(category: str = "", status: str = "", period: str = "",
         }
         if result["period_error"]:
             return result
+        # GET nemigruje: starší schéma bez sloupců ověření vazby se
+        # čte jako neověřené vazby, ne jako chyba.
+        listing_columns = {row[1] for row in conn.execute(
+            "PRAGMA table_info(listings)")}
+        verified_sql = ("l.link_verified_at"
+                        if "link_verified_at" in listing_columns else "NULL")
+        source_sql = ("l.link_source"
+                      if "link_source" in listing_columns else "NULL")
         sql = (
             "SELECT p.sku, p.name, p.product_type, p.production_status, p.created_at, "
-            "l.etsy_listing_id, l.state, l.price, l.currency "
+            "l.etsy_listing_id, l.state, l.price, l.currency, l.url, "
+            f"{verified_sql} AS link_verified_at, {source_sql} AS link_source "
             "FROM products p LEFT JOIN listings l ON l.product_id = p.id WHERE 1=1"
         )
         params: list = []
@@ -129,7 +138,21 @@ def overview(category: str = "", status: str = "", period: str = "",
             sql += " AND substr(p.created_at, 1, 7) = ?"
             params.append(period)
         sql += " ORDER BY p.sku"
-        result["products"] = [dict(row) for row in conn.execute(sql, params)]
+        products = []
+        for row in conn.execute(sql, params):
+            product = dict(row)
+            product["link_verified"] = bool(product["link_verified_at"])
+            product["link_warning"] = (
+                listing_links.UNVERIFIED_WARNING
+                if product["etsy_listing_id"] and not product["link_verified"]
+                else "")
+            if not product["link_verified"]:
+                # URL z neověřeného ID se neprezentuje jako ověřená.
+                product["url"] = None
+            products.append(product)
+        result["products"] = products
+        result["counts"]["unverified_links"] = sum(
+            1 for p in products if p["link_warning"])
         return result
     except (sqlite3.Error, OSError):
         logger.exception("Přehled řídicí vrstvy: dotaz selhal (%s)", path)
