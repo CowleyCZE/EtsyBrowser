@@ -1110,6 +1110,39 @@ async def product_delivery_url(request: Request, kind: str, folder: str):
     return redirect(back, "Odkaz ke stažení byl uložen.")
 
 
+@app.post("/products/{kind}/{folder}/remove-unverified-link")
+async def product_remove_unverified_link(request: Request, kind: str, folder: str):
+    """Bod 87: odstranění chybné neověřené vazby (metadata/registr/DB).
+
+    CSRF řeší middleware jako u ostatních POST; navíc je nutné
+    potvrzení checkboxem. Ověřenou vazbu odmítne
+    manager.listing_links.remove_unverified_link.
+    """
+    from manager import listing_links
+
+    back = f"/products/{quote(kind)}/{quote(folder)}"
+    try:
+        path = products.product_dir(kind, folder)
+        product = products.get_product(kind, folder)
+    except FileNotFoundError:
+        return _not_found(request)
+    form = await request.form()
+    if form.get("confirm") != "on":
+        return redirect(back, "Odstranění vazby je nutné potvrdit "
+                        "zaškrtnutím políčka.", "warn")
+    try:
+        result = listing_links.remove_unverified_link(
+            path, sku=product["sku"] or folder.split("_")[0],
+            registry_path=core.PROJECT_ROOT / "data" / "listing_registry.json")
+    except (PermissionError, ValueError) as exc:
+        return redirect(back, str(exc), "bad")
+    return redirect(
+        back, "Neověřená vazba na Etsy byla odstraněna "
+        f"(listing_id {', '.join(result['removed_ids'])}); záloha "
+        "metadat je vedle listing_data.json. Produkt lze znovu nahrát "
+        "jako draft.")
+
+
 @app.post("/products/{kind}/{folder}/archive-zip")
 def product_archive_zip(request: Request, kind: str, folder: str):
     try:

@@ -75,6 +75,12 @@
     {% if p.link_warning %}{{ p.link_warning[0] | upper ~ p.link_warning[1:] }}.{% endif %}
     Nahrání dalšího draftu je zablokované, aby nevznikla duplicita — ověř draft na Etsy
     a obnov lokální vazbu v <code>listing_data.json</code> (klíč <code>etsy</code>).</div>
+    {% if p.link_warning %}
+    <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}/remove-unverified-link">
+      <label class="check"><input type="checkbox" name="confirm"> Ověřil(a) jsem na Etsy, že listing {{ p.effective_listing_id }} neexistuje / není můj, a chci chybnou neověřenou vazbu odstranit z metadat, registru i databáze (metadata se předtím zálohují; na Etsy se nic nemaže).</label>
+      <button class="btn secondary" type="submit">Odstranit chybnou neověřenou vazbu</button>
+    </form>
+    {% endif %}
   {% elif p.status == 'nový' %}
     <p class="muted">Nejdřív ulož případné úpravy níže. Vytvoří se draft přes Etsy API (včetně obrázků a digitálních souborů); nezveřejní se.</p>
     <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}/publish"><button class="btn" type="submit" {% if not p.preview.ready %}disabled title="Nejdřív doplň chybějící náležitosti v kontrolním náhledu výše"{% endif %}>Nahrát jako draft na Etsy</button></form>

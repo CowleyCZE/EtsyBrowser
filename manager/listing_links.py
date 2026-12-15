@@ -188,3 +188,175 @@ def lookup_db_link(sku=None, folder=None, db_path=None) -> dict | None:
         derived_sku = str(folder).split("_")[0]
         return links["by_sku"].get(derived_sku)
     return None
+
+
+def _atomic_write_json(path: Path, data) -> None:
+    import json
+
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False),
+                   encoding="utf-8")
+    tmp.replace(path)
+
+
+def remove_unverified_link(product_dir, sku=None, registry_path=None,
+                           db_path=None, actor: str = "owner") -> dict:
+    """Odstraní chybnou NEOVĚŘENOU vazbu na Etsy ze všech zdrojů (bod 87).
+
+    Maže listing_id/state/url z 03_Metadata/listing_data.json
+    (atomicky, předtím záloha listing_data.json.bak-<čas>), záznam
+    SKU z data/listing_registry.json (atomicky) a vynuluje vazbu
+    v databázi (etsy_listing_id/url/link_verified_at/link_source)
+    včetně záznamu do change_log. Ověřenou vazbu (link_verified_at
+    v DB) odstranit odmítne PermissionError bez jakékoli změny;
+    nečitelná existující databáze akci také zastaví. Živé Etsy se
+    nekontaktuje – listing na Etsy (pokud existuje) zůstává, maže
+    se jen lokální evidence, takže produkt lze znovu nahrát.
+    """
+    import json
+    import shutil
+    from datetime import datetime
+
+    product_dir = Path(product_dir)
+    meta_path = product_dir / "03_Metadata" / "listing_data.json"
+    meta = None
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                f"Metadata {meta_path} nelze přečíst, vazbu neodstraňuji: {exc}"
+            ) from exc
+        if not isinstance(meta, dict):
+            raise ValueError("Metadata produktu nejsou JSON objekt, "
+                             "vazbu neodstraňuji.")
+    etsy = meta.get("etsy") if isinstance(meta, dict) else None
+    etsy = etsy if isinstance(etsy, dict) else {}
+    sku = str(sku or (meta or {}).get("sku")
+              or product_dir.name.split("_")[0])
+
+    registry = None
+    registry_entry = None
+    if registry_path:
+        registry_path = Path(registry_path)
+        if registry_path.is_file():
+            try:
+                registry = json.loads(
+                    registry_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise ValueError(
+                    "Registr listingů nelze přečíst, vazbu "
+                    f"neodstraňuji: {exc}") from exc
+            if isinstance(registry, dict):
+                entry = (registry.get("listings") or {}).get(sku)
+                registry_entry = entry if isinstance(entry, dict) else None
+
+    removed_ids = {str(v) for v in (
+        etsy.get("listing_id"),
+        (registry_entry or {}).get("listing_id")) if v}
+
+    # Databáze: ověřená vazba = zákaz; nečitelná DB = zákaz.
+    conn = None
+    listing_rows = []
+    path = _db_path(db_path)
+    if path.is_file():
+        try:
+            conn = sqlite3.connect(path)
+            conn.row_factory = sqlite3.Row
+            columns = {row[1] for row in conn.execute(
+                "PRAGMA table_info(listings)")}
+            verified_col = ("link_verified_at"
+                            if "link_verified_at" in columns else "NULL")
+            rows = conn.execute(
+                "SELECT l.id, l.etsy_listing_id, l.state, "
+                f"l.{verified_col} AS verified_at, p.sku AS p_sku, "
+                "p.product_folder_path AS p_folder "
+                "FROM listings l JOIN products p ON p.id = l.product_id"
+            ).fetchall()
+            listing_rows = [
+                dict(r) for r in rows
+                if r["etsy_listing_id"] is not None and (
+                    r["p_sku"] == sku or (
+                        r["p_folder"]
+                        and Path(r["p_folder"]).name == product_dir.name))]
+            if removed_ids:
+                extra = conn.execute(
+                    "SELECT id, etsy_listing_id, state, "
+                    f"{verified_col} AS verified_at FROM listings "
+                    "WHERE CAST(etsy_listing_id AS TEXT) IN (%s)"
+                    % ",".join("?" * len(removed_ids)),
+                    tuple(removed_ids)).fetchall()
+                known = {r["id"] for r in listing_rows}
+                listing_rows += [dict(r) for r in extra
+                                 if r["id"] not in known]
+        except sqlite3.Error as exc:
+            if conn is not None:
+                conn.close()
+            raise ValueError(
+                "Databázi řídicí vrstvy nelze přečíst, vazbu "
+                f"neodstraňuji: {exc}") from exc
+        if any(r["verified_at"] for r in listing_rows):
+            conn.close()
+            raise PermissionError(
+                "Vazba na Etsy je ověřená synchronizací/API – "
+                "odstranit ji nelze. Ověřený listing spravuj na Etsy.")
+
+    removed_ids |= {str(r["etsy_listing_id"]) for r in listing_rows}
+    if not removed_ids:
+        if conn is not None:
+            conn.close()
+        raise ValueError("Produkt nemá žádnou evidovanou vazbu na Etsy, "
+                         "není co odstranit.")
+
+    result = {"sku": sku, "removed_ids": sorted(removed_ids),
+              "metadata": False, "metadata_backup": None,
+              "registry": False, "database": False}
+    try:
+        if meta is not None and any(
+                k in etsy for k in ("listing_id", "state", "url")):
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup = meta_path.with_name(
+                f"listing_data.json.bak-{stamp}")
+            counter = 1
+            while backup.exists():
+                counter += 1
+                backup = meta_path.with_name(
+                    f"listing_data.json.bak-{stamp}-{counter}")
+            shutil.copy2(meta_path, backup)
+            result["metadata_backup"] = str(backup)
+            for key in ("listing_id", "state", "url"):
+                etsy.pop(key, None)
+            meta["etsy"] = etsy
+            _atomic_write_json(meta_path, meta)
+            result["metadata"] = True
+        if registry_entry is not None:
+            registry["listings"].pop(sku, None)
+            _atomic_write_json(registry_path, registry)
+            result["registry"] = True
+        if conn is not None and listing_rows:
+            for row in listing_rows:
+                conn.execute(
+                    "UPDATE listings SET etsy_listing_id = NULL, "
+                    "url = NULL, state = 'draft', "
+                    + ("link_verified_at = NULL, link_source = NULL, "
+                       if "link_verified_at" in columns else "")
+                    + "updated_at = datetime('now') WHERE id = ?",
+                    (row["id"],))
+                conn.execute(
+                    "INSERT INTO change_log (actor, entity_type, "
+                    "entity_id, field, old_value, new_value, reason) "
+                    "VALUES (?, 'listings', ?, 'etsy_listing_id', ?, "
+                    "NULL, ?)",
+                    (actor, row["id"], str(row["etsy_listing_id"]),
+                     "Odstraněna neověřená vazba na Etsy majitelem "
+                     f"(SKU {sku}); listing na Etsy se nemění."))
+            conn.commit()
+            result["database"] = True
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        raise
+    finally:
+        if conn is not None:
+            conn.close()
+    return result

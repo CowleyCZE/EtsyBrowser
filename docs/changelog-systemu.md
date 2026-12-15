@@ -99,6 +99,15 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   zastaralé poznámky. Testy 325 → 340, ruff čistý. Detail a stav
   jednotlivých vylepšení: `docs/kontrola-2026-12-12.md`.
 
+## v2.5 — odstranění chybné neověřené vazby (15. 12. 2026, lokálně, bez pushe)
+
+- Bod 87: v detailu produktu lze po potvrzení majitele odstranit
+  chybnou neověřenou vazbu na Etsy z metadat (se zálohou), registru
+  i databáze včetně `change_log`; ověřená vazba odstranit nejde.
+  Na Etsy se nic nemaže. Důvod: synchronizace 15. 12. 2026 ukázala
+  3 aktivní listingy a 0 draftů, zatímco metadata dvou produktů
+  držela ID neexistujících draftů a blokovala nahrání.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

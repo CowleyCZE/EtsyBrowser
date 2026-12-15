@@ -78,6 +78,18 @@ chrání CSRF token (double-submit cookie) vedle kontroly Host/Origin;
 GET stránky migraci databáze nespouští, migrace běží při zápisových
 akcích.
 
+Neověřená vazba na Etsy (bod 86): `listing_id` jen z lokální evidence
+(metadata/registr/databáze), které synchronizace na Etsy nepotvrdila,
+se zobrazuje s varováním a blokuje nahrání dalšího draftu. Když majitel
+na Etsy ověří, že listing neexistuje (např. pozůstatek smazaného
+draftu), může v detailu produktu po potvrzení checkboxem chybnou vazbu
+odstranit (bod 87): smaže se `listing_id`/`state`/`url` z metadat
+(atomicky, předtím záloha `listing_data.json.bak-<čas>`), záznam
+z `data/listing_registry.json` a vazba v databázi včetně záznamu do
+`change_log`. Ověřenou vazbu (potvrzenou synchronizací/API) odstranit
+nelze. Na Etsy se při tom nic nemaže ani nemění; produkt je pak znovu
+„nový“ a lze ho nahrát jako draft.
+
 Potvrzené sazby pro ČR/EUR (majitel, 12. 12. 2026; bez DIČ): listing
 0,20 USD, transakční 6,5 %, platební zpracování 4 % + 0,30 EUR,
 regulatorní 0 %, DPH na poplatcích Etsy 21 %. Do databáze je idempotentně

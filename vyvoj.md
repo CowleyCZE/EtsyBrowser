@@ -310,12 +310,15 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - [x] 86. Neověřená vazba na Etsy z metadat: importované etsy_listing_id označit jako neověřené, hlásit podezřele sekvenční ID, sjednotit stavy sklad/import/sync a blokovat duplicitní nahrání i u vazby jen z databáze/registru | Priorita: P1 | Závislosti: 1, 23 | Ověření: python -m pytest tests (tests/test_listing_links.py) + ruff check . --select E9,F63,F7,F82
   - Poznámka po dokončení: 14. 12. 2026 lokálně, bez pushe a bez živého Etsy: migrace v8 (listings.link_verified_at/link_source, existující vazby = metadata_import bez URL), importer hlásí unverified_etsy_link a suspicious_sequential_listing_ids (řada 3+ ID), GUI /manager i detail/sklad zobrazují „neověřená vazba na Etsy – ověřit proti Etsy, nenahrávat znovu“, produkt s vazbou jen v databázi/registru není „nový“ (nesrovnalost) a nahrání/aktivace je blokovaná, sync nalezený listing ověří (etsy_sync, obnoví ID i do metadat) a při úplném stažení nenalezený ověření zruší, skutečné vytvoření draftu přes API vazbu ověří (api_upload). Původ sekvenčních ID z importu majitele: listing_data.json lokálního skladu, ne kód/seed/repozitář. Ověření skutečných ID na Etsy zůstává na majiteli (body 1 a 5).
 
+- [x] 87. Bezpečné odstranění chybné neověřené vazby na Etsy z detailu produktu (metadata se zálohou, registr, databáze, change_log; ověřenou vazbu odstranit nelze) | Priorita: P1 | Závislosti: 86 | Ověření: python -m pytest tests (tests/test_remove_unverified_link.py) + ruff check . --select E9,F63,F7,F82
+  - Poznámka po dokončení: 15. 12. 2026 lokálně, bez pushe a bez živého Etsy: majitel zvolil jen odstranění chybných ID (bez převzetí aktivních listingů). GUI akce v detailu produktu s potvrzením checkboxem a CSRF jako ostatní POST; manager.listing_links.remove_unverified_link maže listing_id/state/url z listing_data.json atomicky po záloze listing_data.json.bak-<čas>, záznam SKU z data/listing_registry.json atomicky a vynuluje vazbu v listings včetně záznamu do change_log. Ověřená vazba (link_verified_at) i nečitelná databáze akci odmítnou bez změn. Na Etsy se nic nemaže; po odstranění je produkt „nový“ a lze ho znovu nahrát jako draft. Použití na produkty SP-261123-02-B a SP-261123-04-B je na majiteli po pushi a git pull.
+
 ## Statistika
 
-- Celkem bodů: 86
-- P1: 41
+- Celkem bodů: 87
+- P1: 42
 - P2: 34
 - P3: 11
 - [MANUÁLNĚ]: 16
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 14. 12. 2026: hotovo [x] 64, rozpracováno [~] 9, otevřeno [ ] 13
+- Stav k 15. 12. 2026: hotovo [x] 65, rozpracováno [~] 9, otevřeno [ ] 13
