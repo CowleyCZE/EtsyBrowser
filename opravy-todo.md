@@ -45,8 +45,9 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 - [x] **MCP-1: Servisní vrstva a bezpečnostní základ (`mcp_server/service_layer.py`)** #nová-chyba
   - Zapouzdřit skutečné funkce modulů `manager/` (`db`, `queries`, `pricing`, `analytics`, `opportunities`, `planning`, `publication`, `audit`, `backup`), `gui/` (`products`, `mockups`, `diagnostics`, `tasks`), `automation/` (`etsy_api`, `market_research`, `super_robot`) a `src/` (`jobs`) do typovaných Pydantic funkcí. Přidat `MCP_SERVER_HOST`, `MCP_SERVER_PORT=8765`, `MCP_API_TOKEN`, `MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true` do `.env.example`, načítat přes `core.reload_env()`, logovat přes `src/logger.py` a auditovat volání v `manager/audit.py`.
   - Doplněno (17. 12. 2026): `mcp_server/service_layer.py` — 26 typovaných nástrojů nad manager/ (overview, fronta příležitostí, schválení, KPI, týdenní report, monitoring, záloha DB, sezónní kalendář, blokery publikace, licence, experimenty, cena, náklady, klíčová slova), gui/ (produkty, detail produktu, šablony mockupů, diagnostika, výzkumy, nastavení výzkumu, odhad generování), `src/jobs` (stav úloh) a Etsy API v3 jen čtení (`etsy_shop_info`, `etsy_listing`, `etsy_shop_listings`). Jednotná obálka `MCPToolResult` (pydantic), každé volání se audituje do `change_log` (actor `mcp_server`, citlivé argumenty maskované) a loguje přes `src/logger.py`. `.env.example` doplněn o `MCP_SERVER_HOST/PORT`, `MCP_API_TOKEN`, `MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true` (načtení přes `core.reload_env()`, výchozí bezpečné). Offline testy `tests/test_mcp_service_layer.py` (9) — 378 passed, ruff čistý. Živé/generativní nástroje (Groq, Pollinations, super_robot, zápisy do Etsy) přijdou v MCP-4/5 dle plánu.
-- [ ] **MCP-2: Hybridní server na portu 8765 (FastMCP Streamable HTTP + FastAPI OpenAPI)** #nová-chyba
+- [x] **MCP-2: Hybridní server na portu 8765 (FastMCP Streamable HTTP + FastAPI OpenAPI)** #nová-chyba
   - Doplnit `fastmcp` (nebo oficiální `mcp` SDK) do `requirements.txt`. Vytvořit `mcp_server/server.py` na samostatném portu `8765` (odděleně od lokálního GUI `8080`): vystavit `/mcp` (Streamable HTTP, `stateless_http=True`), `/health`, paralelní REST endpointy `/api/v1/*` s `/openapi.json` a volitelný `stdio` vstup (`python -m mcp_server`) pro lokální CLI klienty. Zabezpečit Bearer tokenem, přidat paralelní start do `start.sh` a dohled `/health` do `gui/watchdog.py`. Offline testy v `tests/test_mcp_server.py`.
+  - Doplněno (17. 12. 2026): `mcp_server/server.py` — FastMCP 4.2.10 (přidán do `requirements.txt`), `/mcp` Streamable HTTP stateless s nástroji servisní vrstvy (anotace `readOnlyHint`, zápisy označeny), FastAPI REST `/api/v1/{tool}` + `/openapi.json` + `/health` (bez token), Bearer middleware pro `/mcp` i `/api/v1` z `MCP_API_TOKEN` (prázdný token = jen lokálně, varování v logu). `python -m mcp_server` spustí stdio, `python -m mcp_server.server` HTTP. `start.sh` startuje server paralelně s GUI (log `logs/mcp_server.log`, vypnutí `MCP_AUTOSTART=0`), `gui/watchdog.py` dohledává `/health` opt-in přes `config.json` (`mcp_health: true`, port `MCP_SERVER_PORT`). README doplněn o sekci serveru. Offline testy `tests/test_mcp_server.py` (9): health bez token, 401 bez Bearer, volání nástroje s argumenty, 404 neznámý nástroj, openapi, MCP endpoint, bez-token mód, bez tajemství, watchdog dohled. 378+9 testů, ruff čistý.
 - [ ] **MCP-3: Čtecí nástroje, `search`/`fetch` a MCP Resources** #nová-chyba
   - Vystavit čtecí nástroje s anotací `ToolAnnotations(readOnlyHint=True)`: povinné `search` a `fetch` (kompatibilita s ChatGPT Deep Research), průzkum trhu, příležitosti, analytika, monitoring, stav úloh, diagnostika a katalog produktů. Přidat MCP Resources (`etsybrowser://rules/pravidla`, katalog produktů, historie úloh, přehled analytiky). Výstupy jako čistý JSON bez tajemství.
 - [ ] **MCP-4: Výrobní a přípravné nástroje (SEO, obrázky, mockupy, import, kalkulace)** #nová-chyba
@@ -76,10 +77,10 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 
 - P0 (Kritické): 2
 - P1 (Důležité): 1
-- P2 (GUI a AI/MCP): 9
+- P2 (GUI a AI/MCP): 8
 - P3 (Nízké): 2
 - P4 (Dlouhodobé): 2
-- **Celkem otevřeno: 16**
+- **Celkem otevřeno: 15**
 
 ---
 

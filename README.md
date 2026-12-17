@@ -70,6 +70,16 @@ Stránka **Mockupy** umožňuje vyzkoušet šablonu s vlastním obrázkem (nahr�
 pip install -r requirements.txt
 ```
 
+### MCP/OpenAPI server pro AI klienty
+
+Vedle GUI (port 8080) běží servisní server pro AI klienty (ChatGPT, Le Chat…)
+na portu **8765**: MCP Streamable HTTP na `/mcp`, REST na `/api/v1/<nástroj>`
+s popisem v `/openapi.json` a stav na `/health`. `bash start.sh` ho spouští
+automaticky; ručně: `python -m mcp_server.server` (HTTP) nebo
+`python -m mcp_server` (stdio pro lokální CLI klienty). Přístup chrání Bearer
+token `MCP_API_TOKEN` (viz `.env.example`); publikace a další obchodní akce
+zůstávají za schvalovacími branami (`MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true`).
+
 ### Řídicí vrstva a testy
 
 Řídicí vrstva nemá vlastní CLI; používá se z GUI přehledů a funkcí balíčku
