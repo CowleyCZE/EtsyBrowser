@@ -673,6 +673,243 @@ def job_result(job_id: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Zápisové/publikační nástroje s vynucením schvalovacích bran (MCP-5)
+#
+# Všechny akce na živém Etsy mají dry_run=True jako výchozí; brány
+# (30denní jednorázová schválení, licenční evidence) už vynucuje kód
+# v manager/ a automation/etsy_api.py — MCP přidává předkontrolu
+# dle MCP_REQUIRE_APPROVAL_FOR_PUBLISH jako druhou vrstvu obrany.
+# Rozhodnutí o schváleních MCP nevystavuje — ta patří majiteli.
+# ---------------------------------------------------------------------------
+
+def _require_settings() -> MCPSettings:
+    return load_settings()
+
+
+def _internal_listing_id(conn, etsy_listing_id: int) -> Optional[int]:
+    row = conn.execute("SELECT id FROM listings WHERE etsy_listing_id = ?",
+                       (int(etsy_listing_id),)).fetchone()
+    return row[0] if row else None
+
+
+@mcp_tool("manager_request_approval")
+def manager_request_approval(approval_type: str, entity_type: str, entity_id: int,
+                             note: Optional[str] = None) -> dict:
+    """Založí žádost o schválení majitele (výroba/publikace/cena/mazání).
+
+    Rozhodnutí smí jen majitel (GUI /manager → Schválení); toto jen
+    zařadí žádost do fronty a zapíše ji do auditu.
+    """
+    from manager import audit, db
+
+    conn = db.connect(_db_path())
+    try:
+        approval_id = audit.request_approval(
+            conn, approval_type=approval_type, entity_type=entity_type,
+            entity_id=int(entity_id), requested_by="mcp_server", note=note)
+    finally:
+        conn.close()
+    return {"approval_id": approval_id, "status": "pending"}
+
+
+@mcp_tool("manager_transition_idea_to_production")
+def manager_transition_idea_to_production(idea_id: int, actor: str = "mcp_server") -> dict:
+    """Převede příležitost do výroby; bez schválené brány výroby odmítne."""
+    from manager import db, opportunities
+
+    conn = db.connect(_db_path())
+    try:
+        opportunities.transition_idea_to_production(conn, int(idea_id), actor=actor)
+    finally:
+        conn.close()
+    return {"idea_id": int(idea_id), "state": "in_production"}
+
+
+@mcp_tool("manager_apply_price_change")
+def manager_apply_price_change(listing_id: int, approval_id: int) -> dict:
+    """Provede schválenou změnu ceny v lokální evidenci (brána ceny, bod 41).
+
+    Bez schválené brány majitele pro přesně tuto cenu odmítne a nic
+    nemění; na Etsy se nic neposílá (živé provedení čeká na majitele).
+    """
+    from manager import db, pricing
+
+    conn = db.connect(_db_path())
+    try:
+        result = pricing.apply_price_change(conn, listing_id=int(listing_id),
+                                            approval_id=int(approval_id),
+                                            actor="mcp_server")
+    finally:
+        conn.close()
+    return result
+
+
+@mcp_tool("start_etsy_draft")
+def start_etsy_draft(kind: str, folder: str, dry_run: bool = True) -> dict:
+    """Nahraje produkt na Etsy jako draft (API, bez zveřejnění); vrací job_id.
+
+    dry_run=True (výchozí) jen vrátí plán a stav bran bez volání Etsy.
+    Evidovaný produkt smí do draftu jen se schválením výroby nebo
+    publikace (brána v automation/etsy_api.py). Žádné zveřejnění.
+    """
+    from gui import products as gui_products
+    from src import jobs
+
+    product = gui_products.get_product(kind, folder)
+    plan = {"action": "create_draft", "kind": kind, "folder": folder,
+            "sku": product.get("sku"), "title": product.get("title"),
+            "job": None, "gates": "schválení vynucuje automation/etsy_api.py"}
+    if dry_run:
+        plan["dry_run"] = True
+        return plan
+
+    settings = _require_settings()
+    if settings.require_approval_for_publish:
+        # Předkontrola: evidovaný produkt musí mít schválení výroby/publikace.
+        from manager import audit, db
+
+        sku = product.get("sku")
+        conn = db.connect(_db_path())
+        try:
+            row = conn.execute("SELECT id FROM products WHERE sku = ?", (sku,)).fetchone()
+            if row is not None:
+                product_id = row[0]
+                approved = (
+                    audit.has_approval(conn, approval_type="publication",
+                                       entity_type="products", entity_id=product_id)
+                    or audit.has_approval(conn, approval_type="production",
+                                          entity_type="products", entity_id=product_id))
+            else:
+                approved = None  # neevidovaný produkt — bránu řeší etsy_api
+        finally:
+            conn.close()
+        if approved is False:
+            raise PermissionError(
+                "Evidovaný produkt bez schválení majitele (výroba/publikace) "
+                "se neposílá na Etsy. Žádost zadej přes manager_request_approval "
+                "a nech ji schválit v GUI.")
+    job = jobs.get_manager().submit(
+        "MCP: nahrání draftu na Etsy",
+        lambda: _draft_job(str(gui_products.product_dir(kind, folder))))
+    plan["job"] = {"job_id": job.id}
+    return plan
+
+
+def _draft_job(product_dir: str) -> str:
+    from gui import tasks
+
+    tasks.publish_draft(product_dir)
+    return "Draft byl nahrán na Etsy (nebo úloha popisuje chybu v logu)."
+
+
+@mcp_tool("start_etsy_sync")
+def start_etsy_sync() -> dict:
+    """Stáhne listingy z Etsy a aktualizuje lokální evidenci; vrací job_id."""
+    from src import jobs
+
+    from gui import tasks
+
+    job = jobs.get_manager().submit("MCP: synchronizace listingů z Etsy",
+                                    tasks.sync_listings)
+    return {"job_id": job.id}
+
+
+@mcp_tool("etsy_activate_listing")
+def etsy_activate_listing(etsy_listing_id: int, dry_run: bool = True) -> dict:
+    """Zveřejní draft (state=active); jen se schválenou publikací a licencí.
+
+    dry_run=True (výchozí) vrátí stav bran bez volání Etsy. Předkontrola:
+    publikační brána (licence + schválení majitele) z manager/publication.py
+    a přepínač MCP_REQUIRE_APPROVAL_FOR_PUBLISH; samotné API pak bránu
+    vynucuje znovu (fail closed).
+    """
+    from manager import db, publication
+
+    conn = db.connect(_db_path())
+    try:
+        internal = _internal_listing_id(conn, etsy_listing_id)
+        preview = {"action": "activate_listing", "etsy_listing_id": etsy_listing_id,
+                   "evidenced": internal is not None}
+        if internal is None:
+            preview["gates"] = ("listing není v řídicí vrstvě evidovaný; "
+                                "aktivace neprojde publikační bránou")
+            if dry_run:
+                return preview
+            raise PermissionError(
+                "Listing není evidovaný v řídicí vrstvě — aktivace se neprovádí.")
+        settings = _require_settings()
+        blockers = publication.publication_blockers(conn, internal)
+        preview["blockers"] = blockers
+        if dry_run:
+            return preview
+        if settings.require_approval_for_publish and blockers:
+            raise PermissionError(
+                "Publikační brána neprošla: " + "; ".join(blockers))
+        if settings.require_approval_for_publish and not audit_has_publication(conn, internal):
+            raise PermissionError(
+                "Publikace bez schválené brány majitele je zakázaná "
+                "(schvalovací fronta: manager_request_approval + GUI).")
+    finally:
+        conn.close()
+
+    from automation.etsy_api import EtsyClient
+
+    client = EtsyClient.from_env()
+    ok = client.update_listing_state(str(etsy_listing_id), "active")
+    if not ok:
+        raise RuntimeError("Aktivace listingu selhala (podrobnosti v logu).")
+    return {"action": "activate_listing", "etsy_listing_id": etsy_listing_id,
+            "activated": True}
+
+
+def audit_has_publication(conn, internal_listing_id: int) -> bool:
+    """Platné nespotřebované schválení publikace pro listing."""
+    from manager import audit
+
+    return audit.has_approval(conn, approval_type="publication",
+                              entity_type="listings",
+                              entity_id=internal_listing_id)
+
+
+@mcp_tool("etsy_delete_draft")
+def etsy_delete_draft(etsy_listing_id: int, dry_run: bool = True) -> dict:
+    """Smaže draft z Etsy; jen se schválenou bránou mazání majitele.
+
+    dry_run=True (výchozí) vrátí stav bran bez volání Etsy. Mazání
+    navíc vyžaduje schválení deletion (30 dní, jednorázové), které
+    zadává jen majitel.
+    """
+    from manager import audit, db
+
+    conn = db.connect(_db_path())
+    try:
+        internal = _internal_listing_id(conn, etsy_listing_id)
+        preview = {"action": "delete_draft", "etsy_listing_id": etsy_listing_id,
+                   "evidenced": internal is not None}
+        settings = _require_settings()
+        approval_ok = internal is not None and audit.has_approval(
+            conn, approval_type="deletion", entity_type="listings",
+            entity_id=internal)
+        preview["deletion_approval"] = approval_ok
+        if dry_run:
+            return preview
+        if settings.require_approval_for_publish and not approval_ok:
+            raise PermissionError(
+                "Mazání draftu bez schválené brány mazání majitele je zakázané.")
+    finally:
+        conn.close()
+
+    from automation.etsy_api import EtsyClient
+
+    client = EtsyClient.from_env()
+    ok = client.delete_draft_listing(str(etsy_listing_id))
+    if not ok:
+        raise RuntimeError("Smazání draftu selhalo (podrobnosti v logu).")
+    return {"action": "delete_draft", "etsy_listing_id": etsy_listing_id,
+            "deleted": True}
+
+
+# ---------------------------------------------------------------------------
 # Etsy API v3 — jen čtení; živé volání, v testech se mockuje
 # ---------------------------------------------------------------------------
 
@@ -746,6 +983,13 @@ TOOLS: Dict[str, Callable] = {
     "start_seo_generation": start_seo_generation,
     "start_image_generation": start_image_generation,
     "job_result": job_result,
+    "manager_request_approval": manager_request_approval,
+    "manager_transition_idea_to_production": manager_transition_idea_to_production,
+    "manager_apply_price_change": manager_apply_price_change,
+    "start_etsy_draft": start_etsy_draft,
+    "start_etsy_sync": start_etsy_sync,
+    "etsy_activate_listing": etsy_activate_listing,
+    "etsy_delete_draft": etsy_delete_draft,
 }
 
 

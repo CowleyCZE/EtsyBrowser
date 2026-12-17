@@ -33,6 +33,13 @@ WRITE_TOOLS = frozenset({
     "mockup_save_to_product",
     "start_seo_generation",
     "start_image_generation",
+    "manager_request_approval",
+    "manager_transition_idea_to_production",
+    "manager_apply_price_change",
+    "start_etsy_draft",
+    "start_etsy_sync",
+    "etsy_activate_listing",
+    "etsy_delete_draft",
 })
 
 

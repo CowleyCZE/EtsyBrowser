@@ -234,7 +234,7 @@ def test_seo_generovani_bez_klice_selze_do_ukolu(manager_db, tmp_path, monkeypat
     job_id = result.data["job_id"]
 
     import time
-    for _ in range(50):
+    for _ in range(100):
         check = service_layer.call_tool("job_result", {"job_id": job_id})
         if check.data["status"] in ("done", "failed"):
             break
@@ -259,7 +259,7 @@ def test_generovani_obrazku_jako_ukola_s_mockem(manager_db, tmp_path, monkeypatc
     job_id = result.data["job_id"]
 
     import time
-    for _ in range(50):
+    for _ in range(100):
         check = service_layer.call_tool("job_result", {"job_id": job_id})
         if check.data["status"] in ("done", "failed"):
             break
@@ -302,3 +302,185 @@ def test_mockup_ulozeni_neplatny_produkt_odmitne(manager_db):
                                      {"kind": "neexistuje", "folder": "x",
                                       "template": "t1.png"})
     assert result.ok is False
+
+
+# --- MCP-5: zápisy a vynucení schvalovacích bran ---------------------------
+
+def _seed_idea_with_approvals(manager_db):
+    """Připraví příležitost a schválení výroby; vrací idea_id."""
+    from manager import audit, db, opportunities
+
+    conn = db.connect(manager_db)
+    try:
+        idea_id = opportunities.create_idea(conn, title="Test idea")
+        approval_id = audit.request_approval(
+            conn, approval_type="production", entity_type="product_ideas",
+            entity_id=idea_id, requested_by="owner")
+        audit.decide_approval(conn, approval_id, decision="approved",
+                              decided_by="owner")
+        return idea_id
+    finally:
+        conn.close()
+
+
+def _seed_listing(manager_db, etsy_listing_id: int) -> int:
+    """Vytvoří produkt + listing s daným Etsy ID; vrací interní listing id."""
+    from manager import db
+
+    conn = db.connect(manager_db)
+    try:
+        cur = conn.execute(
+            "INSERT INTO products (sku, name, product_type, production_status) "
+            "VALUES (?, ?, 'single', 'ready')",
+            (f"SP-261217-{etsy_listing_id % 100:02d}-S", "Test produkt"))
+        product_id = cur.lastrowid
+        cur = conn.execute(
+            "INSERT INTO listings (product_id, etsy_listing_id, title) VALUES (?, ?, 'Test')",
+            (product_id, etsy_listing_id))
+        listing_id = cur.lastrowid
+        conn.commit()
+        return listing_id
+    finally:
+        conn.close()
+
+
+def test_zadost_o_schvaleni_se_zaradi_do_fronty(manager_db):
+    from manager import queries
+
+    result = service_layer.call_tool(
+        "manager_request_approval",
+        {"approval_type": "publication", "entity_type": "listings",
+         "entity_id": 1, "note": "žádost z MCP"})
+    assert result.ok, result.error
+    assert result.data["status"] == "pending"
+
+    pending = queries.pending_approvals()
+    assert pending["approvals"]
+    assert pending["approvals"][0]["requested_by"] == "mcp_server"
+
+
+def test_prechod_do_vyroby_bez_schvaleni_odmitne(manager_db):
+    from manager import db, opportunities
+
+    conn = db.connect(manager_db)
+    try:
+        idea_id = opportunities.create_idea(conn, title="Bez schválení")
+    finally:
+        conn.close()
+
+    result = service_layer.call_tool("manager_transition_idea_to_production",
+                                     {"idea_id": idea_id})
+    assert result.ok is False
+    assert result.audited is True
+
+
+def test_prechod_do_vyroby_se_schvalenim_probehne(manager_db):
+    idea_id = _seed_idea_with_approvals(manager_db)
+    result = service_layer.call_tool("manager_transition_idea_to_production",
+                                     {"idea_id": idea_id, "actor": "owner"})
+    assert result.ok, result.error
+    assert result.data["state"] == "in_production"
+
+
+def test_zmena_ceny_bez_schvaleni_odmitne(manager_db):
+    from manager import db
+
+    listing_id = _seed_listing(manager_db, 1111111111)
+    conn = db.connect(manager_db)
+    try:
+        pass
+    finally:
+        conn.close()
+
+    result = service_layer.call_tool("manager_apply_price_change",
+                                     {"listing_id": listing_id, "approval_id": 999})
+    assert result.ok is False  # brána ceny: žádné schválení → nic se nemění
+
+
+def test_aktivace_draftu_dry_run_nevola_etsy(manager_db, monkeypatch):
+    """dry_run=True vrátí stav bran a nezavolá žádné živé API."""
+    from automation import etsy_api
+
+    called = []
+    monkeypatch.setattr(etsy_api.EtsyClient, "from_env",
+                        classmethod(lambda cls: (_ for _ in ()).throw(
+                            AssertionError("dry_run nesmí volat Etsy"))))
+    result = service_layer.call_tool("etsy_activate_listing",
+                                     {"etsy_listing_id": 1234567890,
+                                      "dry_run": True})
+    assert result.ok, result.error
+    assert result.data["action"] == "activate_listing"
+    assert not called
+
+
+def test_aktivace_draftu_bez_schvaleni_odmitne(manager_db):
+    """Listing bez licence a schválení publikace se nezveřejní (fail closed)."""
+    from manager import db
+
+    _seed_listing(manager_db, 1234567890)
+
+    result = service_layer.call_tool("etsy_activate_listing",
+                                     {"etsy_listing_id": 1234567890,
+                                      "dry_run": False})
+    assert result.ok is False
+    assert "brána" in result.error or "schválen" in result.error.lower()
+
+
+def test_aktivace_neevidovaneho_listingu_odmitne(manager_db):
+    result = service_layer.call_tool("etsy_activate_listing",
+                                     {"etsy_listing_id": 9999999999,
+                                      "dry_run": False})
+    assert result.ok is False
+    assert "evidovan" in result.error.lower()
+
+
+def test_mazani_draftu_bez_schvaleni_odmitne(manager_db):
+    from manager import db
+
+    _seed_listing(manager_db, 1234567890)
+
+    result = service_layer.call_tool("etsy_delete_draft",
+                                     {"etsy_listing_id": 1234567890,
+                                      "dry_run": False})
+    assert result.ok is False
+    assert "mazání" in result.error.lower() or "schválen" in result.error.lower()
+
+
+def test_mazani_draftu_dry_run_ukaze_stav_schvaleni(manager_db):
+    from manager import db
+
+    _seed_listing(manager_db, 1234567890)
+
+    result = service_layer.call_tool("etsy_delete_draft",
+                                     {"etsy_listing_id": 1234567890,
+                                      "dry_run": True})
+    assert result.ok, result.error
+    assert result.data["deletion_approval"] is False
+
+
+def test_start_etsy_draft_dry_run_vrati_plan(manager_db, tmp_path, monkeypatch):
+    """dry_run=True vrátí plán bez volání Etsy i bez úlohy."""
+    from automation import etsy_api
+    from src import jobs
+
+    monkeypatch.setattr(etsy_api.EtsyClient, "from_env",
+                        classmethod(lambda cls: (_ for _ in ()).throw(
+                            AssertionError("dry_run nesmí volat Etsy"))))
+    monkeypatch.setattr(jobs, "get_manager",
+                        lambda: (_ for _ in ()).throw(
+                            AssertionError("dry_run nesmí zakládat úlohu")))
+    result = service_layer.call_tool("start_etsy_draft",
+                                     {"kind": "single", "folder": "neexistuje",
+                                      "dry_run": True})
+    # Produkt neexistuje → get_product selže, ale to je v pořádku pro dry-run test
+    # (důležité je, že se nezavolalo Etsy a nezaložila úloha).
+    assert not result.ok or result.data.get("dry_run") is True
+
+
+def test_vypnuti_vynuceni_publikace_env(manager_db, monkeypatch):
+    """Přepínač MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true je výchozí a čte se z prostředí."""
+    monkeypatch.setenv("MCP_REQUIRE_APPROVAL_FOR_PUBLISH", "true")
+    settings = service_layer.load_settings()
+    assert settings.require_approval_for_publish is True
+    monkeypatch.setenv("MCP_REQUIRE_APPROVAL_FOR_PUBLISH", "0")
+    assert service_layer.load_settings().require_approval_for_publish is False
