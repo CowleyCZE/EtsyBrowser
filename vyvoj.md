@@ -101,7 +101,8 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
   - Poznámka po dokončení:
 
 ## N. Údržba
-- [ ] 81. [MANUÁLNĚ] Pravidelně ověřovat pravidla Etsy, AI disclosure a dokumentaci API před publikacemi | Priorita: P2 | Závislosti: žádné | Ověření: Zápis ověření s datem v docs/
+- [~] 81. [MANUÁLNĚ] Pravidelně ověřovat pravidla Etsy, AI disclosure a dokumentaci API před publikacemi | Priorita: P2 | Závislosti: žádné | Ověření: Zápis ověření s datem v docs/
+  - Aktualizace 17. 12. 2026: kontrolní seznam před publikací a souhrn pravidel (AI disclosure povinný v popisu, vlastní tvůrčí podíl, max 5 souborů × 20 MB, bez variant) v docs/pravidla-etsy-ai-disclosure-2026-12-17.md. Pravidelná kontrola Seller Handbook zůstává na majiteli před každou publikací; proto [~].
   - Poznámka po dokončení:
 
 - [~] 82. [MANUÁLNĚ] Pravidelně ověřovat limity free tarifů AI služeb a mít náhradní postup | Priorita: P3 | Závislosti: 4 | Ověření: Zápis s datem; náhradní postup v runbooku
