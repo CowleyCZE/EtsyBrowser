@@ -1,0 +1,488 @@
+"""Servisní vrstva MCP serveru (MCP-1): typované funkce nad stávajícími moduly.
+
+Každý nástroj vrací :class:`MCPToolResult` (JSON bez tajemství), volání se
+audituje do ``change_log`` databáze řídicí vrstvy a loguje přes
+``src/logger.py``. Konfigurace se čte z proměnných prostředí po
+``gui.core.reload_env()`` (``MCP_SERVER_HOST``, ``MCP_SERVER_PORT``,
+``MCP_API_TOKEN``, ``MCP_REQUIRE_APPROVAL_FOR_PUBLISH``).
+"""
+
+from __future__ import annotations
+
+import functools
+import inspect
+import json
+import os
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from pydantic import BaseModel
+
+from src.logger import setup_logger
+
+logger = setup_logger("mcp_server")
+
+SENSITIVE_ARG_MARKS = ("token", "secret", "password", "key", "credential")
+_ARGS_SUMMARY_LIMIT = 500
+
+
+class MCPSettings(BaseModel):
+    """Nastavení MCP serveru načtené z prostředí (.env)."""
+
+    host: str = "127.0.0.1"
+    port: int = 8765
+    api_token: str = ""
+    require_approval_for_publish: bool = True
+
+
+def load_settings() -> MCPSettings:
+    """Načte nastavení serveru z prostředí; .env načte přes core.reload_env()."""
+    from gui import core  # lokální import: gui.core nemá vedlejší efekty importu
+
+    try:
+        core.reload_env()
+    except Exception:  # noqa: BLE001 - chybějící/.env soubor nesmí shodit server
+        logger.exception("MCP server: .env nelze načíst, pokračuji s výchozími hodnotami")
+
+    port_raw = os.environ.get("MCP_SERVER_PORT", "").strip()
+    try:
+        port = int(port_raw) if port_raw else 8765
+    except ValueError:
+        logger.warning("MCP server: neplatné MCP_SERVER_PORT=%r, používám 8765", port_raw)
+        port = 8765
+    require = os.environ.get("MCP_REQUIRE_APPROVAL_FOR_PUBLISH", "true").strip().lower()
+    return MCPSettings(
+        host=os.environ.get("MCP_SERVER_HOST", "127.0.0.1").strip() or "127.0.0.1",
+        port=port,
+        api_token=os.environ.get("MCP_API_TOKEN", "").strip(),
+        require_approval_for_publish=require not in ("0", "false", "no"),
+    )
+
+
+class MCPToolResult(BaseModel):
+    """Jednotná obálka výsledku nástroje (JSON bez tajemství)."""
+
+    ok: bool
+    tool: str
+    data: Any = None
+    error: str = ""
+    audited: bool = False
+    duration_ms: int = 0
+
+
+def _safe_arg(name: str, value: Any) -> Any:
+    """Hodnota argumentu pro audit; citlivé názvy se maskují úplně."""
+    low = name.lower()
+    if any(mark in low for mark in SENSITIVE_ARG_MARKS):
+        return "***"
+    text = value if isinstance(value, (str, int, float, bool, type(None))) else str(value)
+    if isinstance(text, str) and len(text) > 200:
+        text = text[:200] + "…"
+    return text
+
+
+def _args_summary(bound: inspect.BoundArguments) -> str:
+    try:
+        payload = {k: _safe_arg(k, v) for k, v in bound.arguments.items()}
+        return json.dumps(payload, ensure_ascii=False, default=str)[:_ARGS_SUMMARY_LIMIT]
+    except Exception:  # noqa: BLE001 - audit nesmí shodit volání
+        return "<nelze serializovat>"
+
+
+def _db_path():
+    """Cesta k databázi řídicí vrstvy (respektuje MANAGER_DB_PATH)."""
+    from manager.backup import manager_db_path
+
+    return manager_db_path()
+
+
+def _audit_call(tool: str, summary: str, ok: bool, error: str) -> bool:
+    """Zapíše volání nástroje do change_log; best-effort, nikdy nevyhodí výjimku."""
+    try:
+        import sqlite3
+
+        from manager import audit, db
+
+        path = _db_path()
+        if not path.is_file():
+            return False
+        conn = db.connect(path)
+        try:
+            conn.execute("SELECT 1 FROM change_log LIMIT 1")
+        except sqlite3.Error:
+            conn.close()
+            return False
+        try:
+            audit.log_change(
+                conn,
+                actor="mcp_server",
+                entity_type="mcp_tool",
+                entity_id=0,
+                field="call",
+                new_value=tool,
+                reason=(f"ok; {summary}" if ok else f"chyba: {error}; {summary}"),
+            )
+        finally:
+            conn.close()
+        return True
+    except Exception:  # noqa: BLE001 - audit nesmí shodit volání nástroje
+        logger.exception("MCP server: volání %s se nepodařilo auditovat", tool)
+        return False
+
+
+def mcp_tool(name: str) -> Callable:
+    """Dekorátor: audituje volání, chytá výjimky a vrací MCPToolResult."""
+
+    def decorator(fn: Callable) -> Callable:
+        signature = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> MCPToolResult:
+            start = time.monotonic()
+            bound = signature.bind(*args, **kwargs)
+            bound.apply_defaults()
+            summary = _args_summary(bound)
+            ok, data, error = True, None, ""
+            try:
+                data = fn(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001 - nástroj nikdy nepropadne výjimkou
+                ok = False
+                error = f"{type(exc).__name__}: {exc}"
+                logger.exception("MCP nástroj %s selhal", name)
+            audited = _audit_call(name, summary, ok, error)
+            return MCPToolResult(
+                ok=ok,
+                tool=name,
+                data=data,
+                error=error,
+                audited=audited,
+                duration_ms=int((time.monotonic() - start) * 1000),
+            )
+
+        return wrapper
+
+    return decorator
+
+
+# ---------------------------------------------------------------------------
+# Řídicí vrstva (manager/)
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_overview")
+def manager_overview(category: str = "", status: str = "", period: str = "") -> dict:
+    """Přehled produktů řídicí vrstvy s filtry kategorie/stav/období."""
+    from manager import queries
+
+    return queries.overview(category=category, status=status, period=period)
+
+
+@mcp_tool("manager_opportunity_queue")
+def manager_opportunity_queue() -> dict:
+    """Fronta příležitostí seřazená podle skóre."""
+    from manager import queries
+
+    return queries.opportunity_queue()
+
+
+@mcp_tool("manager_pending_approvals")
+def manager_pending_approvals() -> dict:
+    """Seznam čekajících schválení bran (výroba/publikace/cena/mazání)."""
+    from manager import queries
+
+    return queries.pending_approvals()
+
+
+@mcp_tool("manager_analytics_dashboard")
+def manager_analytics_dashboard(period_start: str = "", period_end: str = "") -> dict:
+    """KPI dashboard a diagnostická hypotézy za období."""
+    from manager import queries
+
+    return queries.analytics_dashboard(period_start=period_start, period_end=period_end)
+
+
+@mcp_tool("manager_weekly_report")
+def manager_weekly_report(period_start: str, period_end: str) -> str:
+    """Týdenní report generovaný z databáze (markdown)."""
+    from manager import analytics, db
+
+    conn = db.connect(_db_path())
+    try:
+        return analytics.weekly_report(conn, period_start, period_end)
+    finally:
+        conn.close()
+
+
+@mcp_tool("manager_monitoring")
+def manager_monitoring() -> dict:
+    """Provozní monitoring: databáze, úlohy, zálohy, disk, klíče/tokenu (ano/ne)."""
+    from manager import monitoring
+
+    return monitoring.run_monitoring()
+
+
+@mcp_tool("manager_backup_database")
+def manager_backup_database() -> dict:
+    """Vytvoří lokální zálohu databáze řídicí vrstvy a vrátí její cestu."""
+    from manager import backup
+
+    target = backup.backup_database()
+    return {"backup_path": str(target)}
+
+
+@mcp_tool("manager_seasonal_calendar")
+def manager_seasonal_calendar(country: str, year: int) -> dict:
+    """Sezónní kalendář země se zpětnými termíny výroby a publikace."""
+    from manager import db, planning
+
+    conn = db.connect(_db_path())
+    try:
+        events = planning.seasonal_calendar(conn, country=country, year=year)
+    finally:
+        conn.close()
+    return {"country": country, "year": year, "events": events}
+
+
+@mcp_tool("manager_publication_blockers")
+def manager_publication_blockers(listing_id: int) -> dict:
+    """Vrátí blokery publikace listingu (licence, schválení, neověřená vazba)."""
+    from manager import db, publication
+
+    conn = db.connect(_db_path())
+    try:
+        blockers = publication.publication_blockers(conn, listing_id)
+    finally:
+        conn.close()
+    return {"listing_id": listing_id, "blockers": blockers}
+
+
+@mcp_tool("manager_list_experiments")
+def manager_list_experiments(status: Optional[str] = None) -> dict:
+    """Seznam experimentů (volitelně filtrovaný podle stavu)."""
+    from manager import db, planning
+
+    conn = db.connect(_db_path())
+    try:
+        experiments = planning.list_experiments(status=status)
+    finally:
+        conn.close()
+    return {"experiments": experiments}
+
+
+@mcp_tool("manager_price_recommendation")
+def manager_price_recommendation(country: str, currency: str = "EUR",
+                                 costs: float = 0.0,
+                                 target_margin_percent: float = 30.0,
+                                 niche_id: Optional[int] = None,
+                                 fx_rates: Optional[dict] = None) -> dict:
+    """Tržní a interní doporučená cena odděleně (nad potvrzenými sazbami)."""
+    from manager import db, pricing
+
+    conn = db.connect(_db_path())
+    try:
+        return pricing.price_recommendation(
+            conn, country=country, currency=currency, costs=costs,
+            target_margin_percent=target_margin_percent,
+            niche_id=niche_id, fx_rates=fx_rates)
+    finally:
+        conn.close()
+
+
+@mcp_tool("manager_costs")
+def manager_costs(product_id: Optional[int] = None) -> dict:
+    """Evidence nákladů produktu (licence, assety, software, reklama)."""
+    from manager import db, pricing
+
+    conn = db.connect(_db_path())
+    try:
+        rows = pricing.list_costs(conn, product_id=product_id)
+        totals = pricing.total_costs(conn, product_id=product_id)
+    finally:
+        conn.close()
+    return {"costs": rows, "totals": totals}
+
+
+@mcp_tool("manager_keywords")
+def manager_keywords(niche_id: Optional[int] = None) -> dict:
+    """Evidence klíčových slov (volitelně jen dané nikhily)."""
+    from manager import db, opportunities
+
+    conn = db.connect(_db_path())
+    try:
+        rows = opportunities.list_keywords(conn, niche_id=niche_id)
+    finally:
+        conn.close()
+    return {"keywords": rows}
+
+
+@mcp_tool("manager_license_status")
+def manager_license_status(product_id: int) -> dict:
+    """Stav licenční evidence produktu (blokery publikace z licencí)."""
+    from manager import db, publication
+
+    conn = db.connect(_db_path())
+    try:
+        status = publication.license_evidence_status(conn, product_id)
+    finally:
+        conn.close()
+    return status
+
+
+# ---------------------------------------------------------------------------
+# GUI vrstva: produkty, mockupy, diagnostika, výzkumy, úlohy
+# ---------------------------------------------------------------------------
+
+@mcp_tool("mockup_templates")
+def mockup_templates() -> List[dict]:
+    """Seznam šablon mockupů s konfigurací a stavem."""
+    from gui import mockups
+
+    return mockups.list_templates()
+
+@mcp_tool("products_list")
+def products_list(query: str = "", status: str = "") -> List[dict]:
+    """Seznam produktů skladu (Singles/Bundles) s filtry."""
+    from gui import products
+
+    return products.list_products(query=query, status=status)
+
+
+@mcp_tool("product_detail")
+def product_detail(kind: str, folder: str) -> dict:
+    """Detail produktu skladu podle typu (single/bundle) a názvu složky."""
+    from gui import products
+
+    return products.get_product(kind, folder)
+
+
+@mcp_tool("gui_diagnostics")
+def gui_diagnostics() -> List[dict]:
+    """Diagnostika GUI: klíče, token, konfigurace (bez volání živých API)."""
+    from gui import diagnostics
+
+    return diagnostics.run_checks()
+
+
+@mcp_tool("etsy_status")
+def etsy_status() -> dict:
+    """Stav připojení k Etsy podle lokálních souborů (bez volání API)."""
+    from gui import core, tasks
+
+    return {"token": core.token_status(), "data_available": tasks.etsy_data_available()}
+
+
+@mcp_tool("research_list")
+def research_list(limit: int = 8) -> List[dict]:
+    """Seznam uložených výzkumů trhu (nejnovější první)."""
+    from gui import tasks
+
+    return tasks.list_researches(limit=limit)
+
+
+@mcp_tool("research_detail")
+def research_detail(research_id: str) -> Optional[dict]:
+    """Detail jednoho uloženého výzkumu podle id."""
+    from gui import tasks
+
+    return tasks.get_research(research_id)
+
+
+@mcp_tool("research_settings")
+def research_settings() -> dict:
+    """Nastavení průzkumu trhu z config.json (výchozí cena, rozsah, kurzy)."""
+    from gui import tasks
+
+    return tasks.research_settings()
+
+
+@mcp_tool("generation_estimate")
+def generation_estimate(image_count: int = 5, with_research: bool = True) -> dict:
+    """Odhad času a nároků generování produktu."""
+    from gui import tasks
+
+    return tasks.generation_estimate(image_count=image_count, with_research=with_research)
+
+
+@mcp_tool("jobs_status")
+def jobs_status(limit: int = 20) -> List[dict]:
+    """Seznam úloh (stav, průběh, chyby) z fronty úloh GUI."""
+    from src.jobs import get_manager
+
+    return get_manager().list(limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Etsy API v3 — jen čtení; živé volání, v testech se mockuje
+# ---------------------------------------------------------------------------
+
+@mcp_tool("etsy_shop_info")
+def etsy_shop_info() -> dict:
+    """Informace o obchodě z Etsy API v3 (živé volání)."""
+    from automation.etsy_api import EtsyClient
+
+    client = EtsyClient.from_env()
+    return dict(client.get_shop_info() or {})
+
+
+@mcp_tool("etsy_listing")
+def etsy_listing(listing_id: int) -> dict:
+    """Detail jednoho listingu z Etsy API v3 (živé volání)."""
+    from automation.etsy_api import EtsyClient
+
+    client = EtsyClient.from_env()
+    return dict(client.get_listing(str(listing_id)) or {})
+
+
+@mcp_tool("etsy_shop_listings")
+def etsy_shop_listings(state: str = "active", limit: int = 50, offset: int = 0) -> dict:
+    """Seznam listingů obchodu z Etsy API v3 (živé volání)."""
+    from automation.etsy_api import EtsyClient
+
+    limit = max(1, min(int(limit), 100))
+    offset = max(0, int(offset))
+    client = EtsyClient.from_env()
+    listings = client.get_shop_listings(state=state, limit=limit, offset=offset) or []
+    return {"state": state, "count": len(listings), "listings": listings}
+
+
+TOOLS: Dict[str, Callable] = {
+    "manager_overview": manager_overview,
+    "manager_opportunity_queue": manager_opportunity_queue,
+    "manager_pending_approvals": manager_pending_approvals,
+    "manager_analytics_dashboard": manager_analytics_dashboard,
+    "manager_weekly_report": manager_weekly_report,
+    "manager_monitoring": manager_monitoring,
+    "manager_backup_database": manager_backup_database,
+    "manager_seasonal_calendar": manager_seasonal_calendar,
+    "manager_publication_blockers": manager_publication_blockers,
+    "manager_list_experiments": manager_list_experiments,
+    "manager_price_recommendation": manager_price_recommendation,
+    "manager_costs": manager_costs,
+    "manager_keywords": manager_keywords,
+    "manager_license_status": manager_license_status,
+    "mockup_templates": mockup_templates,
+    "products_list": products_list,
+    "product_detail": product_detail,
+    "gui_diagnostics": gui_diagnostics,
+    "etsy_status": etsy_status,
+    "research_list": research_list,
+    "research_detail": research_detail,
+    "research_settings": research_settings,
+    "generation_estimate": generation_estimate,
+    "jobs_status": jobs_status,
+    "etsy_shop_info": etsy_shop_info,
+    "etsy_listing": etsy_listing,
+    "etsy_shop_listings": etsy_shop_listings,
+}
+
+
+def call_tool(name: str, arguments: Optional[dict] = None) -> MCPToolResult:
+    """Zavolá registrovaný nástroj podle jména; neznámé jméno = chyba, ne výjimka."""
+    fn = TOOLS.get(name)
+    if fn is None:
+        return MCPToolResult(ok=False, tool=name,
+                             error=f"Neznámý nástroj: {name}")
+    try:
+        return fn(**(arguments or {}))
+    except TypeError as exc:
+        return MCPToolResult(ok=False, tool=name,
+                             error=f"{type(exc).__name__}: {exc}")

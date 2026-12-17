@@ -42,8 +42,9 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 - [x] **GUI-16: Nálezy uživatelského testu GUI 13. 12. 2026** #nová-chyba - opraveno lokálně (bez pushe): nesrovnalost draftu (sync report remote_only/fetch_errors, ochrana proti duplicitnímu nahrání přes metadata+registr, atomický zápis vazby, import nemaže etsy_listing_id), /jobs prázdný stav a skloňování, barva odkazů, /migrate prázdný stav, úplné maskování tajemství v Nastavení, jedna aktivní položka navigace, vysvětlení ukázkové grafiky mockupů + štítek panoramatického rámu, validace download odkazu bundlů v /health, srozumitelné texty /uploader (vestavěné selektory, prázdné CSV), diagnostika klíčů (reload .env, Pollinations ping s klíčem, rozlišení 401/403/429), prázdné stavy /manager* a komunikace expirace tokenu. Testy `tests/test_gui_user_test_fixes.py`. Zbývá na majitele: obnova vazby Melníka z registru/logu, import na /manager, download odkazy bundlů 03-B/05-B, klíče/rotace (bod 15), selektory (bod 61), push po schválení.
 
 ### AI integrace (Hybridní MCP + OpenAPI server)
-- [ ] **MCP-1: Servisní vrstva a bezpečnostní základ (`mcp_server/service_layer.py`)** #nová-chyba
+- [x] **MCP-1: Servisní vrstva a bezpečnostní základ (`mcp_server/service_layer.py`)** #nová-chyba
   - Zapouzdřit skutečné funkce modulů `manager/` (`db`, `queries`, `pricing`, `analytics`, `opportunities`, `planning`, `publication`, `audit`, `backup`), `gui/` (`products`, `mockups`, `diagnostics`, `tasks`), `automation/` (`etsy_api`, `market_research`, `super_robot`) a `src/` (`jobs`) do typovaných Pydantic funkcí. Přidat `MCP_SERVER_HOST`, `MCP_SERVER_PORT=8765`, `MCP_API_TOKEN`, `MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true` do `.env.example`, načítat přes `core.reload_env()`, logovat přes `src/logger.py` a auditovat volání v `manager/audit.py`.
+  - Doplněno (17. 12. 2026): `mcp_server/service_layer.py` — 26 typovaných nástrojů nad manager/ (overview, fronta příležitostí, schválení, KPI, týdenní report, monitoring, záloha DB, sezónní kalendář, blokery publikace, licence, experimenty, cena, náklady, klíčová slova), gui/ (produkty, detail produktu, šablony mockupů, diagnostika, výzkumy, nastavení výzkumu, odhad generování), `src/jobs` (stav úloh) a Etsy API v3 jen čtení (`etsy_shop_info`, `etsy_listing`, `etsy_shop_listings`). Jednotná obálka `MCPToolResult` (pydantic), každé volání se audituje do `change_log` (actor `mcp_server`, citlivé argumenty maskované) a loguje přes `src/logger.py`. `.env.example` doplněn o `MCP_SERVER_HOST/PORT`, `MCP_API_TOKEN`, `MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true` (načtení přes `core.reload_env()`, výchozí bezpečné). Offline testy `tests/test_mcp_service_layer.py` (9) — 378 passed, ruff čistý. Živé/generativní nástroje (Groq, Pollinations, super_robot, zápisy do Etsy) přijdou v MCP-4/5 dle plánu.
 - [ ] **MCP-2: Hybridní server na portu 8765 (FastMCP Streamable HTTP + FastAPI OpenAPI)** #nová-chyba
   - Doplnit `fastmcp` (nebo oficiální `mcp` SDK) do `requirements.txt`. Vytvořit `mcp_server/server.py` na samostatném portu `8765` (odděleně od lokálního GUI `8080`): vystavit `/mcp` (Streamable HTTP, `stateless_http=True`), `/health`, paralelní REST endpointy `/api/v1/*` s `/openapi.json` a volitelný `stdio` vstup (`python -m mcp_server`) pro lokální CLI klienty. Zabezpečit Bearer tokenem, přidat paralelní start do `start.sh` a dohled `/health` do `gui/watchdog.py`. Offline testy v `tests/test_mcp_server.py`.
 - [ ] **MCP-3: Čtecí nástroje, `search`/`fetch` a MCP Resources** #nová-chyba
@@ -75,10 +76,10 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 
 - P0 (Kritické): 2
 - P1 (Důležité): 1
-- P2 (GUI a AI/MCP): 10
+- P2 (GUI a AI/MCP): 9
 - P3 (Nízké): 2
 - P4 (Dlouhodobé): 2
-- **Celkem otevřeno: 17**
+- **Celkem otevřeno: 16**
 
 ---
 
