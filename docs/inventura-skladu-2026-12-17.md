@@ -33,6 +33,8 @@ K 14. 12. se uvádělo, že listing_id v metadatech tvoří podezřele sekvenčn
 
 Anomalie byla zjevně pozůstatek starších testovacích dat; teď hrozí spíš opak — 3 produkty bez ID. Ověření ID proti živému Etsyu zůstává na majiteli (bez souhlasu se živými akcemi se nedotýkám).
 
+**Aktualizace 17. 12. 2026 (rozhodnutí majitele):** Majitel potvrdil, že na Etsyu nemá žádné drafty, takže obě ID (`4623569757`, `4623602219`) byla zrušena a vazby (`etsy_listing_id`, `link_source`, `link_verified_at`) v tabulce `listings` nastaveny na `NULL` (záloha: `data/backups/manager_backup_2026-12-17_idfix.db`). Lokální produkty mají tedy **0 vazeb na Etsy** (tři externí aktivní listiny `EXT-*` zůstaly beze změny).
+
 ## 4. sku_registry vs. sklad — nesrovnalosti
 
 Registr přidělil **9 SKU** (den 261122: 2× S; den 261123: 2× S + 5× B), ve skladu jsou jen **5 složky** (1× S + 4× B):
