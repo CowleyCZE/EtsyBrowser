@@ -121,3 +121,72 @@ def test_watchdog_mcp_health_offline(monkeypatch):
     status = watchdog.mcp_health_status(fetch=broken)
     assert status["ok"] is False
     assert "OSError" in status["detail"] or "spadlo" in status["detail"]
+
+
+# --- MCP-3: search/fetch a resources --------------------------------------
+
+def test_search_najde_nastroj_podle_jmena(app_client):
+    response = app_client.post("/api/v1/search",
+                               json={"arguments": {"query": "overview"}})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True
+    hits = data["data"]
+    assert hits
+    assert all(set(h) == {"type", "id", "title", "snippet"} for h in hits)
+    assert any(h["type"] == "tool" and h["id"] == "tool:manager_overview"
+               for h in hits)
+
+
+def test_search_prazdny_dotaz_vraci_prazdno(app_client):
+    response = app_client.post("/api/v1/search", json={"arguments": {"query": "  "}})
+    assert response.status_code == 200
+    assert response.json()["data"] == []
+
+
+def test_fetch_pravidla_vrati_text_bez_tajemstvi(app_client):
+    response = app_client.post(
+        "/api/v1/fetch_resource",
+        json={"arguments": {"uri": "etsybrowser://rules/pravidla"}})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True
+    content = data["data"]["content"]
+    assert "SKU" in content
+    assert "api_key" not in content.lower()
+    assert "ETSY_PASSWORD" not in content
+
+
+def test_fetch_nezname_uri_odmitne(app_client):
+    response = app_client.post(
+        "/api/v1/fetch_resource",
+        json={"arguments": {"uri": "etsybrowser://neexistuje"}})
+    assert response.status_code == 200
+    assert response.json()["ok"] is False
+
+
+def test_fetch_katalog_nastroju(app_client):
+    response = app_client.post(
+        "/api/v1/fetch_resource",
+        json={"arguments": {"uri": "etsybrowser://tools/catalog"}})
+    assert response.status_code == 200
+    content = response.json()["data"]["content"]
+    names = {entry["name"] for entry in content}
+    assert {"search", "fetch_resource", "manager_overview"}.issubset(names)
+
+
+def test_mcp_resources_jsou_registrovane():
+    """MCP Resources pravidel, katalogu, úloh a analytiky existují (MCP-3)."""
+    import asyncio
+
+    mcp = mcp_server_mod.build_mcp()
+    for uri in ("etsybrowser://rules/pravidla",
+                "etsybrowser://products/catalog",
+                "etsybrowser://jobs/history",
+                "etsybrowser://analytics/overview"):
+        resource = asyncio.run(mcp.get_resource(uri))
+        assert resource is not None, uri
+    search_tool = asyncio.run(mcp.get_tool("search"))
+    fetch_tool = asyncio.run(mcp.get_tool("fetch_resource"))
+    assert search_tool.annotations.read_only_hint is True
+    assert fetch_tool.annotations.read_only_hint is True

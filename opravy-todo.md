@@ -48,8 +48,9 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 - [x] **MCP-2: Hybridní server na portu 8765 (FastMCP Streamable HTTP + FastAPI OpenAPI)** #nová-chyba
   - Doplnit `fastmcp` (nebo oficiální `mcp` SDK) do `requirements.txt`. Vytvořit `mcp_server/server.py` na samostatném portu `8765` (odděleně od lokálního GUI `8080`): vystavit `/mcp` (Streamable HTTP, `stateless_http=True`), `/health`, paralelní REST endpointy `/api/v1/*` s `/openapi.json` a volitelný `stdio` vstup (`python -m mcp_server`) pro lokální CLI klienty. Zabezpečit Bearer tokenem, přidat paralelní start do `start.sh` a dohled `/health` do `gui/watchdog.py`. Offline testy v `tests/test_mcp_server.py`.
   - Doplněno (17. 12. 2026): `mcp_server/server.py` — FastMCP 4.2.10 (přidán do `requirements.txt`), `/mcp` Streamable HTTP stateless s nástroji servisní vrstvy (anotace `readOnlyHint`, zápisy označeny), FastAPI REST `/api/v1/{tool}` + `/openapi.json` + `/health` (bez token), Bearer middleware pro `/mcp` i `/api/v1` z `MCP_API_TOKEN` (prázdný token = jen lokálně, varování v logu). `python -m mcp_server` spustí stdio, `python -m mcp_server.server` HTTP. `start.sh` startuje server paralelně s GUI (log `logs/mcp_server.log`, vypnutí `MCP_AUTOSTART=0`), `gui/watchdog.py` dohledává `/health` opt-in přes `config.json` (`mcp_health: true`, port `MCP_SERVER_PORT`). README doplněn o sekci serveru. Offline testy `tests/test_mcp_server.py` (9): health bez token, 401 bez Bearer, volání nástroje s argumenty, 404 neznámý nástroj, openapi, MCP endpoint, bez-token mód, bez tajemství, watchdog dohled. 378+9 testů, ruff čistý.
-- [ ] **MCP-3: Čtecí nástroje, `search`/`fetch` a MCP Resources** #nová-chyba
+- [x] **MCP-3: Čtecí nástroje, `search`/`fetch` a MCP Resources** #nová-chyba
   - Vystavit čtecí nástroje s anotací `ToolAnnotations(readOnlyHint=True)`: povinné `search` a `fetch` (kompatibilita s ChatGPT Deep Research), průzkum trhu, příležitosti, analytika, monitoring, stav úloh, diagnostika a katalog produktů. Přidat MCP Resources (`etsybrowser://rules/pravidla`, katalog produktů, historie úloh, přehled analytiky). Výstupy jako čistý JSON bez tajemství.
+  - Doplněno (17. 12. 2026): všechny nástroje servisní vrstvy se registrují s anotací `readOnlyHint` (jen `manager_backup_database` má False). Nové nástroje `search` (prohledá katalog produktů, výzkumy a katalog nástrojů; vrací `{type, id, title, snippet}`) a `fetch_resource` (načte produkt, výzkum, `etsybrowser://rules/pravidla` nebo `etsybrowser://tools/catalog`; neznámé URI odmítne, bez tajemství). MCP Resources: `etsybrowser://rules/pravidla` (text/markdown), `etsybrowser://products/catalog`, `etsybrowser://jobs/history`, `etsybrowser://analytics/overview` (JSON). Testy v `tests/test_mcp_server.py` (15): search podle jména, prázdný dotaz, pravidla bez tajemství, neznámé URI, katalog nástrojů, registrace resources a anotací. 393 testů, ruff čistý.
 - [ ] **MCP-4: Výrobní a přípravné nástroje (SEO, obrázky, mockupy, import, kalkulace)** #nová-chyba
   - Vystavit nad `service_layer.py` generování SEO (Groq), obrázků (Pollinations), renderování/ukládání mockupů (`gui/mockups.py`), import do `manager/` (`manager/importer.py`), zálohy a cenovou kalkulaci (`manager/pricing.py` nad potvrzenými sazbami). Dlouhé operace spouštět jako asynchronní úlohy přes `src/jobs.py` s vracením `job_id`.
 - [ ] **MCP-5: Zápisové/publikační nástroje a vynucení schvalovacích bran** #nová-chyba
@@ -77,10 +78,10 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 
 - P0 (Kritické): 2
 - P1 (Důležité): 1
-- P2 (GUI a AI/MCP): 8
+- P2 (GUI a AI/MCP): 7
 - P3 (Nízké): 2
 - P4 (Dlouhodobé): 2
-- **Celkem otevřeno: 15**
+- **Celkem otevřeno: 14**
 
 ---
 

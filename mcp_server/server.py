@@ -26,7 +26,7 @@ WRITE_TOOLS = frozenset({"manager_backup_database"})
 
 
 def build_mcp(settings: MCPSettings | None = None):
-    """Postaví FastMCP instanci s registrovanými nástroji servisní vrstvy."""
+    """Postaví FastMCP instanci s nástroji a resources (MCP-2 a MCP-3)."""
     from fastmcp import FastMCP
 
     mcp = FastMCP(
@@ -34,7 +34,8 @@ def build_mcp(settings: MCPSettings | None = None):
         instructions=(
             "EtsyBrowser — řídicí vrstva pro výrobu a prodej digitálních produktů "
             "na Etsy. Čtecí nástroje jsou jen pro čtení; publikace, změny cen a "
-            "mazání vyžadují schválení majitele (schvalovací brány manager/)."
+            "mazání vyžadují schválení majitele (schvalovací brány manager/). "
+            "Nástroje `search` a `fetch_resource` slouží k průzkumu dostupných dat."
         ),
     )
     for name, fn in service_layer.TOOLS.items():
@@ -43,7 +44,44 @@ def build_mcp(settings: MCPSettings | None = None):
             name=name,
             annotations={"readOnlyHint": name not in WRITE_TOOLS},
         )
+
+    _register_resources(mcp)
     return mcp
+
+
+def _register_resources(mcp) -> None:
+    """MCP Resources: pravidla, katalog produktů, historie úloh, přehled analytiky."""
+    from pathlib import Path
+
+    @mcp.resource("etsybrowser://rules/pravidla",
+                  name="Pravidla organizace dat",
+                  description="Závazný protokol pojmenování SKU a struktury produktových složek.",
+                  mime_type="text/markdown")
+    def rules() -> str:
+        path = Path(__file__).resolve().parent.parent / "pravidla.md"
+        return path.read_text(encoding="utf-8-sig") if path.is_file() else ""
+
+    @mcp.resource("etsybrowser://products/catalog",
+                  name="Katalog produktů",
+                  description="Seznam produktů skladu (Singles/Bundles) jako JSON.",
+                  mime_type="application/json")
+    def catalog() -> list:
+        return service_layer.products_list()
+
+    @mcp.resource("etsybrowser://jobs/history",
+                  name="Historie úloh",
+                  description="Stav a historie úloh GUI jako JSON.",
+                  mime_type="application/json")
+    def jobs_history() -> list:
+        return service_layer.jobs_status(limit=50)
+
+    @mcp.resource("etsybrowser://analytics/overview",
+                  name="Přehled řídicí vrstvy",
+                  description="Přehled produktů a počtů řídicí vrstvy jako JSON.",
+                  mime_type="application/json")
+    def analytics_overview() -> dict:
+        result = service_layer.manager_overview()
+        return result.data if isinstance(result.data, dict) else {}
 
 
 class ToolCallBody(BaseModel):

@@ -411,6 +411,105 @@ def jobs_status(limit: int = 20) -> List[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Vyhledávání a načítání zdrojů (MCP-3, kompatibilita s ChatGPT Deep Research)
+# ---------------------------------------------------------------------------
+
+@mcp_tool("search")
+def search(query: str, limit: int = 10) -> List[dict]:
+    """Prohledá katalog produktů, výzkumy a dostupné nástroje podle dotazu.
+
+    Vrací záznamy {"type", "id", "title", "snippet"}; `id` lze předat
+    nástroji :func:`fetch_resource`. Žádná tajemství ani obsah souborů.
+    """
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    limit = max(1, min(int(limit), 50))
+    results: List[dict] = []
+
+    def matches(text: Any) -> bool:
+        return bool(text) and q in str(text).lower()
+
+    # Produkty skladu (Singles/Bundles)
+    try:
+        from gui import products as gui_products
+
+        for product in gui_products.list_products():
+            if matches(product.get("sku")) or matches(product.get("title")) \
+                    or matches(product.get("folder")):
+                results.append({
+                    "type": "product",
+                    "id": f"etsybrowser://product/{product.get('kind', '')}/{product.get('folder', '')}",
+                    "title": product.get("title") or product.get("folder"),
+                    "snippet": f"SKU {product.get('sku')}, stav {product.get('status', '?')}",
+                })
+    except Exception:  # noqa: BLE001 - hledání nesmí spadnout na chybějícím skladu
+        logger.exception("MCP search: katalog produktů nelze přečíst")
+
+    # Uložené výzkumy
+    try:
+        from gui import tasks
+
+        for research in tasks.list_researches(limit=100):
+            if matches(research.get("id")) or matches(research.get("theme")) \
+                    or matches(research.get("title")):
+                results.append({
+                    "type": "research",
+                    "id": f"etsybrowser://research/{research.get('id', '')}",
+                    "title": research.get("theme") or research.get("id"),
+                    "snippet": f"Výzkum z {research.get('date', '?')}",
+                })
+    except Exception:  # noqa: BLE001
+        logger.exception("MCP search: výzkumy nelze přečíst")
+
+    # Dostupné nástroje (podle jména a popisu)
+    for name, fn in TOOLS.items():
+        if matches(name) or matches((fn.__doc__ or "").splitlines()[0]
+                                    if fn.__doc__ else ""):
+            results.append({
+                "type": "tool",
+                "id": f"tool:{name}",
+                "title": name,
+                "snippet": (fn.__doc__ or "").strip().splitlines()[0]
+                if fn.__doc__ else "",
+            })
+
+    return results[:limit]
+
+
+@mcp_tool("fetch_resource")
+def fetch_resource(uri: str) -> dict:
+    """Načte zdroj podle `id` z nástroje `search` (URI etsybrowser://…).
+
+    Podporuje produkty, výzkumy, dokument pravidel a přehled nástrojů.
+    Vrací {"uri", "type", "content"}; pravidla jen jako text bez tajemství.
+    """
+    from pathlib import Path
+
+    clean = (uri or "").strip()
+    if clean.startswith("etsybrowser://product/"):
+        rest = clean[len("etsybrowser://product/"):]
+        kind, _, folder = rest.partition("/")
+        return {"uri": clean, "type": "product",
+                "content": product_detail(kind, folder)}
+    if clean.startswith("etsybrowser://research/"):
+        research_id = clean[len("etsybrowser://research/"):]
+        return {"uri": clean, "type": "research",
+                "content": research_detail(research_id)}
+    if clean == "etsybrowser://rules/pravidla":
+        path = Path(__file__).resolve().parent.parent / "pravidla.md"
+        text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
+        return {"uri": clean, "type": "rules", "content": text}
+    if clean == "etsybrowser://tools/catalog":
+        return {"uri": clean, "type": "tools",
+                "content": [{"name": name,
+                             "description": (fn.__doc__ or "").strip().splitlines()[0]
+                             if fn.__doc__ else ""}
+                            for name, fn in TOOLS.items()]}
+    raise ValueError(f"Neznámé URI zdroje: {uri}")
+
+
+# ---------------------------------------------------------------------------
 # Etsy API v3 — jen čtení; živé volání, v testech se mockuje
 # ---------------------------------------------------------------------------
 
@@ -472,6 +571,8 @@ TOOLS: Dict[str, Callable] = {
     "etsy_shop_info": etsy_shop_info,
     "etsy_listing": etsy_listing,
     "etsy_shop_listings": etsy_shop_listings,
+    "search": search,
+    "fetch_resource": fetch_resource,
 }
 
 
