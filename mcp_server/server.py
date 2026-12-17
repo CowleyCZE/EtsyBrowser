@@ -21,8 +21,19 @@ from pydantic import BaseModel
 from mcp_server import service_layer
 from mcp_server.service_layer import MCPSettings, load_settings
 
-# Nástroje, které něco zapisují na disk (lokální záloha) — nejsou read-only.
-WRITE_TOOLS = frozenset({"manager_backup_database"})
+# Nástroje, které něco zapisují (lokální soubory, zálohy, fronta úloh) —
+# nejsou read-only; obchodní akce na Etsy (publikace, cena, mazání)
+# přijdou v MCP-5 se schvalovacími branami.
+WRITE_TOOLS = frozenset({
+    "manager_backup_database",
+    "manager_cloud_backup",
+    "manager_import_products",
+    "manager_import_product_files",
+    "manager_import_research_runs",
+    "mockup_save_to_product",
+    "start_seo_generation",
+    "start_image_generation",
+})
 
 
 def build_mcp(settings: MCPSettings | None = None):

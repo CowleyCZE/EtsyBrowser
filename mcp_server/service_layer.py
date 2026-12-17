@@ -510,6 +510,169 @@ def fetch_resource(uri: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Výrobní a přípravné nástroje (MCP-4): import, kalkulace, zálohy, generování
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_import_products")
+def manager_import_products(warehouse_root: str) -> dict:
+    """Import produktových složek a listing_data.json do databáze (idempotentní)."""
+    from manager import db, importer
+
+    conn = db.connect(_db_path())
+    try:
+        return importer.import_products(conn, warehouse_root)
+    finally:
+        conn.close()
+
+
+@mcp_tool("manager_import_product_files")
+def manager_import_product_files(warehouse_root: str) -> dict:
+    """Import souborů produktů do Product_Files skenem složek (idempotentní)."""
+    from manager import db, importer
+
+    conn = db.connect(_db_path())
+    try:
+        return importer.import_product_files(conn, warehouse_root)
+    finally:
+        conn.close()
+
+
+@mcp_tool("manager_import_research_runs")
+def manager_import_research_runs(directory: str) -> dict:
+    """Import uložených výzkumů do Research_Runs (idempotentní)."""
+    from manager import db, importer
+
+    conn = db.connect(_db_path())
+    try:
+        return importer.import_research_runs(conn, directory)
+    finally:
+        conn.close()
+
+
+@mcp_tool("manager_price_calculate")
+def manager_price_calculate(price: float, country: str = "CZ",
+                            currency: str = "EUR", shipping: float = 0.0,
+                            discount_percent: float = 0.0, costs: float = 0.0,
+                            fx_rates: Optional[dict] = None) -> dict:
+    """Poplatky a čistý příspěvek nad potvrzenými sazbami (bez nich odmítne)."""
+    from manager import db, pricing
+
+    conn = db.connect(_db_path())
+    try:
+        return pricing.calculate(conn, price=price, country=country,
+                                 currency=currency, shipping=shipping,
+                                 discount_percent=discount_percent,
+                                 costs=costs, fx_rates=fx_rates)
+    finally:
+        conn.close()
+
+
+@mcp_tool("manager_cloud_backup")
+def manager_cloud_backup(export_dir: str = "data/cloud-export") -> dict:
+    """Vytvoří ověřitelný ZIP balíček zálohy (DB + sklad) do exportní složky."""
+    from manager import cloud_backup
+
+    bundle = cloud_backup.create_export_bundle(export_dir=export_dir)
+    return {"bundle_path": str(bundle)}
+
+
+@mcp_tool("mockup_render_preview")
+def mockup_render_preview(template: str, full: bool = False) -> dict:
+    """Vykreslí náhled mockupu se zvoleným obrázkem jako base64 JPEG."""
+    import base64
+
+    from gui import mockups
+
+    data = mockups.render(template, full=full)
+    return {"template": template, "media_type": "image/jpeg",
+            "size_bytes": len(data), "data_base64": base64.b64encode(data).decode("ascii")}
+
+
+@mcp_tool("mockup_save_to_product")
+def mockup_save_to_product(kind: str, folder: str, template: str) -> dict:
+    """Uloží vykreslený mockup do 02_Marketing_Assets produktu (lokální zápis)."""
+    from gui import mockups
+
+    path = mockups.save_to_product(kind, folder, template)
+    return {"saved_path": str(path)}
+
+
+def _seo_prompt(theme: str, visual_style: str) -> str:
+    """Prompt pro SEO texty — stejná struktura jako super_robot.generate_seo_text."""
+    extra = f" (visual style: {visual_style})" if visual_style else ""
+    return (f"Write Etsy Listing Info for: {theme}{extra}\n"
+            "Output Structure:\n"
+            "TITLE: (SEO friendly, plain text, max 140 characters, no emojis)\n"
+            "DESCRIPTION: (Sales copy, plain text, 150-300 words, mention instant "
+            "digital download and the included print sizes; do NOT mention AI)\n"
+            "TAGS: (13 tags comma separated, each max 20 characters)\n")
+
+
+@mcp_tool("start_seo_generation")
+def start_seo_generation(theme: str, visual_style: str = "") -> dict:
+    """Spustí generování SEO textů (Groq) jako úlohu; vrací job_id.
+
+    Výsledek úlohy je {"title", "description", "tags"}; nic se nezapisuje
+    do skladu ani na Etsy (publikace až přes schvalovací brány, MCP-5).
+    """
+    from src import jobs
+
+    def run() -> dict:
+        from automation import super_robot as sr
+
+        client = sr.make_groq_client()
+        if client is None:
+            raise RuntimeError("Groq klíč není nastavený (GROQ_API_KEY v .env).")
+        content = sr.groq_complete(client, _seo_prompt(theme, visual_style))
+        seo = sr.parse_seo_text(content)
+        if not (seo.get("tags") or seo.get("title") or seo.get("description")):
+            raise RuntimeError("Groq nevrátil použitelné SEO texty.")
+        # JobManager ukládá jen primitivní výsledky — dict jde jako JSON string.
+        return json.dumps(seo, ensure_ascii=False)
+
+    job = jobs.get_manager().submit("MCP: generování SEO textů (Groq)", run)
+    return {"job_id": job.id}
+
+
+@mcp_tool("start_image_generation")
+def start_image_generation(prompt: str, width: int = 0, height: int = 0) -> dict:
+    """Spustí generování obrázku (Pollinations) jako úlohu; vrací job_id.
+
+    Výsledek úlohy je {"image_path": …} s cestou k vygenerovanému souboru.
+    """
+    from src import jobs
+
+    def run() -> str:
+        from automation import super_robot as sr
+
+        path = sr.generate_image(prompt, width or None, height or None)
+        # JobManager ukládá jen primitivní výsledky — dict jde jako JSON string.
+        return json.dumps({"image_path": str(path)}, ensure_ascii=False)
+
+    job = jobs.get_manager().submit("MCP: generování obrázku (Pollinations)", run)
+    return {"job_id": job.id}
+
+
+@mcp_tool("job_result")
+def job_result(job_id: str) -> dict:
+    """Stav a výsledek úlohy spuštěné přes start_* nástroje (podle job_id)."""
+    from src.jobs import get_manager
+
+    job = get_manager().get(job_id)
+    if job is None:
+        raise ValueError(f"Úloha nenalezena: {job_id}")
+    result: Any = job.result
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)  # start_* úlohy vrací dict jako JSON string
+        except ValueError:
+            pass
+    return {"job_id": job.id, "name": job.name, "status": job.status,
+            "progress": job.progress, "message": job.message,
+            "error": job.error, "result": result}
+
+
+# ---------------------------------------------------------------------------
 # Etsy API v3 — jen čtení; živé volání, v testech se mockuje
 # ---------------------------------------------------------------------------
 
@@ -573,6 +736,16 @@ TOOLS: Dict[str, Callable] = {
     "etsy_shop_listings": etsy_shop_listings,
     "search": search,
     "fetch_resource": fetch_resource,
+    "manager_import_products": manager_import_products,
+    "manager_import_product_files": manager_import_product_files,
+    "manager_import_research_runs": manager_import_research_runs,
+    "manager_price_calculate": manager_price_calculate,
+    "manager_cloud_backup": manager_cloud_backup,
+    "mockup_render_preview": mockup_render_preview,
+    "mockup_save_to_product": mockup_save_to_product,
+    "start_seo_generation": start_seo_generation,
+    "start_image_generation": start_image_generation,
+    "job_result": job_result,
 }
 
 

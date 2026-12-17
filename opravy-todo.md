@@ -51,8 +51,9 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 - [x] **MCP-3: Čtecí nástroje, `search`/`fetch` a MCP Resources** #nová-chyba
   - Vystavit čtecí nástroje s anotací `ToolAnnotations(readOnlyHint=True)`: povinné `search` a `fetch` (kompatibilita s ChatGPT Deep Research), průzkum trhu, příležitosti, analytika, monitoring, stav úloh, diagnostika a katalog produktů. Přidat MCP Resources (`etsybrowser://rules/pravidla`, katalog produktů, historie úloh, přehled analytiky). Výstupy jako čistý JSON bez tajemství.
   - Doplněno (17. 12. 2026): všechny nástroje servisní vrstvy se registrují s anotací `readOnlyHint` (jen `manager_backup_database` má False). Nové nástroje `search` (prohledá katalog produktů, výzkumy a katalog nástrojů; vrací `{type, id, title, snippet}`) a `fetch_resource` (načte produkt, výzkum, `etsybrowser://rules/pravidla` nebo `etsybrowser://tools/catalog`; neznámé URI odmítne, bez tajemství). MCP Resources: `etsybrowser://rules/pravidla` (text/markdown), `etsybrowser://products/catalog`, `etsybrowser://jobs/history`, `etsybrowser://analytics/overview` (JSON). Testy v `tests/test_mcp_server.py` (15): search podle jména, prázdný dotaz, pravidla bez tajemství, neznámé URI, katalog nástrojů, registrace resources a anotací. 393 testů, ruff čistý.
-- [ ] **MCP-4: Výrobní a přípravné nástroje (SEO, obrázky, mockupy, import, kalkulace)** #nová-chyba
+- [x] **MCP-4: Výrobní a přípravné nástroje (SEO, obrázky, mockupy, import, kalkulace)** #nová-chyba
   - Vystavit nad `service_layer.py` generování SEO (Groq), obrázků (Pollinations), renderování/ukládání mockupů (`gui/mockups.py`), import do `manager/` (`manager/importer.py`), zálohy a cenovou kalkulaci (`manager/pricing.py` nad potvrzenými sazbami). Dlouhé operace spouštět jako asynchronní úlohy přes `src/jobs.py` s vracením `job_id`.
+  - Doplněno (17. 12. 2026): nové nástroje — `manager_import_products`/`_product_files`/`_research_runs` (idempotentní importy do řídicí vrstvy), `manager_price_calculate` (nad potvrzenými sazbami, bez nich odmítne), `manager_cloud_backup` (ověřitelný ZIP export), `mockup_render_preview` (base64 JPEG) a `mockup_save_to_product` (lokální zápis do 02_Marketing_Assets), `start_seo_generation` (Groq, text bez zápisu do skladu) a `start_image_generation` (Pollinations) jako asynchronní úlohy vracící `job_id` + `job_result` (stav i výsledek; dict výsledky se přenášejí jako JSON string, protože JobManager ukládá jen primitiva). Zápisy jsou jen lokální (žádné akce na Etsy — ty přijdou v MCP-5 s branami); v `server.py` označeny `readOnlyHint=False`. Testy v `tests/test_mcp_service_layer.py` (20, vše offline s mocky Groq/Pollinations a úlohami v tmp): idempotence importu, ruční přepočet poplatků 1,85/8,15 z bodu 37, odmítnutí bez sazeb, ZIP záloha, SEO úloha s mockem i selhání bez klíče, obrázková úloha, base64 náhled, odmítnutí neplatných vstupů. 404 testů, ruff čistý.
 - [ ] **MCP-5: Zápisové/publikační nástroje a vynucení schvalovacích bran** #nová-chyba
   - Vystavit zápisy do `manager/` a Etsy API v3 (`automation/etsy_api.py`: draft, obrázky, soubory, sync) s anotací `readOnlyHint=False`, výchozím `dry_run=True` a striktním vynucením 30denních jednorázových schvalovacích bran + licenční evidence z `manager/audit.py` a `automation/etsy_api.py` (publikace, změna ceny a mazání bez schválení majitele zablokovány, napojení na schvalovací frontu). Offline testy pro brány i odmítnutí neautorizovaných zápisů.
 - [ ] **MCP-6: Vzdálený HTTPS tunel, instrukce a dokumentace napojení** #nová-chyba
@@ -78,10 +79,10 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 
 - P0 (Kritické): 2
 - P1 (Důležité): 1
-- P2 (GUI a AI/MCP): 7
+- P2 (GUI a AI/MCP): 6
 - P3 (Nízké): 2
 - P4 (Dlouhodobé): 2
-- **Celkem otevřeno: 14**
+- **Celkem otevřeno: 13**
 
 ---
 
