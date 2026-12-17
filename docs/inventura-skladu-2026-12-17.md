@@ -56,6 +56,8 @@ Není to nutně chyba — mohlo jít o rezervace čísel. Zapsáno pro úplnost;
 
 Pozor k rozporu: sklad eviduje 0 aktivních, ale sync report z 15. 12. našel na Etsy 3 aktivní listiny (1808154876, 1818651713, 1819849563), které se nepodařilo spárovat s lokálními produkty. To je reálná nesrovnalost mezi obchodem a skladem, kterou musí majitel vysvětlit (starší ruční publikace?).
 
+**Vyřízeno 17. 12. 2026 (rozhodnutí majitele: spárovat):** 3 aktivní listiny byly zapsány do databáze řídicí vrstvy jako externí produkty (`sku = EXT-<listing_id>`, `production_status = external`, bez složky ve skladu) s vazbou listingů (`state = active`, `link_source = etsy_sync`, ověřeno). Záloha databáze před změnou: `data/backups/manager_backup_2026-12-17_pary.db`. Příští synchronizace z GUI je už najde jako spárované a nesrovnalost `remote_only` zmizí. Ceny nebyly v sync reportu uvedeny — doplní se při příští synchronizaci. Majitel má tyto produkty ve skladu doplnit, pokud je chce dál spravovat z aplikace.
+
 ## 6. Co zůstává na majiteli (uzavření bodů 1/5)
 
 1. Ověřit 2 listing_id (4623569757, 4623602219) na živém Etsyu a doplnit ID 3 zbývajícím produktům (nové drafty přes schválený tok).
