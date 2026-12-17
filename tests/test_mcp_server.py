@@ -188,5 +188,5 @@ def test_mcp_resources_jsou_registrovane():
         assert resource is not None, uri
     search_tool = asyncio.run(mcp.get_tool("search"))
     fetch_tool = asyncio.run(mcp.get_tool("fetch_resource"))
-    assert search_tool.annotations.read_only_hint is True
-    assert fetch_tool.annotations.read_only_hint is True
+    assert search_tool.annotations.readOnlyHint is True
+    assert fetch_tool.annotations.readOnlyHint is True

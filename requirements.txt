@@ -15,7 +15,7 @@ groq>=0.18  # 0.4.2 padalo s httpx>=0.28: TypeError proxies
 numpy==1.26.2
 
 # Utilities
-python-dotenv==1.0.0
+python-dotenv>=1.1
 requests>=2.31
 
 # GUI (python -m gui)
@@ -25,7 +25,7 @@ jinja2>=3.1
 python-multipart>=0.0.9
 
 # MCP/OpenAPI server pro AI klienty (mcp_server/, MCP-2)
-fastmcp>=2
+fastmcp>=2.12,<3
 
 # Testy a lint (python -m pytest; ruff check . --select E9,F63,F7,F82)
 pytest>=8
