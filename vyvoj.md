@@ -47,8 +47,9 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - [ ] 3. [MANUÁLNĚ] Ověřit rozsah oprávnění Etsy API aplikace (objednávky, statistiky, aktivace draftu) v Etsy Developer Console a Shop Manageru | Priorita: P1 | Závislosti: žádné | Ověření: Zápis výsledku do docs/cli_report_<datum>.md; bez živých změn na Etsy
   - Poznámka po dokončení:
 
-- [ ] 4. [MANUÁLNĚ] Ověřit aktuální limity free tarifů používaných AI služeb (Groq, Pollinations) a zapsat je včetně data | Priorita: P2 | Závislosti: žádné | Ověření: Zápis do docs/ s datem ověření a zdrojem
+- [~] 4. [MANUÁLNĚ] Ověřit aktuální limity free tarifů používaných AI služeb (Groq, Pollinations) a zapsat je včetně data | Priorita: P2 | Závislosti: žádné | Ověření: Zápis do docs/ s datem ověření a zdrojem
   - Poznámka po dokončení:
+  - Aktualizace 17. 12. 2026: limity z veřejných zdrojů sepsány v docs/limity-ai-tarifu-2026-12-17.md (Groq: 10 req/min, 100/den, 8k tok/min, 200k/den od 14. 12. 2026; Pollinations: 100 textů/IP/den anonymně, obrázky 1/15 s). Není ověřeno živým voláním ani přihlášením do konzolí — majitel při příležitosti zkontroluje oficiální konzole a případně doplní; proto zůstává [~].
 
 - [~] 5. Zaznamenat výchozí stav katalogu a obchodu (počty produktů/draftů/publikovaných listingů) jako baseline pro pozdější měření | Priorita: P2 | Závislosti: 1 | Ověření: Baseline report v docs/; shoda s inventářem bodu 1
   - Poznámka po dokončení: Částečně (12. 12. 2026): baseline v docs/analyza-body-1-6_2026-12-12.md — drafty 0 po odstranění majitelem, SKU registr a historie úloh z repozitáře. Zbývá počet publikovaných listingů a lokálních produktů.
@@ -103,7 +104,8 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - [ ] 81. [MANUÁLNĚ] Pravidelně ověřovat pravidla Etsy, AI disclosure a dokumentaci API před publikacemi | Priorita: P2 | Závislosti: žádné | Ověření: Zápis ověření s datem v docs/
   - Poznámka po dokončení:
 
-- [ ] 82. [MANUÁLNĚ] Pravidelně ověřovat limity free tarifů AI služeb a mít náhradní postup | Priorita: P3 | Závislosti: 4 | Ověření: Zápis s datem; náhradní postup v runbooku
+- [~] 82. [MANUÁLNĚ] Pravidelně ověřovat limity free tarifů AI služeb a mít náhradní postup | Priorita: P3 | Závislosti: 4 | Ověření: Zápis s datem; náhradní postup v runbooku
+  - Aktualizace 17. 12. 2026: náhradní postup a plán pravidelné kontroly (měsíčně / po chybě 429/402) zapsány v docs/limity-ai-tarifu-2026-12-17.md. První pravidelná kontrola proběhne za měsíc majitelem; proto [~].
   - Poznámka po dokončení:
 
 - [~] 83. Aktualizace závislostí po jedné, s testy a lintem po každé změně | Priorita: P3 | Závislosti: žádné | Ověření: python -m pytest tests + ruff check . --select E9,F63,F7,F82 po každé aktualizaci
