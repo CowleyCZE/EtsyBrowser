@@ -1,6 +1,6 @@
 # EtsyBrowser - TODO List
 
-**Poslední aktualizace:** 13. prosince 2026 (nálezy uživatelského testu GUI, lokálně bez pushe)
+**Poslední aktualizace:** 17. prosince 2026 (doplněn hybridní plán MCP + OpenAPI serveru pro AI klienty)
 **Pravidlo:** 100% hotové úkoly se při aktualizaci odstraňují (historie zůstává v gitu). Částečně hotové zůstávají s poznámkou.
 **Stav ověření:** automatické testy (`python -m pytest tests`) prošly (11. 12. 2026: 199/199 včetně testů V-1..V-11, S-7 náhledů ořezů a výběru velikostí — viz git historie), GUI startuje a jeho stránky vrací 200, Chrome se spouští z Pythonu (headless test s example.com). Ověřeno na živém Etsyu (6. 12. 2026, report `docs/cli_report_2026-12-06.md`): připojení k Etsy (automatická obnova tokenu) a vytvoření draftu 4633694877 přes API (8/8 obrázků, `listing_id` v `listing_data.json`). NEOVĚŘENO za běhu s reálnými daty: generování (Groq/Pollinations), zveřejnění (aktivace) draftu, Selenium upload na Etsy, editor šablon, migrace a ruční proklik nových GUI částí (hromadné akce, watchdog, synchronizace, diagnostika, náhledy ořezů).
 
@@ -41,6 +41,20 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 
 - [x] **GUI-16: Nálezy uživatelského testu GUI 13. 12. 2026** #nová-chyba - opraveno lokálně (bez pushe): nesrovnalost draftu (sync report remote_only/fetch_errors, ochrana proti duplicitnímu nahrání přes metadata+registr, atomický zápis vazby, import nemaže etsy_listing_id), /jobs prázdný stav a skloňování, barva odkazů, /migrate prázdný stav, úplné maskování tajemství v Nastavení, jedna aktivní položka navigace, vysvětlení ukázkové grafiky mockupů + štítek panoramatického rámu, validace download odkazu bundlů v /health, srozumitelné texty /uploader (vestavěné selektory, prázdné CSV), diagnostika klíčů (reload .env, Pollinations ping s klíčem, rozlišení 401/403/429), prázdné stavy /manager* a komunikace expirace tokenu. Testy `tests/test_gui_user_test_fixes.py`. Zbývá na majitele: obnova vazby Melníka z registru/logu, import na /manager, download odkazy bundlů 03-B/05-B, klíče/rotace (bod 15), selektory (bod 61), push po schválení.
 
+### AI integrace (Hybridní MCP + OpenAPI server)
+- [ ] **MCP-1: Servisní vrstva a bezpečnostní základ (`mcp_server/service_layer.py`)** #nová-chyba
+  - Zapouzdřit skutečné funkce modulů `manager/` (`db`, `queries`, `pricing`, `analytics`, `opportunities`, `planning`, `publication`, `audit`, `backup`), `gui/` (`products`, `mockups`, `diagnostics`, `tasks`), `automation/` (`etsy_api`, `market_research`, `super_robot`) a `src/` (`jobs`) do typovaných Pydantic funkcí. Přidat `MCP_SERVER_HOST`, `MCP_SERVER_PORT=8765`, `MCP_API_TOKEN`, `MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true` do `.env.example`, načítat přes `core.reload_env()`, logovat přes `src/logger.py` a auditovat volání v `manager/audit.py`.
+- [ ] **MCP-2: Hybridní server na portu 8765 (FastMCP Streamable HTTP + FastAPI OpenAPI)** #nová-chyba
+  - Doplnit `fastmcp` (nebo oficiální `mcp` SDK) do `requirements.txt`. Vytvořit `mcp_server/server.py` na samostatném portu `8765` (odděleně od lokálního GUI `8080`): vystavit `/mcp` (Streamable HTTP, `stateless_http=True`), `/health`, paralelní REST endpointy `/api/v1/*` s `/openapi.json` a volitelný `stdio` vstup (`python -m mcp_server`) pro lokální CLI klienty. Zabezpečit Bearer tokenem, přidat paralelní start do `start.sh` a dohled `/health` do `gui/watchdog.py`. Offline testy v `tests/test_mcp_server.py`.
+- [ ] **MCP-3: Čtecí nástroje, `search`/`fetch` a MCP Resources** #nová-chyba
+  - Vystavit čtecí nástroje s anotací `ToolAnnotations(readOnlyHint=True)`: povinné `search` a `fetch` (kompatibilita s ChatGPT Deep Research), průzkum trhu, příležitosti, analytika, monitoring, stav úloh, diagnostika a katalog produktů. Přidat MCP Resources (`etsybrowser://rules/pravidla`, katalog produktů, historie úloh, přehled analytiky). Výstupy jako čistý JSON bez tajemství.
+- [ ] **MCP-4: Výrobní a přípravné nástroje (SEO, obrázky, mockupy, import, kalkulace)** #nová-chyba
+  - Vystavit nad `service_layer.py` generování SEO (Groq), obrázků (Pollinations), renderování/ukládání mockupů (`gui/mockups.py`), import do `manager/` (`manager/importer.py`), zálohy a cenovou kalkulaci (`manager/pricing.py` nad potvrzenými sazbami). Dlouhé operace spouštět jako asynchronní úlohy přes `src/jobs.py` s vracením `job_id`.
+- [ ] **MCP-5: Zápisové/publikační nástroje a vynucení schvalovacích bran** #nová-chyba
+  - Vystavit zápisy do `manager/` a Etsy API v3 (`automation/etsy_api.py`: draft, obrázky, soubory, sync) s anotací `readOnlyHint=False`, výchozím `dry_run=True` a striktním vynucením 30denních jednorázových schvalovacích bran + licenční evidence z `manager/audit.py` a `automation/etsy_api.py` (publikace, změna ceny a mazání bez schválení majitele zablokovány, napojení na schvalovací frontu). Offline testy pro brány i odmítnutí neautorizovaných zápisů.
+- [ ] **MCP-6: Vzdálený HTTPS tunel, instrukce a dokumentace napojení** #nová-chyba
+  - Zdokumentovat v `docs/mcp-a-ai-konektory.md`, `README.md` a `docs/changelog-systemu.md` vystavení portu `8765` přes bezplatný Cloudflare Tunnel (`cloudflared`, volitelně Cloudflare Access) a postup napojení pro ChatGPT, Mistral Le Chat, Perplexity, Muse.AI (MCP i OpenAPI) a Gemini. Vytvořit přenositelný `SKILL.md` a aktualizovat `AGENTS.md` + `AI-INSTRUKCE.md` o pravidla volání MCP/OpenAPI nástrojů.
+
 ---
 
 ## P3 - NÍZKÁ PRIORITA
@@ -61,10 +75,10 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 
 - P0 (Kritické): 2
 - P1 (Důležité): 1
-- P2 (GUI): 4
+- P2 (GUI a AI/MCP): 10
 - P3 (Nízké): 2
 - P4 (Dlouhodobé): 2
-- **Celkem otevřeno: 11**
+- **Celkem otevřeno: 17**
 
 ---
 
