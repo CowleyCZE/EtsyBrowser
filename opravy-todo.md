@@ -57,8 +57,9 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 - [x] **MCP-5: Zápisové/publikační nástroje a vynucení schvalovacích bran** #nová-chyba
   - Vystavit zápisy do `manager/` a Etsy API v3 (`automation/etsy_api.py`: draft, obrázky, soubory, sync) s anotací `readOnlyHint=False`, výchozím `dry_run=True` a striktním vynucením 30denních jednorázových schvalovacích bran + licenční evidence z `manager/audit.py` a `automation/etsy_api.py` (publikace, změna ceny a mazání bez schválení majitele zablokovány, napojení na schvalovací frontu). Offline testy pro brány i odmítnutí neautorizovaných zápisů.
   - Doplněno (17. 12. 2026): nástroje `manager_request_approval` (zařadí žádost do schvalovací fronty, requested_by `mcp_server`), `manager_transition_idea_to_production` (brána výroby, bod 34), `manager_apply_price_change` (brána ceny, bod 41 — jen lokální evidenci), `start_etsy_draft` (dry_run=True výchozí; předkontrola schválení výroby/publikace u evidovaných produktů, nahrání jako úloha přes `gui/tasks.publish_draft`, brány navíc vynucuje `automation/etsy_api.py`), `start_etsy_sync` (úloha), `etsy_activate_listing` (dry_run výchozí; publikační brána z `manager/publication.py` + `MCP_REQUIRE_APPROVAL_FOR_PUBLISH`; fail closed u neevidovaných listingů) a `etsy_delete_draft` (vyžaduje schválení mazání). Rozhodnutí o schváleních MCP nevystavuje (jen majitel v GUI). Všechny zápisové nástroje mají `readOnlyHint=False`. Testy v `tests/test_mcp_service_layer.py` (31): fronta schválení, odmítnutí bez schválení (výroba, cena, aktivace, mazání), průchod se schválením, dry-run bez volání Etsy, předkontroly, přepínač env. 415 testů, ruff čistý.
-- [ ] **MCP-6: Vzdálený HTTPS tunel, instrukce a dokumentace napojení** #nová-chyba
+- [x] **MCP-6: Vzdálený HTTPS tunel, instrukce a dokumentace napojení** #nová-chyba
   - Zdokumentovat v `docs/mcp-a-ai-konektory.md`, `README.md` a `docs/changelog-systemu.md` vystavení portu `8765` přes bezplatný Cloudflare Tunnel (`cloudflared`, volitelně Cloudflare Access) a postup napojení pro ChatGPT, Mistral Le Chat, Perplexity, Muse.AI (MCP i OpenAPI) a Gemini. Vytvořit přenositelný `SKILL.md` a aktualizovat `AGENTS.md` + `AI-INSTRUKCE.md` o pravidla volání MCP/OpenAPI nástrojů.
+  - Doplněno (17. 12. 2026): `docs/mcp-a-ai-konektory.md` — popis endpointů a nástrojů, bezpečnost (token, brány, lokalita), lokální napojení (stdio/OpenAPI/MCP HTTP), Cloudflare Tunnel krok za krokem (dočasný i stálý s vlastní doménou, volitelný Access) a tabulka napojení pro ChatGPT, Le Chat, Perplexity, Muse.AI a Gemini včetně ověření spojení přes `search`+`fetch_resource`. Přenositelný `mcp_server/SKILL.md` pro AI agenty. README doplněn odkazem, `AGENTS.md` + `AI-INSTRUKCE.md` aktualizovány dohromady (pravidla volání MCP/OpenAPI, dry_run výchozí, brány), `docs/changelog-systemu.md` rozšířen o v2.6. Samotné spuštění tunelu na stroji majitele je manuální krok (dokumentace ho popisuje; `cloudflared` není v repozitáři).
 
 ---
 
@@ -80,10 +81,10 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 
 - P0 (Kritické): 2
 - P1 (Důležité): 1
-- P2 (GUI a AI/MCP): 5
+- P2 (GUI a AI/MCP): 4
 - P3 (Nízké): 2
 - P4 (Dlouhodobé): 2
-- **Celkem otevřeno: 12**
+- **Celkem otevřeno: 11**
 
 ---
 

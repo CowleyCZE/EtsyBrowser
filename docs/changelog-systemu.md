@@ -108,6 +108,19 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   3 aktivní listingy a 0 draftů, zatímco metadata dvou produktů
   držela ID neexistujících draftů a blokovala nahrání.
 
+## v2.6 — hybridní MCP + OpenAPI server pro AI klienty (17. 12. 2026)
+
+- MCP-1 až MCP-5: servisní vrstva `mcp_server/service_layer.py` s auditem
+  a bez tajemství, hybridní server na portu 8765 (`/mcp` Streamable HTTP,
+  `/api/v1/*` + `/openapi.json`, `/health`), nástroje `search`/`fetch_resource`
+  a MCP Resources, výrobní nástroje (import, kalkulace, zálohy, SEO/obrázky
+  jako úlohy) a zápisy s vynucením schvalovacích bran (dry_run výchozí,
+  `MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true`).
+- MCP-6: dokumentace napojení (`docs/mcp-a-ai-konektory.md`), přenositelný
+  návod pro agenty (`mcp_server/SKILL.md`), aktualizace README, AGENTS.md
+  a AI-INSTRUKCE.md. Vzdálený tunel zatím nezprovozněn — čeká na majitele
+  (Cloudflare Tunnel + token, viz dokumentace).
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

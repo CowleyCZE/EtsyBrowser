@@ -79,6 +79,8 @@ automaticky; ručně: `python -m mcp_server.server` (HTTP) nebo
 `python -m mcp_server` (stdio pro lokální CLI klienty). Přístup chrání Bearer
 token `MCP_API_TOKEN` (viz `.env.example`); publikace a další obchodní akce
 zůstávají za schvalovacími branami (`MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true`).
+Napojení přes Cloudflare Tunnel a jednotlivé klienty:
+[docs/mcp-a-ai-konektory.md](./docs/mcp-a-ai-konektory.md).
 
 ### Řídicí vrstva a testy
 

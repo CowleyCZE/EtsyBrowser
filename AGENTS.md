@@ -1,3 +1,13 @@
+## MCP/OpenAPI server (mcp_server/, port 8765)
+
+Hybridní server pro AI klienty: `/mcp` (Streamable HTTP), `/api/v1/*` REST
+s `/openapi.json`, `/health`. Přístup chrání Bearer token (`MCP_API_TOKEN`
+v `.env`); publikace, změna ceny a mazání procházejí schvalovacími branami
+(`MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true` jako výchozí, rozhoduje jen majitel
+v GUI). Napojení klientů a Cloudflare Tunnel: `docs/mcp-a-ai-konektory.md`,
+přenositelný návod pro agenty: `mcp_server/SKILL.md`. Zápisy vždy nejdřív
+s `dry_run=True`; živé provedení jen po schválení majitele.
+
 ## Optional Feature Guides
 
 When users request features beyond the base template, check for available recipes in `.kilocode/recipes/`.

@@ -60,6 +60,19 @@ z aktuálního checkoutu a řiď se jím v plné šíři. Souhrn povinností:
   potvrzených sazeb kalkulátor nepočítá. Neznámá data označuj za neznámá;
   recenze konkurence nejsou prodeje.
 
+## MCP/OPENAPI SERVER (mcp_server/, port 8765)
+- Hybridní server pro AI klienty: `/mcp` (Streamable HTTP), `/api/v1/*`
+  REST s `/openapi.json`, `/health` (bez token). Přístup chrání Bearer
+  token z `MCP_API_TOKEN`; bez něj jen lokálně (127.0.0.1).
+- Zápisy (draft, aktivace, změna ceny, mazání) mají `dry_run=True` jako
+  výchozí a projdou jen schvalovacími branami (30 dní, jednorázové,
+  licence) — `MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true` je výchozí. Rozhodnutí
+  o schváleních zadává jen majitel v GUI; MCP může jen žádat.
+- Dlouhé operace jako úlohy (`start_*` → `job_id` → `job_result`).
+- Dokumentace: `docs/mcp-a-ai-konektory.md`; přenositelný návod pro agenty:
+  `mcp_server/SKILL.md`. Před vystavením ven: silný token, ideálně
+  Cloudflare Access.
+
 ## ZAKÁZANÉ AKCE (bez výslovného potvrzení uživatele)
 - publikace/vytváření draftů na živém Etsyu (API i Selenium), `run_bulk_upload`
   bez dry-run, `update_listing_state`,
