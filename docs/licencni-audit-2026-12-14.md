@@ -141,3 +141,27 @@ Evidence se zapíše do `licenses_assets` (pole `source`, `author`,
 úplný záznam + schválení majitele pustí produkt publikační bránou.
 Do té doby platí: **nepublikovat, nenahrávat znovu** (i kvůli
 neověřeným vazbám výše).
+
+---
+
+## Doplňek 17. 12. 2026 — souborový skén dokladů a fontů (AI, offline)
+
+Automatický průchod skladu a kódu doplňuje audit o konkrétní nálezy:
+
+- **Ve skladu není žádný soubor s licenčním názvem** (license/credits/readme/font)
+  v žádné z 171 souborů 5 produktů — doklady musí majitel dodat zvenčí,
+  ve skladu je nenajde.
+- **Fonty v kódu** (`automation/super_robot.py`, `_load_font`, ř. 984):
+  1. `DejaVuSans-Bold.ttf` — primární volba (Linux/macOS cesty); licence
+     permissive (Bitstream Vera / Public Domain style), komerční použití OK.
+  2. `C:\Windows\Fonts\arialbd.ttf` — fallback na Windows. Arial je komerční
+     font Microsoftu; vykreslování textu do obrázků určených k prodeji je
+     právně šedá zóna. Doporučení: na Windows zajistit, že DejaVu (nebo jiný
+     volně licencovaný font) je dostupný dřív, než se fallback na Arial
+     usedne — např. distribuce DejaVuSans-Bold.ttf v repozitáři/skladu a
+     přidání jeho cesty na první místo.
+- **Mockup šablony** (`automation/1_Mockup_Sablony/`, 13 PNG) — původ
+  stále nedoložený (odkaz na nákup/licenci doplní majitel).
+
+Závěr bodu 6 se nemění: licenčně ověřeno nadále 0 z 5 produktů a 0 z 13
+šablon; publikace zůstává zablokovaná do doložení.
