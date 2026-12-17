@@ -1,0 +1,50 @@
+{
+  "synced_at": "15.12.2026 02:10:03",
+  "local_with_listing": 2,
+  "remote_listings": 3,
+  "matched": 0,
+  "remote_only": [
+    {
+      "listing_id": "1808154876",
+      "title": "Dramatic Seascape Painting: Stormy Ocean, Birds, Moonlight (Digital Download)",
+      "state": "active"
+    },
+    {
+      "listing_id": "1818651713",
+      "title": "Prague Castle at Sunset: Golden Hour Wall Art Print (Digital Download)",
+      "state": "active"
+    },
+    {
+      "listing_id": "1819849563",
+      "title": "Dunrobin Castle Print, Moody Scottish Highlands Art (Digital Download)",
+      "state": "active"
+    }
+  ],
+  "updated": 0,
+  "differences": [
+    {
+      "kind": "bundle",
+      "folder": "SP-261123-02-B_BotanicalLineArtSet",
+      "listing_id": "4623569757",
+      "pole": "listing",
+      "lokalne": "draft",
+      "etsy": "nenalezen – neověřená vazba na Etsy, ověřit proti Etsy, nenahrávat znovu"
+    },
+    {
+      "kind": "bundle",
+      "folder": "SP-261123-04-B_GrandmillennialBlueBlushHydrangeaBotanic",
+      "listing_id": "4623602219",
+      "pole": "listing",
+      "lokalne": "draft",
+      "etsy": "nenalezen – neověřená vazba na Etsy, ověřit proti Etsy, nenahrávat znovu"
+    }
+  ],
+  "fetch_errors": [],
+  "incomplete": false,
+  "verified_links": [],
+  "unverified_links": [
+    "4623569757",
+    "4623602219"
+  ],
+  "db_link_error": ""
+}
