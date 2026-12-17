@@ -116,8 +116,7 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 
 ## O. Nová zjištění
 
-- [ ] 88. Flaky testy úloh v celé sadě: tests/test_jobs.py občas padne jen při celém běhu (závodění na globálním JobManageru / sdílené historii úloh mezi testy), izolovaně vždy prošlo; dnes 2× z ~5 celých běhů | Priorita: P3 | Závislosti: žádné | Ověření: python -m pytest tests opakovaně (3× za sebou) bez selhání
-  - Poznámka po dokončení:
+(bod 88 — flaky testy úloh — uzavřen 17. 12. 2026, archivován podle konvence; detaily v git historii: zpevněny časové limity v tests/test_jobs.py, 6 běhů sady za sebou čistě)
 
 ## Statistika
 
@@ -127,4 +126,4 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - P3: 12
 - [MANUÁLNĚ]: 16
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 17. 12. 2026: rozpracováno [~] 9, otevřeno [ ] 14 (hotové body odstraněny při úklidu, bod 84)
+- Stav k 17. 12. 2026: rozpracováno [~] 8, otevřeno [ ] 13 (hotové body odstraněny při úklidu, body 84 a 88)

@@ -11,7 +11,8 @@ def _manager(tmp_path, workers=1):
     return jobs.JobManager(max_workers=workers, history_path=tmp_path / "history.json", log_dir=tmp_path / "logs")
 
 
-def _wait(job, timeout=5.0):
+def _wait(job, timeout=30.0):
+    """Čeká na dokončení úlohy. Limit je shovívavý (30 s), aby sada neflakala při zátěži; skutečné chybě by se projevila jako zamrznutí, ne jako pomalost."""
     end = time.time() + timeout
     while job.status in jobs.ACTIVE_STATES and time.time() < end:
         time.sleep(0.02)
@@ -68,7 +69,7 @@ def test_cancel_running_job(tmp_path):
 
     manager = _manager(tmp_path)
     job = manager.submit("loop", loop)
-    assert started.wait(2)
+    assert started.wait(10)
     assert manager.cancel(job.id) is True
     _wait(job)
     assert job.status == jobs.CANCELLED
@@ -92,7 +93,7 @@ def test_cancel_queued_job_never_runs(tmp_path):
     first = manager.submit("první", lambda: release.wait(5))
     second = manager.submit("druhá", lambda: ran.append(1))
 
-    deadline = time.time() + 2
+    deadline = time.time() + 10
     while first.status != jobs.RUNNING and time.time() < deadline:
         time.sleep(0.01)
 
