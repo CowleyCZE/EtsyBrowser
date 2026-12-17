@@ -73,7 +73,7 @@ def create_driver(headless: bool = False) -> webdriver.Chrome:
         service = Service(_fix_driver_path(ChromeDriverManager().install()))
         driver = webdriver.Chrome(service=service, options=options)
     
-    logger.info("Chrome driver created successfully (fallback, bez stealth)")
+    logger.info("Chrome driver vytvořen (fallback, bez stealth)")
     return driver
 
 
@@ -120,7 +120,7 @@ def wait_for_element(
             return wait.until(EC.element_to_be_clickable((by, selector)))
         return wait.until(EC.presence_of_element_located((by, selector)))
     except (TimeoutException, WebDriverException) as e:
-        logger.error(f"Element not found: {selector} - {e}")
+        logger.error(f"Element nenalezen: {selector} - {e}")
         return None
 
 
@@ -141,13 +141,13 @@ def safe_click(driver, element, retry_count: int = 3) -> bool:
             element.click()
             return True
         except Exception as e:
-            logger.warning(f"Click attempt {attempt + 1} failed: {e}")
+            logger.warning(f"Pokus o klik {attempt + 1} selhal: {e}")
             # Try JavaScript click as fallback
             try:
                 driver.execute_script("arguments[0].click();", element)
                 return True
             except Exception as js_e:
-                logger.error(f"JavaScript click failed: {js_e}")
+                logger.error(f"JavaScriptový klik selhal: {js_e}")
                 polite_delay(1, 2)
     
     return False
@@ -167,10 +167,10 @@ def upload_file(driver, file_input_selector: str, file_path: str) -> bool:
     try:
         file_input = driver.find_element(By.CSS_SELECTOR, file_input_selector)
         file_input.send_keys(file_path)
-        logger.info(f"File uploaded: {file_path}")
+        logger.info(f"Soubor nahrán: {file_path}")
         return True
     except Exception as e:
-        logger.error(f"File upload failed: {e}")
+        logger.error(f"Nahrání souboru selhalo: {e}")
         return False
 
 

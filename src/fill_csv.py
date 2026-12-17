@@ -57,14 +57,14 @@ def read_products_csv(csv_path: str) -> list[dict]:
             for row in reader:
                 products.append(row)
         
-        logger.info(f"Loaded {len(products)} products from {csv_path}")
+        logger.info(f"Načteno {len(products)} produktů z {csv_path}")
         return products
     
     except FileNotFoundError:
-        logger.error(f"CSV file not found: {csv_path}")
+        logger.error(f"CSV soubor nenalezen: {csv_path}")
         raise
     except Exception as e:
-        logger.error(f"Error reading CSV: {e}")
+        logger.error(f"Chyba čtení CSV: {e}")
         raise
 
 
@@ -131,11 +131,11 @@ def generate_etsy_csv(products: list[dict], output_path: str) -> str:
                 
                 writer.writerow(row)
         
-        logger.info(f"Generated Etsy CSV: {output_path}")
+        logger.info(f"Vygenerován Etsy CSV: {output_path}")
         return output_path
     
     except Exception as e:
-        logger.error(f"Error generating CSV: {e}")
+        logger.error(f"Chyba generování CSV: {e}")
         raise
 
 
@@ -158,19 +158,19 @@ def validate_products_csv(csv_path: str) -> bool:
             missing = [field for field in required_fields if field not in headers]
             
             if missing:
-                logger.error(f"Missing required fields: {missing}")
+                logger.error(f"Chybí povinná pole: {missing}")
                 return False
             
             # Check for at least one product
             if not any(reader):
-                logger.error("CSV file is empty")
+                logger.error("CSV soubor je prázdný")
                 return False
             
-            logger.info("CSV validation passed")
+            logger.info("Validace CSV prošla")
             return True
     
     except Exception as e:
-        logger.error(f"Validation error: {e}")
+        logger.error(f"Chyba validace: {e}")
         return False
 
 
@@ -199,21 +199,21 @@ def main():
     
     # Validate input
     if not validate_products_csv(args.input):
-        logger.error("Input CSV validation failed")
+        logger.error("Validace vstupního CSV selhala")
         return 1
     
     if args.validate_only:
-        logger.info("Validation complete")
+        logger.info("Validace dokončena")
         return 0
     
     # Generate Etsy CSV
     try:
         products = read_products_csv(args.input)
         generate_etsy_csv(products, args.output)
-        logger.info(f"Successfully generated {args.output} with {len(products)} products")
+        logger.info(f"Úspěšně vygenerováno {args.output} s {len(products)} produkty")
         return 0
     except Exception as e:
-        logger.error(f"Failed to generate CSV: {e}")
+        logger.error(f"CSV se nepodařilo vygenerovat: {e}")
         return 1
 
 

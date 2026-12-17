@@ -47,6 +47,8 @@ z aktuálního checkoutu a řiď se jím v plné šíři. Souhrn povinností:
    pravidlo 3 dotazů, prompt pro CLI AI, nebo návod krok za krokem
    (`### NÁVOD KROK ZA KROKEM` … `### KONEC NÁVODU`). Kontext hledej nejdřív
    v souborech projektu.
+8. **Jazyk kódu:** čeština pro logy, UI, docstringy i komentáře; názvy polí
+   Etsy a technické termíny v originále; listingy pro zákazníky v jazyce trhu.
 
 ## ŘÍDICÍ VRSTVA (manager/)
 - SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`), verzované migrace

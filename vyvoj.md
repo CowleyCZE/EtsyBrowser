@@ -114,12 +114,17 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - [ ] 85. Retrospektiva po každé etapě: co fungovalo, co změnit, nové body do vyvoj.md | Priorita: P3 | Závislosti: 80 | Ověření: Retrospektiva v docs/; nové body mají prioritu a závislosti
   - Poznámka po dokončení:
 
+## O. Nová zjištění
+
+- [ ] 88. Flaky testy úloh v celé sadě: tests/test_jobs.py občas padne jen při celém běhu (závodění na globálním JobManageru / sdílené historii úloh mezi testy), izolovaně vždy prošlo; dnes 2× z ~5 celých běhů | Priorita: P3 | Závislosti: žádné | Ověření: python -m pytest tests opakovaně (3× za sebou) bez selhání
+  - Poznámka po dokončení:
+
 ## Statistika
 
-- Celkem bodů: 87 (65 hotových archivováno 17. 12. 2026, historie zůstává v gitu)
+- Celkem bodů: 88 (65 hotových archivováno 17. 12. 2026, historie zůstává v gitu)
 - P1: 42
 - P2: 34
-- P3: 11
+- P3: 12
 - [MANUÁLNĚ]: 16
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 17. 12. 2026: rozpracováno [~] 9, otevřeno [ ] 13 (hotové body odstraněny při úklidu, bod 84)
+- Stav k 17. 12. 2026: rozpracováno [~] 9, otevřeno [ ] 14 (hotové body odstraněny při úklidu, bod 84)

@@ -124,6 +124,9 @@ výstup příkazu) a COMMITNUT do `main`; přečteš po `git pull`.
 8. TECHNICKÉ ZVYKY
 ====================================
 - Nejmenší správná změna; drž vzory repo.
+- Jazyk kódové báze: čeština pro logy, UI, docstringy i komentáře;
+  názvy polí Etsy (When made, Digital…) a technické termíny zůstávají
+  v originále. Listingy pro zákazníky jsou v jazyce trhu.
 - Logy/UI česky; logování jen `src/logger.py`, žádný `print` v `src/`/
   `automation/`; dlouhé běhy jako úlohy `src/jobs.py`; GUI před úlohou volá
   `core.reload_env()`.

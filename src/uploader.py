@@ -125,13 +125,13 @@ class EtsyUploader:
         try:
             with open(config_path, 'r', encoding='utf-8') as f:
                 config = json.load(f)
-            logger.info(f"Loaded config from {config_path}")
+            logger.info(f"Konfigurace načtena z {config_path}")
             return config
         except FileNotFoundError:
-            logger.warning(f"Config file not found: {config_path}, using defaults")
+            logger.warning(f"Konfigurace nenalezena: {config_path}, používám výchozí hodnoty")
             return self.get_default_config()
         except Exception as e:
-            logger.error(f"Error loading config: {e}")
+            logger.error(f"Chyba načítání konfigurace: {e}")
             return self.get_default_config()
     
     def get_default_config(self) -> dict:
@@ -186,7 +186,7 @@ class EtsyUploader:
     def login(self) -> bool:
         """Přihlásí se na Etsy. E-mail a heslo vyplní sám, kód 2FA/captchu zadej ručně v okně
         (okno se nezavře, dokud se přihlášení nedokončí, max. 5 minut)."""
-        logger.info("Starting Etsy login...")
+        logger.info("Přihlašuji se na Etsy...")
         email = self.config.get("email") or os.getenv("ETSY_EMAIL", "")
         password = self.config.get("password") or os.getenv("ETSY_PASSWORD", "")
         headless = bool(self.config.get("headless", False))
@@ -203,14 +203,14 @@ class EtsyUploader:
                 progress.check_cancel()
                 self._accept_cookies()
                 if self._is_logged_in():
-                    logger.info(f"Login successful (url: {self.driver.current_url})")
+                    logger.info(f"Přihlášení úspěšné (url: {self.driver.current_url})")
                     return True
                 pass_el = self._visible(pass_css)
                 email_el = self._visible(email_css)
                 if pass_el is not None and not password_done and password and (email_el is None or email_done or not email):
                     pass_el.send_keys(password)
                     password_done = True
-                    logger.info("Password entered")
+                    logger.info("Heslo vyplněno")
                     polite_delay(1, 2)
                     btn = self._visible(['button[type="submit"]'])
                     if btn:
@@ -218,7 +218,7 @@ class EtsyUploader:
                 elif email_el is not None and not email_done and email:
                     email_el.send_keys(email)
                     email_done = True
-                    logger.info("Email entered")
+                    logger.info("E-mail vyplněn")
                     polite_delay(1, 2)
                     if self._visible(pass_css) is None:  # dvoukrokový formulář: nejdřív Continue
                         btn = self._visible(['button[type="submit"]'])
@@ -238,7 +238,7 @@ class EtsyUploader:
         except progress.Cancelled:
             raise
         except Exception as e:
-            logger.error(f"Login error: {e}")
+            logger.error(f"Chyba přihlášení: {e}")
             log_error_screenshot(self.driver, "login_failed")
             return False
 
@@ -294,7 +294,7 @@ class EtsyUploader:
         (výchozí 6844 = Clip Art & Image Files), ai_generated (výchozí true).
         """
         title = product.get("title", "Unknown")
-        logger.info(f"Uploading product: {title}")
+        logger.info(f"Nahrávám produkt: {title}")
         try:
             url = self.config.get("new_listing_url") or self.build_new_listing_url()
             logger.info(f"Otevírám formulář nového inzerátu: {url}")
@@ -377,7 +377,7 @@ class EtsyUploader:
         except progress.Cancelled:
             raise
         except Exception as e:
-            logger.error(f"Error uploading product: {e}")
+            logger.error(f"Chyba nahrávání produktu: {e}")
             log_error_screenshot(self.driver, f"upload_error_{title}")
             return False
 
@@ -709,18 +709,18 @@ class EtsyUploader:
         """
         csv_path = csv_file or self.config.get("csv_file", "products.csv")
         
-        logger.info(f"Starting bulk upload from {csv_path}")
+        logger.info(f"Spouštím hromadný upload z {csv_path}")
         self.start_time = datetime.now()
         
         # Načíst produkty
         try:
             products = read_products_csv(csv_path)
         except Exception as e:
-            logger.error(f"Failed to load products: {e}")
+            logger.error(f"Produkty se nepodařilo načíst: {e}")
             return {"success": 0, "failed": 0, "total": 0}
         
         total = len(products)
-        logger.info(f"Found {total} products to upload")
+        logger.info(f"Nalezeno {total} produktů k nahrání")
 
         # Dry-run: jen validace, bez spuštění prohlížeče a bez publikování
         if dry_run:
@@ -749,7 +749,7 @@ class EtsyUploader:
         
         # Přihlášení
         if not self.login():
-            logger.error("Login failed, aborting")
+            logger.error("Přihlášení selhalo, ukončuji")
             self.driver.quit()
             return {"success": 0, "failed": total, "total": total}
         
@@ -762,7 +762,7 @@ class EtsyUploader:
             progress.check_cancel()
             progress.report(100.0 * i / max(total, 1),
                             f"Produkt {i+1}/{total}: {(product.get('title') or '')[:60]}")
-            logger.info(f"Uploading product {i+1}/{total}")
+            logger.info(f"Nahrávám produkt {i+1}/{total}")
 
             # Rate limiting
             if max_per_hour > 0:
@@ -810,7 +810,7 @@ class EtsyUploader:
             "elapsed_seconds": elapsed,
         }
         
-        logger.info(f"Bulk upload complete: {self.success_count}/{total} successful in {elapsed:.1f}s")
+        logger.info(f"Hromadný upload dokončen: {self.success_count}/{total} úspěšných za {elapsed:.1f}s")
         
         return results
 
@@ -828,7 +828,7 @@ def run_single_upload(uploader, csv_file: str, product_id: int,
     try:
         products = read_products_csv(csv_file)
     except Exception as e:
-        logger.error(f"Error loading product: {e}")
+        logger.error(f"Chyba načítání produktu: {e}")
         return 1
     if not 1 <= product_id <= len(products):
         logger.error(
@@ -857,15 +857,15 @@ def run_single_upload(uploader, csv_file: str, product_id: int,
         headless=uploader.config.get("headless", False))
     try:
         if not uploader.login():
-            logger.error("Login failed")
+            logger.error("Přihlášení selhalo")
             return 1
         success = uploader.upload_single_product(product)
     finally:
         uploader.driver.quit()
     if success:
-        logger.info("Product uploaded successfully!")
+        logger.info("Produkt úspěšně nahrán!")
         return 0
-    logger.error("Product upload failed")
+    logger.error("Nahrání produktu selhalo")
     return 1
 
 
@@ -923,7 +923,7 @@ def main():
     # Spustit v zadaném režimu
     if args.mode == 'single':
         if not args.product_id:
-            logger.error("Product ID required for single mode")
+            logger.error("Pro režim --single je nutné zadat Product ID")
             return 1
         return run_single_upload(uploader, args.csv, args.product_id,
                                  dry_run=args.dry_run)

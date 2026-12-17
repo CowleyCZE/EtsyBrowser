@@ -65,7 +65,8 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 
 ## P3 - NÍZKÁ PRIORITA
 
-- [ ] **Sjednotit jazyk kódové báze** - mix CZ/EN v log zprávách, docstringách a README. Zvolit jednu konvenci (např. CZ pro logy a UI, EN pro docstrings).
+- [x] **Sjednotit jazyk kódové báze** - Zvolit jednu konvenci (např. CZ pro logy a UI, EN pro docstrings).
+  - Doplněno (17. 12. 2026): zvolena konvence CZ pro logy, UI, docstringy i komentáře (majorita kódu už CZ; názvy polí Etsy a technické termíny v originále) — zapsáno do PROJECT_INSTRUCTION.md + AI-INSTRUKCE.md (jeden commit). Přeloženo ~40 anglických logových zpráv v `src/uploader.py`, `src/fill_csv.py`, `src/browser_utils.py`; GUI, manager/, automation/ a mcp_server/ už česky byly. Testy nevisí na přeložených zprávách; 415 passed, ruff čistý. Zbývající názvy (When made, Digital, Dry-run, Product ID) jsou názvy polí/terminy, ne míšení jazyka.
 - [ ] **User-agent (OPRAVENO v `src/browser_utils.py`, neověřeno spuštěním; po reálném uploadu bod odstranit) nesedí s verzí prohlížeče** - UA se sestavuje ze skutečné hlavní verze Chrome (`build_user_agent`). Pozn.: stealth chování bylo 12. 12. 2026 odstraněno (bod 60 vyvoj.md), UA se už nepřepisuje. Ověřit: `driver.execute_script('return navigator.userAgent')` musí vrátit Chrome/<skutečná verze> s Windows NT a `navigator.platform` = Win32.
 
 ---
@@ -82,9 +83,9 @@ Poznámka: GUI poběží lokálně na tvém počítači (`127.0.0.1`), klíče a
 - P0 (Kritické): 2
 - P1 (Důležité): 1
 - P2 (GUI a AI/MCP): 4
-- P3 (Nízké): 2
+- P3 (Nízké): 1
 - P4 (Dlouhodobé): 2
-- **Celkem otevřeno: 11**
+- **Celkem otevřeno: 10**
 
 ---
 
