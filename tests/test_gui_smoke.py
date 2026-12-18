@@ -417,7 +417,7 @@ def test_jobs_api_returns_items(client):
 
     job = jobs.get_manager().submit("api-test", work)
     import time as _time
-    end = _time.time() + 5
+    end = _time.time() + 30
     while job.status in jobs.ACTIVE_STATES and _time.time() < end:
         _time.sleep(0.02)
     item = next(i for i in client.get("/jobs/api").json()["items"] if i["id"] == job.id)
@@ -531,7 +531,15 @@ def test_job_api_endpoint(client, tmp_path, monkeypatch):
     assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
     job_id = started.headers["location"].rsplit("/", 1)[-1]
 
-    data = client.get(f"/jobs/{job_id}/api").json()
+    # Úloha běží ve vlastním vlákně — počkat, až skončí (na pomalém runneru
+    # hned po submitu může být pořád 'running'; viz bod 88 vyvoj.md).
+    import time as _time
+    deadline = _time.time() + 30
+    while True:
+        data = client.get(f"/jobs/{job_id}/api").json()
+        if data["status"] not in ("queued", "running") or _time.time() > deadline:
+            break
+        _time.sleep(0.05)
     assert data["id"] == job_id and data["status"] == "done"
     assert isinstance(data.get("log"), list)
     assert client.get("/jobs/neexistuje/api").status_code == 404
@@ -702,7 +710,7 @@ def test_products_bulk_actions(client, tmp_path, monkeypatch):
     started = client.post("/products/bulk", data={"action": "zip", "pick": ["single|SP-1_Test", "single|SP-2_Test"]},
                           follow_redirects=False)
     assert started.status_code == 303 and started.headers["location"].startswith("/jobs/")
-    for _ in range(100):
+    for _ in range(600):
         if len(calls) >= 2:
             break
         time.sleep(0.05)
@@ -710,7 +718,7 @@ def test_products_bulk_actions(client, tmp_path, monkeypatch):
     assert all(d.endswith(("SP-1_Test", "SP-2_Test")) for d in calls)
 
     job_id = started.headers["location"].rsplit("/", 1)[-1]
-    for _ in range(100):
+    for _ in range(600):
         job = jobs.get_manager().get(job_id)
         if job and job.status in ("done", "failed", "cancelled"):
             break

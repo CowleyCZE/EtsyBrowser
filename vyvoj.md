@@ -125,6 +125,14 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 
 (bod 88 — flaky testy úloh — uzavřen 17. 12. 2026, archivován podle konvence; detaily v git historii: zpevněny časové limity v tests/test_jobs.py, 6 běhů sady za sebou čistě)
 
+Doplněk 17. 12. 2026 (pokračování tématu z CI): flak se projevil i v CI na
+GitHubu — `tests/test_gui_smoke.py::test_job_api_endpoint` očekával `done`
+hned po submitu úlohy (bez čekací smyčky), na pomalém runneru byla úloha
+ještě `running`. Zpevněny wait smyčky v test_gui_smoke.py (test_job_api_endpoint
+nově čeká do 30 s, test_jobs_api_returns_items 5→30 s, bulk-zip smyčky 5→30 s).
+Dřívější červené CI běhy padaly navíc na nesourodých závislostech
+fastmcp/pydantic — vyřešeno commit „fix(ci): fastmcp>=2.12,<3…".
+
 ## Statistika
 
 - Celkem bodů: 88 (65 hotových archivováno 17. 12. 2026, historie zůstává v gitu)
