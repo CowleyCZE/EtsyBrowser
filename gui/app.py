@@ -426,6 +426,10 @@ def _generate_page(request: Request, research_id: str = "", import_text: str = "
                preview_missing=tasks.missing_keys(tasks.build_required_keys(preview)) if preview else [],
                import_text=import_text, import_errors=import_errors or [],
                ai_prompt=tasks.ai_prompt(prompt_theme), prompt_theme=prompt_theme, theme_value=theme_value,
+               missing_pollinations=tasks.missing_keys(["POLLINATIONS_API_KEY"]),
+               pollinations_model=os.getenv("POLLINATIONS_MODEL", "").strip()
+               or "black-forest-labs/flux.1-schnell",
+               mockup_backgrounds=tasks.mockup_backgrounds(),
                watchdog_on=watchdog.running(),
                estimate=tasks.generation_estimate(
                    preview.get("recommended_image_count", 5) if preview else 5),
@@ -507,6 +511,27 @@ async def generate_bundle(request: Request):
     name = "Generování bundlu: " + theme if theme else "Generování bundlu (téma z průzkumu trhu)"
     job = _start_job(name, tasks.generate_bundle, (theme,))
     return redirect(f"/jobs/{job.id}")
+
+
+@app.post("/generate/variants")
+async def generate_variants(request: Request):
+    """Dávkové varianty návrhu / pozadí mockupů (Pollinations, 2–4 seedy)."""
+    form = await request.form()
+    prompt = " ".join(str(form.get("prompt", "")).split())[:500]
+    purpose = "pozadi" if form.get("purpose") == "pozadi" else "variant"
+    try:
+        count = int(form.get("count", 3))
+    except (TypeError, ValueError):
+        count = 3
+    if not prompt:
+        return redirect("/generate", "Zadej prompt pro varianty.", "bad")
+    missing = tasks.missing_keys(["POLLINATIONS_API_KEY"])
+    if missing:
+        return redirect("/generate", "Chybí v Nastavení: " + ", ".join(missing), "bad")
+    label = "pozadí mockupů" if purpose == "pozadi" else "variant návrhu"
+    job = _start_job(f"Pollinations: {count}× {label}", tasks.generate_variants,
+                     (prompt, count, purpose))
+    return redirect(f"/jobs/{job.id}", "Generování variant běží jako úloha.")
 
 
 @app.post("/generate/upload")

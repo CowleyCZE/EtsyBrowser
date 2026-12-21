@@ -43,9 +43,12 @@ def fake_pipeline(tmp_path, monkeypatch):
     _redirect_dirs(monkeypatch, tmp_path)
     calls = {"prompts": [], "overview_caption": None}
 
-    def fake_image(prompt):
+    def fake_image(prompt, **kwargs):
         calls["prompts"].append(prompt)
-        return Image.new("RGB", (30, 40), "red")
+        img = Image.new("RGB", (30, 40), "red")
+        return (img, {"provider": "Pollinations (gen.pollinations.ai)", "model": sr.POLLINATIONS_DEFAULT_MODEL,
+         "seed": 1, "prompt": prompt, "generated_at": "2026-12-21T00:00:00+00:00",
+         "terms_url": sr.POLLINATIONS_TERMS_URL, "model_license": "Apache 2.0"}) if kwargs.get("return_metadata") else img
 
     def fake_mockups(images, names, d, overview_caption=None):
         calls["overview_caption"] = overview_caption

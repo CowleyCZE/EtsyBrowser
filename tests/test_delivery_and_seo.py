@@ -135,9 +135,14 @@ def test_build_bundle_names_art_continuously_and_flags_incomplete(tmp_path, monk
     _redirect_dirs(monkeypatch, tmp_path)
     count = {"n": 0}
 
-    def fake_image(prompt):
+    def fake_image(prompt, **kwargs):
         count["n"] += 1
-        return None if count["n"] == 2 else Image.new("RGB", (30, 40), "red")
+        img = None if count["n"] == 2 else Image.new("RGB", (30, 40), "red")
+        if kwargs.get("return_metadata"):
+            return img, ({"provider": "Pollinations (gen.pollinations.ai)", "model": sr.POLLINATIONS_DEFAULT_MODEL,
+         "seed": 1, "prompt": prompt, "generated_at": "2026-12-21T00:00:00+00:00",
+         "terms_url": sr.POLLINATIONS_TERMS_URL, "model_license": "Apache 2.0"} if img else None)
+        return img
 
     def fake_print(img, folder, name):
         with open(os.path.join(folder, f"{name}-x.jpg"), "wb") as f:
@@ -149,7 +154,9 @@ def test_build_bundle_names_art_continuously_and_flags_incomplete(tmp_path, monk
 
     path = sr.build_bundle(None, {"bundle_theme": "M\u011bln\u00edk Test"}, ["a", "b", "c"], progress=(0, 100))
     assert "Melnik" in os.path.basename(path)
-    assert sorted(os.listdir(os.path.join(path, "00_Masters"))) == ["Art_A.png", "Art_B.png"]  # bez mezery po vynechan\u00e9m obrazu
+    masters = sorted(os.listdir(os.path.join(path, "00_Masters")))
+    assert [m for m in masters if m.endswith(".png")] == ["Art_A.png", "Art_B.png"]
+    assert [m for m in masters if m.endswith(".pollinations.json")] == ["Art_A.pollinations.json", "Art_B.pollinations.json"]  # bez mezery po vynechan\u00e9m obrazu
     meta = json.loads(open(os.path.join(path, "03_Metadata", "listing_data.json"), encoding="utf-8").read())
     assert meta["incomplete"] is True and meta["images_generated"] == 2 and meta["images_planned"] == 3
     assert meta["pricing"]["currency"] == "EUR"
@@ -162,7 +169,7 @@ def test_bundle_fallback_seo_uses_theme_and_flags_incomplete(tmp_path, monkeypat
     from PIL import Image
 
     _redirect_dirs(monkeypatch, tmp_path)
-    monkeypatch.setattr(sr, "generate_image", lambda prompt: Image.new("RGB", (30, 40), "red"))
+    monkeypatch.setattr(sr, "generate_image", lambda prompt, **kw: (Image.new("RGB", (30, 40), "red"), {"model": sr.POLLINATIONS_DEFAULT_MODEL, "seed": 1, "prompt": prompt}) if kw.get("return_metadata") else Image.new("RGB", (30, 40), "red"))
 
     def fake_print(img, folder, name):
         with open(os.path.join(folder, f"{name}-x.jpg"), "wb") as f:
@@ -211,7 +218,7 @@ def test_publish_preview_blocks_incomplete_seo(tmp_path):
 
 def test_build_bundle_without_images_leaves_no_folder(tmp_path, monkeypatch):
     _redirect_dirs(monkeypatch, tmp_path)
-    monkeypatch.setattr(sr, "generate_image", lambda prompt: None)
+    monkeypatch.setattr(sr, "generate_image", lambda prompt, **kw: (None, None) if kw.get("return_metadata") else None)
     assert sr.build_bundle(None, {"bundle_theme": "X"}, ["a", "b"]) is None
     assert not os.path.isdir(sr.BUNDLES_DIR) or os.listdir(sr.BUNDLES_DIR) == []
 

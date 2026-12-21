@@ -635,19 +635,38 @@ def start_seo_generation(theme: str, visual_style: str = "") -> dict:
 
 
 @mcp_tool("start_image_generation")
-def start_image_generation(prompt: str, width: int = 0, height: int = 0) -> dict:
+def start_image_generation(prompt: str, width: int = 0, height: int = 0,
+                           model: str = "", seed: int = 0) -> dict:
     """Spustí generování obrázku (Pollinations) jako úlohu; vrací job_id.
 
-    Výsledek úlohy je {"image_path": …} s cestou k vygenerovanému souboru.
+    Model je kanonické ID (prázdné = POLLINATIONS_MODEL / výchozí
+    black-forest-labs/flux.1-schnell), seed 0 = náhodný. Výsledek úlohy je
+    {"image_path", "evidence_path", "metadata"}; obrázek jde do vstupní
+    fronty _To_Edit a vedle něj doklad původu .pollinations.json.
     """
     from src import jobs
 
     def run() -> str:
+        import os
+        from datetime import datetime
+
         from automation import super_robot as sr
 
-        path = sr.generate_image(prompt, width or None, height or None)
+        img, metadata = sr.generate_image(
+            prompt, width or None, height or None,
+            model=model or None, seed=seed or None, return_metadata=True)
+        if img is None:
+            raise RuntimeError("Generování obrázku selhalo (klíč/připojení); "
+                               "podrobnosti jsou v logu úlohy.")
+        os.makedirs(sr.TO_EDIT_DIR, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = sr._unique_path(
+            sr.TO_EDIT_DIR, f"pollinations_mcp_{stamp}_seed{metadata['seed']}.png")
+        img.save(path)
+        evidence = sr.write_provenance_sidecar(path, metadata)
         # JobManager ukládá jen primitivní výsledky — dict jde jako JSON string.
-        return json.dumps({"image_path": str(path)}, ensure_ascii=False)
+        return json.dumps({"image_path": path, "evidence_path": evidence,
+                           "metadata": metadata}, ensure_ascii=False)
 
     job = jobs.get_manager().submit("MCP: generování obrázku (Pollinations)", run)
     return {"job_id": job.id}

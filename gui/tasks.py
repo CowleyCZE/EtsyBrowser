@@ -92,6 +92,51 @@ def process_queue(only_files=None):
     return f"Vytvořeno: {core.pocet_produktu(result.get('ok', 0))}, selhalo {result.get('failed', 0)}."
 
 
+def generate_variants(prompt: str, count: int = 3, purpose: str = "variant"):
+    """Dávkové varianty návrhu (2–4 seedy) nebo pozadí mockupů přes Pollinations.
+
+    Varianty jdou do vstupní fronty _To_Edit (galerie níže na stránce
+    Generovat), pozadí do automation/1_Mockup_Sablony/pozadi_ai. Ke každému
+    obrázku vznikne doklad původu .pollinations.json. Při nedostatku Pollen
+    (402) úloha skončí českou chybou, nic se nedobíjí.
+    """
+    prompt = (prompt or "").strip()
+    if not prompt:
+        raise RuntimeError("Zadej prompt pro varianty.")
+    count = max(2, min(4, int(count or 3)))
+    sr = _robot()
+    if purpose == "pozadi":
+        results = sr.generate_mockup_backgrounds(prompt, n=count)
+        where = "automation/1_Mockup_Sablony/pozadi_ai"
+    else:
+        results = sr.generate_image_variants(prompt, n=count)
+        where = "frontě _To_Edit (galerie na stránce Generovat)"
+    if not results:
+        raise RuntimeError("Nepodařila se žádná varianta (zkontroluj klíč, zůstatek "
+                           "Pollen a připojení). Podrobnosti jsou v logu úlohy.")
+    names = ", ".join(os.path.basename(r["path"]) for r in results)
+    return f"Vygenerováno {len(results)}/{count} variant v {where}: {names}"
+
+
+def mockup_backgrounds(limit: int = 8) -> List[Dict[str, Any]]:
+    """Poslední AI pozadí mockupů (název + seed/model z dokladu původu)."""
+    folder = core.PROJECT_ROOT / "automation" / "1_Mockup_Sablony" / "pozadi_ai"
+    if not folder.is_dir():
+        return []
+    items = []
+    for path in sorted(folder.glob("*.png"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
+        meta = {}
+        sidecar = path.with_suffix(".pollinations.json")
+        if sidecar.is_file():
+            try:
+                meta = json.loads(sidecar.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+        items.append({"name": path.name, "model": meta.get("model", ""),
+                      "seed": meta.get("seed", "")})
+    return items
+
+
 def generate_from_list():
     """Vygeneruje produkty podle data/prompts.json (při úplném neúspěchu vyhodí výjimku, ne "hotovo")."""
     result = _robot().run_list_mode() or {}

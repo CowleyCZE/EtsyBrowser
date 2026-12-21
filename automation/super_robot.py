@@ -49,8 +49,7 @@ from src.progress import Cancelled, check_cancel, report  # průběh/rušení ú
 from src.logger import emit  # print -> logging (úrovně, jediný rotační log, výstup zachytí i GUI úlohy)
 
 # --- 1. KONFIGURACE ---
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY") 
 GEMINI_GEN_API_KEY = os.getenv("GEMINI_GEN_API_KEY")
 
 # Etsy konfigurace (tokeny řeší EtsyClient.from_env() z oauth/etsy_tokens.json)
@@ -84,19 +83,6 @@ _GROQ_CONFIG = {}
 GROQ_MODEL = "openai/gpt-oss-120b"
 GROQ_TIMEOUT = 60.0
 GROQ_MAX_RETRIES = 3
-
-# --- OPENROUTER: záloha textových úloh při výpadku/limitu Groqu (sekce "openrouter") ---
-# Jen připnutý bezplatný model s příponou :free (ověřeno 21. 12. 2026:
-# google/gemma-4-31b-it:free, kontext 262 144 tokenů, váhy Apache 2.0;
-# alternativa z-ai/glm-5.3:free má vlastní GLM-5.3 licenci). Náhodný router
-# openrouter/free se záměrně nepoužívá: práva k výstupu i datová politika
-# se řídí podmínkami konkrétního modelu. Limity free modelů: 20 požadavků/min
-# a 50/den bez nákupu kreditů (rozpočet 0 €, kredity se nekupují).
-_OPENROUTER_CONFIG = {}
-OPENROUTER_ENABLED = True
-OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
-OPENROUTER_TIMEOUT = 60.0
-OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
 def _apply_paths(paths: dict) -> None:
@@ -132,7 +118,6 @@ def _apply_project_config() -> None:
     """Nacte config.json a z nej ceny a Groq nastaveni (volano lazne nebo z reload_config)."""
     global _PROJECT_CONFIG, DEFAULT_PRICE_SINGLE, DEFAULT_PRICE_BUNDLE
     global _GROQ_CONFIG, GROQ_MODEL, GROQ_TIMEOUT, GROQ_MAX_RETRIES
-    global _OPENROUTER_CONFIG, OPENROUTER_ENABLED, OPENROUTER_MODEL, OPENROUTER_TIMEOUT
     _PROJECT_CONFIG = _load_project_config()
     prices = _PROJECT_CONFIG.get("prices", {})
     DEFAULT_PRICE_SINGLE = float(prices.get("single", 5.90))
@@ -141,15 +126,6 @@ def _apply_project_config() -> None:
     GROQ_MODEL = _GROQ_CONFIG.get("model", "openai/gpt-oss-120b")
     GROQ_TIMEOUT = float(_GROQ_CONFIG.get("timeout", 60))
     GROQ_MAX_RETRIES = int(_GROQ_CONFIG.get("max_retries", 3))
-    _OPENROUTER_CONFIG = _PROJECT_CONFIG.get("openrouter", {})
-    if not isinstance(_OPENROUTER_CONFIG, dict):
-        _OPENROUTER_CONFIG = {}
-    OPENROUTER_ENABLED = bool(_OPENROUTER_CONFIG.get("enabled", True))
-    OPENROUTER_MODEL = str(_OPENROUTER_CONFIG.get("model") or "google/gemma-4-31b-it:free").strip()
-    try:
-        OPENROUTER_TIMEOUT = float(_OPENROUTER_CONFIG.get("timeout", 60))
-    except (TypeError, ValueError):
-        OPENROUTER_TIMEOUT = 60.0
     _apply_paths(_PROJECT_CONFIG.get("paths", {}) if isinstance(_PROJECT_CONFIG.get("paths", {}), dict) else {})
 
 
@@ -177,11 +153,9 @@ def _is_model_missing(exc) -> bool:
     return getattr(exc, "status_code", None) == 404 or "model_not_found" in text or "decommissioned" in text
 
 
-def _groq_complete_direct(client, prompt: str) -> str:
+def groq_complete(client, prompt: str) -> str:
     """Jedno chat volání Groq; když model z configu neexistuje, zkusí náhradní a zapamatuje si fungující."""
     global GROQ_MODEL
-    if client is None:
-        raise RuntimeError("Chybí GROQ_API_KEY v .env souboru.")
     candidates = [GROQ_MODEL] + [m for m in GROQ_FALLBACK_MODELS if m != GROQ_MODEL]
     last_error = None
     for model in candidates:
@@ -201,88 +175,6 @@ def _groq_complete_direct(client, prompt: str) -> str:
             GROQ_MODEL = model
         return completion.choices[0].message.content or ""
     raise last_error
-
-
-def openrouter_available() -> bool:
-    """True, když je záloha zapnutá a klíč je nastavený (bez ohledu na platnost modelu)."""
-    return bool(OPENROUTER_ENABLED and str(OPENROUTER_API_KEY or "").strip())
-
-
-def openrouter_complete(prompt: str) -> str:
-    """Jeden záložní dotaz na připnutý bezplatný model OpenRouteru.
-
-    Bezplatnost se vynucuje v kódu: povolený je jen model končící :free,
-    žádné pole models s placeným fallbackem se neposílá. Požadavek jde jen
-    na poskytovatele, kteří data nesbírají (provider.data_collection=deny).
-    Do logu patří použitý poskytovatel a model (licenční evidence),
-    nikdy prompt ani klíč.
-    """
-    _ensure_project_config()
-    if not OPENROUTER_ENABLED:
-        raise RuntimeError("OpenRouter záloha je v config.json (openrouter.enabled) vypnutá.")
-    api_key = str(OPENROUTER_API_KEY or "").strip()
-    if not api_key:
-        raise RuntimeError("Chybí OPENROUTER_API_KEY v .env souboru.")
-    model = str(OPENROUTER_MODEL or "").strip()
-    if not model.endswith(":free"):
-        emit("super_robot", logging.WARNING,
-             f"   ⚠️ OpenRouter model '{model}' nekončí :free – záloha odmítnuta (rozpočet 0 €, žádné placené volání).")
-        raise RuntimeError(f"OpenRouter model '{model}' není bezplatný (:free); záloha se nevolá.")
-    response = requests.post(
-        OPENROUTER_CHAT_URL,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "provider": {"data_collection": "deny"},
-        },
-        timeout=OPENROUTER_TIMEOUT,
-    )
-    if response.status_code != 200:
-        detail = ""
-        try:
-            detail = str((response.json().get("error") or {}).get("message") or "")[:200]
-        except (ValueError, AttributeError):
-            detail = ""
-        raise RuntimeError(f"OpenRouter vrátil HTTP {response.status_code}" + (f": {detail}" if detail else "") + ".")
-    data = response.json()
-    try:
-        content = data["choices"][0]["message"]["content"] or ""
-    except (KeyError, IndexError, TypeError) as e:
-        raise RuntimeError("OpenRouter odpověď neobsahuje text (choices[0].message.content).") from e
-    used_model = str(data.get("model") or model)
-    provider = str(data.get("provider") or "").strip()
-    emit("super_robot", logging.INFO,
-         f"   ℹ️ Záloha OpenRouter: model {used_model}" + (f", poskytovatel {provider}" if provider else "") + ".")
-    return content
-
-
-def groq_complete(client, prompt: str) -> str:
-    """Textová úloha: nejdřív Groq (včetně náhradních modelů), při selhání jeden pokus přes OpenRouter.
-
-    Záloha se volá jen při chybě Groqu (limit 429, výpadek, timeout,
-    chybějící klíč/klient) a jen když je nastavený OPENROUTER_API_KEY;
-    jinak se vrátí původní chyba Groqu beze změny chování. Neúspěšné
-    pokusy se u OpenRouteru počítají do denního limitu, proto přesně
-    jeden pokus bez opakování.
-    """
-    try:
-        return _groq_complete_direct(client, prompt)
-    except Cancelled:
-        raise
-    except Exception as groq_error:  # noqa: BLE001
-        if not openrouter_available():
-            raise
-        emit("super_robot", logging.WARNING,
-             f"   ⚠️ Groq selhal ({groq_error}); zkouším zálohu OpenRouter ({OPENROUTER_MODEL}).")
-        try:
-            return openrouter_complete(prompt)
-        except Cancelled:
-            raise
-        except Exception as openrouter_error:  # noqa: BLE001
-            raise RuntimeError(
-                f"Textová úloha selhala u obou poskytovatelů. Groq: {groq_error} | OpenRouter: {openrouter_error}"
-            ) from groq_error
 
 # === STRUKTURA ADRESÁŘŮ ===
 # Data a konfigurace
@@ -334,55 +226,227 @@ def ensure_dirs() -> None:
         os.makedirs(directory, exist_ok=True)
 
 
-def generate_image(prompt, width=None, height=None):
-    """Pollinations Flux. Výchozí 1536x2048 (poměr 3:4, config.json -> "image": {width, height}).
+# --- Pollinations (bod 89): kanonický model, evidence původu, varianty ---
+# Alias "flux" v katalogu gen.pollinations.ai/image/models (ověřeno
+# 21. 12. 2026) míří na black-forest-labs/flux.1-schnell (0,002 Pollen/obraz,
+# paid_only=false, tj. lze platit Quest Pollen). FLUX.1 [schnell] je pod
+# Apache 2.0 (komerční použití modelu povoleno); podmínky Pollinations ale
+# říkají "Model licences vary; verify before commercial use", proto se do
+# evidence zapisuje kanonický model, ne alias. Přepsat lze POLLINATIONS_MODEL
+# v .env / Nastavení; jiný model = před prodejem ověřit jeho licenci.
+POLLINATIONS_DEFAULT_MODEL = "black-forest-labs/flux.1-schnell"
+POLLINATIONS_TERMS_URL = "https://pollinations.ai/terms"
+POLLINATIONS_MODEL_LICENSES = {
+    "black-forest-labs/flux.1-schnell": "Apache 2.0 (FLUX.1 [schnell], Black Forest Labs)",
+}
+# Strop čekání podle Retry-After, aby úloha nevisela donekonečna.
+POLLINATIONS_MAX_RETRY_WAIT = 180
 
-    Při chybě 429/5xx, timeoutu nebo vadném obrázku zkouší až 3x s rostoucím zpožděním.
+
+class PollinationsInsufficientBalance(RuntimeError):
+    """HTTP 402: nedostatek Pollen. Tvrdé zastavení, nikdy nedobíjet samo."""
+
+
+def pollinations_model(model=None) -> str:
+    """Kanonické ID modelu: parametr > POLLINATIONS_MODEL > výchozí schnell."""
+    return str(model or os.getenv("POLLINATIONS_MODEL", "") or "").strip() or POLLINATIONS_DEFAULT_MODEL
+
+
+def _pollinations_metadata(prompt, model, seed, width, height) -> dict:
+    """Evidence původu výstupu pro licenční evidenci produktu (bod 89)."""
+    from datetime import timezone
+
+    return {
+        "provider": "Pollinations (gen.pollinations.ai)",
+        "model": model,
+        "seed": seed,
+        "prompt": prompt,
+        "width": width,
+        "height": height,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "terms_url": POLLINATIONS_TERMS_URL,
+        "model_license": POLLINATIONS_MODEL_LICENSES.get(
+            model, "neověřeno – před komerčním použitím ověř licenci modelu"),
+    }
+
+
+def write_provenance_sidecar(image_path, metadata) -> str:
+    """Zapíše <obraz>.pollinations.json vedle obrázku; vrací cestu dokladu."""
+    sidecar = os.path.splitext(str(image_path))[0] + ".pollinations.json"
+    with open(sidecar, "w", encoding="utf-8") as f:
+        json.dump(metadata, f, indent=2, ensure_ascii=False)
+    return sidecar
+
+
+def _retry_after_seconds(headers) -> float | None:
+    """Retry-After v sekundách (číslo i HTTP datum); None když chybí/nejde přečíst."""
+    raw = ""
+    try:
+        raw = str((headers or {}).get("Retry-After") or (headers or {}).get("retry-after") or "").strip()
+    except AttributeError:
+        return None
+    if not raw:
+        return None
+    if raw.isdigit():
+        return float(raw)
+    try:
+        from email.utils import parsedate_to_datetime
+        from datetime import timezone
+
+        when = parsedate_to_datetime(raw)
+        if when is not None:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def _wait_cancellable(seconds) -> None:
+    """Čeká po sekundách, aby šla úloha mezitím zrušit (check_cancel)."""
+    remaining = float(seconds)
+    while remaining > 0:
+        check_cancel()
+        step = min(1.0, remaining)
+        time.sleep(step)
+        remaining -= step
+
+
+def generate_image(prompt, width=None, height=None, model=None, seed=None,
+                   return_metadata=False):
+    """Pollinations obrázek kanonickým modelem (výchozí FLUX.1 schnell).
+
+    Výchozí 1536x2048 (poměr 3:4, config.json -> "image": {width, height}).
+    Při chybě 429/5xx, timeoutu nebo vadném obrázku zkouší až 3x; u 429
+    respektuje hlavičku Retry-After. HTTP 402 (nedostatek Pollen) je tvrdé
+    zastavení: vyhodí PollinationsInsufficientBalance, aplikace nikdy sama
+    nedobíjí ani nepřechází na placený model (rozpočet 0 €).
+    S return_metadata=True vrací (obrázek, evidence původu) resp. (None, None).
     """
     # Klíč se čte z .env/proměnné prostředí - NIKDY ho nezapisuj do kódu!
     api_key = os.getenv("POLLINATIONS_API_KEY")
     if not api_key:
         emit("super_robot", logging.ERROR, "   ❌ Chybí POLLINATIONS_API_KEY v .env souboru - generování přeskočeno.")
-        return None
+        return (None, None) if return_metadata else None
 
     cfg = _ensure_project_config().get("image", {})
     cfg = cfg if isinstance(cfg, dict) else {}
     width = int(width or cfg.get("width", 1536))
     height = int(height or cfg.get("height", 2048))
-    emit("super_robot", logging.INFO, f"   Generování obrazu (Pollinations.ai Flux {width}x{height})...")
+    model = pollinations_model(model)
+    emit("super_robot", logging.INFO, f"   Generování obrazu (Pollinations {model} {width}x{height})...")
 
     base_url = "https://gen.pollinations.ai/image"
-    # Seed: výchozí je náhodný (každá generace jiný obrázek); pro reprodukovatelnost nastav POLLINATIONS_SEED v .env.
+    # Seed: parametr > POLLINATIONS_SEED v .env > náhodný (každá generace jiný obrázek).
     seed_env = os.getenv("POLLINATIONS_SEED", "").strip()
+    fixed_seed = seed if seed is not None else (int(seed_env) if seed_env.isdigit() else None)
     headers = {"Authorization": f"Bearer {api_key}"}
     encoded_prompt = urllib.parse.quote(f"{prompt}, 8k, centered, masterpiece")
     url = f"{base_url}/{encoded_prompt}"
 
-    for attempt, delay in enumerate((0, 8, 20), 1):
+    delay = 0.0
+    for attempt in range(1, 4):
         if delay:
-            emit("super_robot", logging.INFO, f"   ⏳ Další pokus za {delay} s ({attempt}/3)")
-            for _ in range(delay):
-                check_cancel()
-                time.sleep(1)
-        seed = int(seed_env) if seed_env.isdigit() else random.randint(1, 2**31 - 1)
-        params = {"model": "flux", "width": width, "height": height, "seed": seed, "nologo": "true"}
+            emit("super_robot", logging.INFO, f"   ⏳ Další pokus za {delay:.0f} s ({attempt}/3)")
+            _wait_cancellable(delay)
+        attempt_seed = fixed_seed if fixed_seed is not None else random.randint(1, 2**31 - 1)
+        params = {"model": model, "width": width, "height": height,
+                  "seed": attempt_seed, "nologo": "true"}
         try:
             r = requests.get(url, headers=headers, params=params, timeout=180)
         except requests.RequestException as e:
             emit("super_robot", logging.ERROR, f"   ❌ Chyba při generování: {e}")
+            delay = (8, 20)[min(attempt - 1, 1)]
             continue
         if r.status_code == 200:
             try:
                 img = Image.open(io.BytesIO(r.content))
                 img.load()
-                return img
             except Exception as e:  # noqa: BLE001 - vadný obrázek = zkusit znovu
                 emit("super_robot", logging.ERROR, f"   ❌ Odpověď není platný obrázek: {e}")
+                delay = (8, 20)[min(attempt - 1, 1)]
                 continue
+            metadata = _pollinations_metadata(prompt, model, attempt_seed, width, height)
+            return (img, metadata) if return_metadata else img
+        if r.status_code == 402:
+            message = ("Pollinations: nedostatek Pollen (HTTP 402) – generování zastaveno. "
+                       "Zkontroluj zůstatek Quest/Paid Pollen na enter.pollinations.ai, "
+                       "případně uplatni Quest odměny. Aplikace sama nedobíjí (rozpočet 0 €); "
+                       "do té doby použij lokální mockupy (render_mockup).")
+            emit("super_robot", logging.ERROR, f"   ❌ {message}")
+            raise PollinationsInsufficientBalance(message)
         emit("super_robot", logging.ERROR, f"   ❌ Chyba API: {r.status_code} - {r.text[:200]}")
-        if r.status_code != 429 and r.status_code < 500:
+        if r.status_code == 429:
+            retry_after = _retry_after_seconds(getattr(r, "headers", None))
+            delay = min(retry_after, POLLINATIONS_MAX_RETRY_WAIT) if retry_after is not None else (8, 20)[min(attempt - 1, 1)]
+            continue
+        if r.status_code < 500:
             break  # chyba klienta (např. 401/400) se opakováním nevyřeší
-    return None
+        delay = (8, 20)[min(attempt - 1, 1)]
+    return (None, None) if return_metadata else None
+
+
+def _unique_path(directory, filename) -> str:
+    """Cesta, která nepřepíše existující soubor (přidá _2, _3, …)."""
+    path = os.path.join(directory, filename)
+    stem, ext = os.path.splitext(filename)
+    n = 2
+    while os.path.exists(path):
+        path = os.path.join(directory, f"{stem}_{n}{ext}")
+        n += 1
+    return path
+
+
+def generate_image_variants(prompt, n=3, width=None, height=None, model=None,
+                            seed_base=None, output_dir=None, purpose="variant"):
+    """Dávkové varianty návrhu: 2–4 obrázky sekvenčně, každý s jiným seedem.
+
+    Sekvenční běh šetří RAM notebooku (8 GiB) i limity API. Ukládá PNG do
+    output_dir (výchozí vstupní fronta _To_Edit) bez přepisování a ke každé
+    variantě doklad původu <soubor>.pollinations.json. Průběh a zrušení jdou
+    přes stávající job mechanismus (report/check_cancel). Při 402 se dávka
+    tvrdě zastaví (PollinationsInsufficientBalance), hotové varianty zůstanou.
+    Vrací seznam {"path", "evidence_path", "metadata"}.
+    """
+    if not 2 <= int(n) <= 4:
+        raise ValueError("Počet variant musí být 2–4.")
+    n = int(n)
+    directory = str(output_dir or TO_EDIT_DIR)
+    os.makedirs(directory, exist_ok=True)
+    base = int(seed_base) if seed_base is not None else random.randint(1, 2**31 - 1 - n)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    results = []
+    for i in range(1, n + 1):
+        check_cancel()
+        report(100 * (i - 1) / n, f"Generuji variantu {i}/{n} (Pollinations)")
+        seed = base + i - 1
+        img, metadata = generate_image(prompt, width, height, model=model, seed=seed,
+                                       return_metadata=True)
+        if img is None:
+            emit("super_robot", logging.WARNING, f"   ⚠️ Varianta {i}/{n} se nepodařila, pokračuji další.")
+            continue
+        metadata = dict(metadata, purpose=purpose, variant=f"{i}/{n}")
+        filename = f"pollinations_{purpose}_{stamp}_v{i}_seed{seed}.png"
+        path = _unique_path(directory, filename)
+        img.save(path)
+        evidence = write_provenance_sidecar(path, metadata)
+        emit("super_robot", logging.INFO, f"   ✅ Varianta {i}/{n} uložena: {os.path.basename(path)}")
+        results.append({"path": path, "evidence_path": evidence, "metadata": metadata})
+    report(100, f"Hotovo: {len(results)}/{n} variant")
+    return results
+
+
+def generate_mockup_backgrounds(prompt, n=2, width=2048, height=1536, model=None,
+                                output_dir=None):
+    """Volitelná AI pozadí mockupů do samostatné složky (ne do fronty produktů).
+
+    Lokální render_mockup z PNG šablon zůstává zálohou při výpadku/limitu;
+    pozadí je jen podklad, prodejní soubor vzniká až složením mockupu.
+    """
+    directory = str(output_dir or os.path.join(MOCKUP_TEMPLATES_DIR, "pozadi_ai"))
+    return generate_image_variants(prompt, n=n, width=width, height=height, model=model,
+                                   output_dir=directory, purpose="pozadi")
 
 
 def _generate_image_legacy(prompt):
@@ -403,7 +467,7 @@ def _generate_image_legacy(prompt):
     seed = int(seed_env) if seed_env.isdigit() else random.randint(1, 2**31 - 1)
     
     params = {
-        "model": "flux",
+        "model": pollinations_model(),
         "width": 1024,
         "height": 1024,
         "seed": seed,
@@ -661,9 +725,8 @@ def reload_config() -> None:
     """
     global _PROJECT_CONFIG, _GROQ_CONFIG, DEFAULT_PRICE_SINGLE, DEFAULT_PRICE_BUNDLE
     global GROQ_MODEL, GROQ_TIMEOUT, GROQ_MAX_RETRIES, GROQ_API_KEY, ETSY_API_KEY, ETSY_SHOP_ID
-    global OPENROUTER_API_KEY, MOCKUP_TEMPLATES
+    global MOCKUP_TEMPLATES
     load_dotenv(os.path.join(PROJECT_ROOT, ".env"), override=True)
-    OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     ETSY_API_KEY = os.getenv("ETSY_API_KEY")
     ETSY_SHOP_ID = os.getenv("ETSY_SHOP_ID")
@@ -1647,16 +1710,22 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
     try:
         emit("super_robot", logging.INFO, f"\n🖼️  Začínám produkci {total} Art Printů do: {bundle_dir}")
         warnings = []  # S-7 ořez + neúplnost + mockupy → listing_data.json
+        ai_provenance = []  # evidence původu AI obrazů (bod 89) → listing_data.json
         for i, prompt in enumerate(prompts, 1):
             check_cancel()
             step(0.6 * (i - 1) / max(total, 1), f"Generuji obraz {i}/{total}")
             emit("super_robot", logging.INFO, f"\n--- Obraz {i}/{total} ---")
-            img = generate_image(prompt)
+            img, provenance = generate_image(prompt, return_metadata=True)
             if not img:
                 emit("super_robot", logging.WARNING, f"   ⚠️ Obraz {i}/{total} se nepodařilo vygenerovat, přeskakuji.")
                 continue
             art_name = f"Art_{chr(65 + len(images))}"  # souvislé Art_A, Art_B, ... i při vynechaném obrazu
-            img.save(os.path.join(masters_dir, f"{art_name}.png"))
+            master_path = os.path.join(masters_dir, f"{art_name}.png")
+            img.save(master_path)
+            if provenance:
+                provenance = dict(provenance, file=f"00_Masters/{art_name}.png")
+                write_provenance_sidecar(master_path, provenance)
+                ai_provenance.append(provenance)
             images.append(img)
             art_print_dir = os.path.join(print_dir, art_name)
             os.makedirs(art_print_dir, exist_ok=True)
@@ -1703,6 +1772,10 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
             listing_data["research"] = summary
             with open(os.path.join(metadata_dir, "market_research.json"), "w", encoding="utf-8") as f:
                 json.dump({k: v for k, v in trend.items() if k != "prompts"}, f, indent=2, ensure_ascii=False)
+        if ai_provenance:
+            listing_data["ai_provenance"] = ai_provenance
+            with open(os.path.join(metadata_dir, "pollinations_evidence.json"), "w", encoding="utf-8") as f:
+                json.dump(ai_provenance, f, indent=2, ensure_ascii=False)
         listing_data["images_generated"] = len(images)
         listing_data["images_planned"] = total
         if incomplete:
@@ -2587,7 +2660,7 @@ def run_list_mode():
                     emit("super_robot", logging.INFO, f"\n--- Generuji {i}/{len(tasks)} ---")
                     emit("super_robot", logging.INFO, f"📝 Prompt: {prompt[:60]}...")
                     
-                    img = generate_image(prompt)
+                    img, provenance = generate_image(prompt, return_metadata=True)
 
                     if img:
                         if custom_name:
@@ -2599,6 +2672,8 @@ def run_list_mode():
                             
                         save_path = os.path.join(batch_dir, filename)
                         img.save(save_path)
+                        if provenance:
+                            write_provenance_sidecar(save_path, provenance)
                         emit("super_robot", logging.INFO, f"   ✅ Uloženo: {filename}")
                         result["ok"] += 1
                     else:

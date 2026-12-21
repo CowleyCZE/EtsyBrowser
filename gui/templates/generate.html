@@ -77,6 +77,41 @@
 </div>
 
 <div class="card">
+  <h2>Varianty návrhu / pozadí mockupů (Pollinations)</h2>
+  <p class="muted">Vygeneruje 2–4 varianty téhož promptu s různými seedy (sekvenčně, šetří paměť i limity) modelem <code>{{ pollinations_model }}</code>. Varianty návrhu jdou do fronty níže ke galerii a výběru, pozadí mockupů do samostatné složky <code>automation/1_Mockup_Sablony/pozadi_ai</code>. Ke každému obrázku vznikne doklad původu <code>.pollinations.json</code> (model, seed, prompt, datum) pro licenční evidenci. Při nedostatku Pollen (402) úloha zastaví a nic se nedobíjí; lokální mockupy z PNG šablon zůstávají zálohou.</p>
+  {% if missing_pollinations %}
+  <div class="flash bad">Nejdřív doplň v <a href="/settings">Nastavení</a>: {{ missing_pollinations | join(', ') }}.</div>
+  {% endif %}
+  <form method="post" action="/generate/variants">
+    <label>Prompt
+      <input type="text" name="prompt" maxlength="500" required placeholder="např. minimalist botanical line art, beige background, printable wall art">
+    </label>
+    <label>Počet variant
+      <select name="count">
+        <option value="2">2</option>
+        <option value="3" selected>3</option>
+        <option value="4">4</option>
+      </select>
+    </label>
+    <label>Účel
+      <select name="purpose">
+        <option value="variant" selected>Varianty návrhu (do fronty)</option>
+        <option value="pozadi">Pozadí mockupů (samostatná složka)</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button class="btn" type="submit" {% if missing_pollinations %}disabled{% endif %}>Generovat varianty</button>
+    </div>
+  </form>
+  {% if mockup_backgrounds %}
+  <h3>Poslední AI pozadí mockupů</h3>
+  <ul>
+    {% for b in mockup_backgrounds %}<li><code>{{ b.name }}</code>{% if b.model %} · {{ b.model }}{% endif %}{% if b.seed %} · seed {{ b.seed }}{% endif %}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</div>
+
+<div class="card">
   <h2>Import průzkumu z libovolné AI</h2>
   <p class="muted">Postup: (1) zkopíruj prompt do ChatGPT, Gemini, Claude nebo jiné AI s přístupem na web, (2) zkopíruj celou její odpověď (JSON) do pole níže, (3) zkontroluj náhled a potvrď vytvoření bundlu. Počet obrazů, cena, styl, prompty i SEO se převezmou z JSON.</p>
   <form method="get" action="/generate">

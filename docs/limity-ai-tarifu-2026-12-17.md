@@ -22,33 +22,45 @@ deně (1 produkt ≈ 3–5 volání: title, description, tags, případné opako
 Dávkové generování více produktů za den může limit narazit — plánovat po 2–3
 producitech denně nebo přejít na placený tarif.
 
-## Pollinations (obrázky/mockupy, model flux)
+## Pollinations (obrázky/mockupy, FLUX.1 schnell)
 
-Aplikace volá `https://gen.pollinations.ai/image/{prompt}?model=flux…`
-(`automation/super_robot.py`) a používá `POLLINATIONS_API_KEY`.
+Aktualizace 21. 12. 2026 (bod 89): ověřeno v živém katalogu
+`gen.pollinations.ai/image/models`. Aplikace volá
+`https://gen.pollinations.ai/image/{prompt}?model=black-forest-labs/flux.1-schnell…`
+(`automation/super_robot.py`, přepsatelné `POLLINATIONS_MODEL`) a používá
+`POLLINATIONS_API_KEY` (sk_ klíč). Katalogové „neomezeně bez registrace“ už
+neplatí: bez klíče a kladného Quest/placeného zůstatku Pollen generování
+neproběhne (HTTP 402).
 
-| Limit (anonymně / bez klíče) | Hodnota |
+| Položka (katalog 21. 12. 2026) | Hodnota |
 |---|---|
-| Text (Classic API) | 100 odpovědí/IP/den, reset o půlnoci UTC (od 26. 11. 2026), nad limit HTTP 402 |
-| Rychlost obrázků | cca 1 obrázek / 15 s (flux, Z-Image, Klein) |
-| Prompt | max 16 000 znaků (free text) |
-| Obrázky flux | bez pevného denního limitu, ale s tempem 1/15 s ≈ 5 760/den teoreticky |
+| Kanonický model (dřívější alias `flux`) | `black-forest-labs/flux.1-schnell` |
+| Cena | 0,002 Pollen/obraz (1 Pollen ≈ 1 USD), `paid_only=false` — lze platit Quest Pollen |
+| Zero-price obrazový model | v katalogu žádný (`image/models?free=true` prázdné) |
+| Licence modelu | FLUX.1 [schnell] Apache 2.0 (komerční použití modelu povoleno); podmínky Pollinations: „Model licences vary; verify before commercial use“ |
+| Anonymní Classic | jen náhledová záloha (malé rozlišení), ne pro prodejní soubory |
 
-Zdroje: agentdeals.dev/vendor/pollinations-ai, freellmapihub.com/p/pollinations,
-aicredits.dev/submissions/113-pollinations-ai-free-api-no-signup-required.
+Quest Pollen je jednorázový, ne trvalý free tarif: po vyčerpání přijde 402
+a aplikace tvrdě zastaví (nikdy sama nedobíjí, rozpočet 0 €). U 429 se
+respektuje hlavička `Retry-After`. Zůstatek ukazuje Diagnostika v GUI
+(`/account/balance`, má-li k němu klíč oprávnění), jinak
+enter.pollinations.ai. Ke každému vygenerovanému obrázku vzniká doklad
+původu `.pollinations.json` (model, seed, prompt, datum, podmínky) pro
+licenční evidenci; publikace dál jen po schválení a doložení licencí.
 
-Pozn. k tarifu „Seed" (registrace zdarma): 0,15 Pollen/hod, vyšší limity
-a bez vodoznaku; Pollen 1 USD/1. Aplikace má klíč — po revokaci uniklého
-klíče (P0) si založit nový účet; bez klíče funguje anonymní režim s limity
-výše.
+Starší orientační limity (17. 12. 2026, veřejné zdroje): text Classic
+100 odpovědí/IP/den anonymně, rychlost obrázků cca 1/15 s. Zdroje:
+gen.pollinations.ai/image/models (živý katalog, 21. 12. 2026),
+huggingface.co/black-forest-labs/FLUX.1-schnell (licence apache-2.0).
 
 ## Náhradní postup při vyčerpání (bod 82, runbook)
 
 1. **Groq 429/limit:** přepnout `groq.model` v `config.json` na jiný free model
    (např. `gpt-oss-20b` — nižší tokenové limity se ale liší, ověřit v konsoli),
    nebo počkat do resetu (den/UTC), nebo práci rozložit na další dny.
-2. **Pollinations 402/429:** dodržet tempo ≥ 15 s/obrázek (aplikace generuje
-   mockupy dávkově — mezi obrázky čekat), případně použít lokální fallback
+2. **Pollinations 402/429:** 402 = nedostatek Pollen, aplikace zastaví a
+   nedobíjí — uplatnit Quest odměny, nebo počkat a použít lokální fallback.
+   429 se řeší podle `Retry-After`. Lokální fallback:
    `render_mockup` bez AI (skládání z PNG šablon, které je jádro mockupů
    stejně) — obrázky produktů nemusí vznikat generováním vůbec.
 3. **Obojí:** generování je vždy úloha s `job_id` a logem — při limitu úloha

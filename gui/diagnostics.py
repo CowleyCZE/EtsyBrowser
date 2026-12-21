@@ -20,7 +20,8 @@ PING_TIMEOUT = 5.0
 MIN_FREE_GB = 1.0
 GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 POLLINATIONS_URL = "https://gen.pollinations.ai/image/ping?width=64&height=64"
-OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
+POLLINATIONS_BALANCE_URL = "https://gen.pollinations.ai/account/balance"
+POLLINATIONS_DEFAULT_MODEL = "black-forest-labs/flux.1-schnell"
 
 
 def _ping(url: str, headers: Optional[Dict[str, str]] = None) -> Tuple[bool, str]:
@@ -38,29 +39,36 @@ def _ping(url: str, headers: Optional[Dict[str, str]] = None) -> Tuple[bool, str
     return False, f"HTTP {code}"
 
 
-def _openrouter_key_check(api_key: str) -> Tuple[bool, str]:
-    """GET /api/v1/key: ověří klíč a vrátí zbývající denní limit free modelů.
-
-    Klíč se nikam nevypisuje; detail obsahuje jen počty dotazů.
-    """
-    req = urllib.request.Request(
-        OPENROUTER_KEY_URL, headers={"Authorization": f"Bearer {api_key}"}, method="GET")
+def _fetch_json(url: str, headers: Optional[Dict[str, str]] = None):
+    """GET JSON; vrací (data|None, detail). Nikdy nevyhodí výjimku."""
     try:
+        req = urllib.request.Request(url, headers=headers or {}, method="GET")
         with urllib.request.urlopen(req, timeout=PING_TIMEOUT) as resp:
-            code = resp.status
-            payload = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+            return json.loads(resp.read().decode("utf-8", "replace")), f"HTTP {resp.status}"
     except urllib.error.HTTPError as exc:
-        return False, f"OpenRouter: {_http_detail(f'HTTP {exc.code}')}"
+        return None, f"HTTP {exc.code}"
     except Exception as exc:  # noqa: BLE001 - diagnostika nesmí spadnout na síti
-        return False, f"OpenRouter: {str(exc) or type(exc).__name__}"
-    if not (200 <= code < 400):
-        return False, f"OpenRouter: {_http_detail(f'HTTP {code}')}"
-    data = payload.get("data") if isinstance(payload, dict) else None
-    daily = data.get("free_model_daily_requests") if isinstance(data, dict) else None
-    if isinstance(daily, dict) and daily.get("remaining") is not None:
-        return True, (f"Klíč platí; zbývá {daily.get('remaining')} z {daily.get('limit')} "
-                      f"bezplatných dotazů na dnešek (použito {daily.get('used')}).")
-    return True, "Klíč platí, API odpovídá (denní limit free modelů se nepodařilo přečíst)."
+        return None, str(exc) or type(exc).__name__
+
+
+def _balance_value(data) -> Optional[float]:
+    """Zůstatek Pollen z odpovědi /account/balance (různé tvary pole)."""
+    if not isinstance(data, dict):
+        return None
+    for key in ("balance", "pollen", "amount", "credits", "total"):
+        value = data.get(key)
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, str):
+            try:
+                return float(value)
+            except ValueError:
+                pass
+        if isinstance(value, dict):
+            nested = _balance_value(value)
+            if nested is not None:
+                return nested
+    return None
 
 
 def _row(name: str, ok: bool, detail: str, tip: str = "") -> Dict[str, Any]:
@@ -92,16 +100,6 @@ def run_checks() -> List[Dict[str, Any]]:
         checks.append(_row("Groq API klíč", ok, "Klíč platí, API odpovídá." if ok else f"Groq: {_http_detail(detail)}.",
                            "" if ok else "Zkontroluj klíč v Nastavení (po uložení restart GUI není potřeba)."))
 
-    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
-    if not openrouter_key:
-        checks.append(_row("OpenRouter API klíč (záloha textů)", True,
-                           "Není nastaven — záloha při výpadku Groqu neběží, vše funguje jako dosud.",
-                           "Pro zálohu doplň klíč v Nastavení (účet zdarma, bez nákupu kreditů)."))
-    else:
-        ok, detail = _openrouter_key_check(openrouter_key)
-        checks.append(_row("OpenRouter API klíč (záloha textů)", ok, detail,
-                           "" if ok else "Zkontroluj klíč v Nastavení (po uložení restart GUI není potřeba)."))
-
     poll_key = os.getenv("POLLINATIONS_API_KEY", "").strip()
     headers = {"Authorization": f"Bearer {poll_key}"} if poll_key else None
     ok, detail = _ping(POLLINATIONS_URL, headers)
@@ -110,10 +108,29 @@ def run_checks() -> List[Dict[str, Any]]:
                            "Klíč platí, API odpovídá." if ok else f"Pollinations: {_http_detail(detail)}.",
                            "" if ok else "Zkontroluj klíč v Nastavení (po uložení restart GUI není potřeba)."))
     else:
-        checks.append(_row("Pollinations API klíč", True,
-                           "Není nastaven — generování funguje i bez klíče, ale s limity "
-                           f"(anonymní ping: {detail}).",
-                           "Pro vyšší limity doplň klíč v Nastavení."))
+        checks.append(_row("Pollinations API klíč", False,
+                           "Není nastaven — gen.pollinations.ai vyžaduje sk_ klíč "
+                           "a kladný Quest/placený zůstatek Pollen.",
+                           "Doplň klíč v Nastavení (enter.pollinations.ai/keys)."))
+    model = os.getenv("POLLINATIONS_MODEL", "").strip() or POLLINATIONS_DEFAULT_MODEL
+    if poll_key:
+        data, balance_detail = _fetch_json(POLLINATIONS_BALANCE_URL, headers)
+        balance = _balance_value(data)
+        if balance is not None:
+            checks.append(_row(
+                "Pollinations zůstatek (Pollen)", balance > 0,
+                f"Model {model}; zůstatek {balance:g} Pollen "
+                f"(FLUX.1 schnell cca 0,002 Pollen/obraz dle katalogu 21. 12. 2026).",
+                "" if balance > 0 else
+                "Zůstatek je nulový: uplatni Quest odměny na enter.pollinations.ai; "
+                "aplikace sama nedobíjí (rozpočet 0 €)."))
+        else:
+            # Klíč nemusí mít oprávnění číst zůstatek; to samo o sobě není chyba.
+            checks.append(_row(
+                "Pollinations zůstatek (Pollen)", True,
+                f"Model {model}; zůstatek se nepodařilo zjistit ({balance_detail}) "
+                "— klíč k tomu nemusí mít oprávnění.",
+                "Zůstatek ověř na enter.pollinations.ai."))
 
     etsy_key = os.getenv("ETSY_API_KEY", "").strip()
     checks.append(_row("Etsy API klíč", bool(etsy_key), "Nastaven." if etsy_key else "Není nastaven.",

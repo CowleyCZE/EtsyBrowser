@@ -246,8 +246,20 @@ def test_seo_generovani_bez_klice_selze_do_ukolu(manager_db, tmp_path, monkeypat
 def test_generovani_obrazku_jako_ukola_s_mockem(manager_db, tmp_path, monkeypatch):
     from src import jobs
 
-    monkeypatch.setattr("automation.super_robot.generate_image",
-                        lambda prompt, w, h: str(tmp_path / "obrazek.png"))
+    from PIL import Image
+
+    def fake_generate(prompt, w, h, model=None, seed=None, return_metadata=False):
+        img = Image.new("RGB", (8, 8), "red")
+        meta = {"provider": "Pollinations (gen.pollinations.ai)",
+                "model": model or "black-forest-labs/flux.1-schnell",
+                "seed": seed or 7, "prompt": prompt,
+                "generated_at": "2026-12-21T00:00:00+00:00",
+                "terms_url": "https://pollinations.ai/terms",
+                "model_license": "Apache 2.0"}
+        return (img, meta) if return_metadata else img
+
+    monkeypatch.setattr("automation.super_robot.generate_image", fake_generate)
+    monkeypatch.setattr("automation.super_robot.TO_EDIT_DIR", str(tmp_path))
     monkeypatch.setattr(jobs, "get_manager",
                         lambda: jobs.JobManager(history_path=tmp_path / "jobs.json",
                                                 log_dir=tmp_path))
@@ -265,7 +277,9 @@ def test_generovani_obrazku_jako_ukola_s_mockem(manager_db, tmp_path, monkeypatc
             break
         time.sleep(0.1)
     assert check.data["status"] == "done", check.data
-    assert check.data["result"]["image_path"].endswith("obrazek.png")
+    assert check.data["result"]["image_path"].endswith(".png")
+    assert check.data["result"]["metadata"]["model"] == "black-forest-labs/flux.1-schnell"
+    assert check.data["result"]["evidence_path"].endswith(".pollinations.json")
 
 
 def test_job_result_nezname_id_odmitne(manager_db, tmp_path, monkeypatch):

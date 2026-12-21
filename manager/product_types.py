@@ -173,6 +173,38 @@ def add_license_evidence(conn: sqlite3.Connection, product_id: int, *,
     return cursor.lastrowid
 
 
+def add_pollinations_evidence(conn: sqlite3.Connection, product_id: int, *,
+                              metadata: dict, proof_path: str) -> int:
+    """Zapíše evidenci původu AI výstupu (Pollinations) do licenses_assets.
+
+    metadata je doklad z generate_image (poskytovatel, kanonický model, seed,
+    prompt, datum, podmínky); proof_path míří na sidecar
+    <obraz>.pollinations.json. Bez kanonického modelu a dokladu záznam
+    nevznikne — alias typu "flux" licenci nedokládá. Publikační brána
+    (manager.publication) bez úplné evidence publikaci nepovolí.
+    """
+    model = _clean((metadata or {}).get("model"))
+    if not model or model == "flux":
+        raise ValueError(
+            "Evidence původu musí uvádět kanonický model (např. "
+            "black-forest-labs/flux.1-schnell), ne alias.")
+    license_name = _clean(metadata.get("model_license"))
+    if not license_name or license_name.startswith("neověřeno"):
+        raise ValueError(
+            f"Licence modelu {model} není doložená; před zápisem evidence ji ověř.")
+    restrictions = (
+        f"seed={metadata.get('seed')}; prompt={_clean(metadata.get('prompt'))}; "
+        f"vygenerováno={_clean(metadata.get('generated_at'))}; "
+        f"podmínky={_clean(metadata.get('terms_url'))}")
+    return add_license_evidence(
+        conn, product_id,
+        source=_clean(metadata.get("provider")) or "Pollinations (gen.pollinations.ai)",
+        license_name=f"{license_name}; model {model}",
+        proof_path=proof_path,
+        allowed_use="prodej digitálního wall-art produktu (po schválení majitelem)",
+        author=model, restrictions=restrictions)
+
+
 def _has_license_evidence(conn, product_id: int) -> bool:
     row = conn.execute(
         "SELECT 1 FROM licenses_assets WHERE product_id = ? "
