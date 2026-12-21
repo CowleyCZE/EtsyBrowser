@@ -49,7 +49,8 @@ from src.progress import Cancelled, check_cancel, report  # průběh/rušení ú
 from src.logger import emit  # print -> logging (úrovně, jediný rotační log, výstup zachytí i GUI úlohy)
 
 # --- 1. KONFIGURACE ---
-GROQ_API_KEY = os.getenv("GROQ_API_KEY") 
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
 GEMINI_GEN_API_KEY = os.getenv("GEMINI_GEN_API_KEY")
 
 # Etsy konfigurace (tokeny řeší EtsyClient.from_env() z oauth/etsy_tokens.json)
@@ -83,6 +84,19 @@ _GROQ_CONFIG = {}
 GROQ_MODEL = "openai/gpt-oss-120b"
 GROQ_TIMEOUT = 60.0
 GROQ_MAX_RETRIES = 3
+
+# --- OPENROUTER: záloha textových úloh při výpadku/limitu Groqu (sekce "openrouter") ---
+# Jen připnutý bezplatný model s příponou :free (ověřeno 21. 12. 2026:
+# google/gemma-4-31b-it:free, kontext 262 144 tokenů, váhy Apache 2.0;
+# alternativa z-ai/glm-5.3:free má vlastní GLM-5.3 licenci). Náhodný router
+# openrouter/free se záměrně nepoužívá: práva k výstupu i datová politika
+# se řídí podmínkami konkrétního modelu. Limity free modelů: 20 požadavků/min
+# a 50/den bez nákupu kreditů (rozpočet 0 €, kredity se nekupují).
+_OPENROUTER_CONFIG = {}
+OPENROUTER_ENABLED = True
+OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
+OPENROUTER_TIMEOUT = 60.0
+OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
 def _apply_paths(paths: dict) -> None:
@@ -118,6 +132,7 @@ def _apply_project_config() -> None:
     """Nacte config.json a z nej ceny a Groq nastaveni (volano lazne nebo z reload_config)."""
     global _PROJECT_CONFIG, DEFAULT_PRICE_SINGLE, DEFAULT_PRICE_BUNDLE
     global _GROQ_CONFIG, GROQ_MODEL, GROQ_TIMEOUT, GROQ_MAX_RETRIES
+    global _OPENROUTER_CONFIG, OPENROUTER_ENABLED, OPENROUTER_MODEL, OPENROUTER_TIMEOUT
     _PROJECT_CONFIG = _load_project_config()
     prices = _PROJECT_CONFIG.get("prices", {})
     DEFAULT_PRICE_SINGLE = float(prices.get("single", 5.90))
@@ -126,6 +141,15 @@ def _apply_project_config() -> None:
     GROQ_MODEL = _GROQ_CONFIG.get("model", "openai/gpt-oss-120b")
     GROQ_TIMEOUT = float(_GROQ_CONFIG.get("timeout", 60))
     GROQ_MAX_RETRIES = int(_GROQ_CONFIG.get("max_retries", 3))
+    _OPENROUTER_CONFIG = _PROJECT_CONFIG.get("openrouter", {})
+    if not isinstance(_OPENROUTER_CONFIG, dict):
+        _OPENROUTER_CONFIG = {}
+    OPENROUTER_ENABLED = bool(_OPENROUTER_CONFIG.get("enabled", True))
+    OPENROUTER_MODEL = str(_OPENROUTER_CONFIG.get("model") or "google/gemma-4-31b-it:free").strip()
+    try:
+        OPENROUTER_TIMEOUT = float(_OPENROUTER_CONFIG.get("timeout", 60))
+    except (TypeError, ValueError):
+        OPENROUTER_TIMEOUT = 60.0
     _apply_paths(_PROJECT_CONFIG.get("paths", {}) if isinstance(_PROJECT_CONFIG.get("paths", {}), dict) else {})
 
 
@@ -153,9 +177,11 @@ def _is_model_missing(exc) -> bool:
     return getattr(exc, "status_code", None) == 404 or "model_not_found" in text or "decommissioned" in text
 
 
-def groq_complete(client, prompt: str) -> str:
+def _groq_complete_direct(client, prompt: str) -> str:
     """Jedno chat volání Groq; když model z configu neexistuje, zkusí náhradní a zapamatuje si fungující."""
     global GROQ_MODEL
+    if client is None:
+        raise RuntimeError("Chybí GROQ_API_KEY v .env souboru.")
     candidates = [GROQ_MODEL] + [m for m in GROQ_FALLBACK_MODELS if m != GROQ_MODEL]
     last_error = None
     for model in candidates:
@@ -175,6 +201,88 @@ def groq_complete(client, prompt: str) -> str:
             GROQ_MODEL = model
         return completion.choices[0].message.content or ""
     raise last_error
+
+
+def openrouter_available() -> bool:
+    """True, když je záloha zapnutá a klíč je nastavený (bez ohledu na platnost modelu)."""
+    return bool(OPENROUTER_ENABLED and str(OPENROUTER_API_KEY or "").strip())
+
+
+def openrouter_complete(prompt: str) -> str:
+    """Jeden záložní dotaz na připnutý bezplatný model OpenRouteru.
+
+    Bezplatnost se vynucuje v kódu: povolený je jen model končící :free,
+    žádné pole models s placeným fallbackem se neposílá. Požadavek jde jen
+    na poskytovatele, kteří data nesbírají (provider.data_collection=deny).
+    Do logu patří použitý poskytovatel a model (licenční evidence),
+    nikdy prompt ani klíč.
+    """
+    _ensure_project_config()
+    if not OPENROUTER_ENABLED:
+        raise RuntimeError("OpenRouter záloha je v config.json (openrouter.enabled) vypnutá.")
+    api_key = str(OPENROUTER_API_KEY or "").strip()
+    if not api_key:
+        raise RuntimeError("Chybí OPENROUTER_API_KEY v .env souboru.")
+    model = str(OPENROUTER_MODEL or "").strip()
+    if not model.endswith(":free"):
+        emit("super_robot", logging.WARNING,
+             f"   ⚠️ OpenRouter model '{model}' nekončí :free – záloha odmítnuta (rozpočet 0 €, žádné placené volání).")
+        raise RuntimeError(f"OpenRouter model '{model}' není bezplatný (:free); záloha se nevolá.")
+    response = requests.post(
+        OPENROUTER_CHAT_URL,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "provider": {"data_collection": "deny"},
+        },
+        timeout=OPENROUTER_TIMEOUT,
+    )
+    if response.status_code != 200:
+        detail = ""
+        try:
+            detail = str((response.json().get("error") or {}).get("message") or "")[:200]
+        except (ValueError, AttributeError):
+            detail = ""
+        raise RuntimeError(f"OpenRouter vrátil HTTP {response.status_code}" + (f": {detail}" if detail else "") + ".")
+    data = response.json()
+    try:
+        content = data["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError) as e:
+        raise RuntimeError("OpenRouter odpověď neobsahuje text (choices[0].message.content).") from e
+    used_model = str(data.get("model") or model)
+    provider = str(data.get("provider") or "").strip()
+    emit("super_robot", logging.INFO,
+         f"   ℹ️ Záloha OpenRouter: model {used_model}" + (f", poskytovatel {provider}" if provider else "") + ".")
+    return content
+
+
+def groq_complete(client, prompt: str) -> str:
+    """Textová úloha: nejdřív Groq (včetně náhradních modelů), při selhání jeden pokus přes OpenRouter.
+
+    Záloha se volá jen při chybě Groqu (limit 429, výpadek, timeout,
+    chybějící klíč/klient) a jen když je nastavený OPENROUTER_API_KEY;
+    jinak se vrátí původní chyba Groqu beze změny chování. Neúspěšné
+    pokusy se u OpenRouteru počítají do denního limitu, proto přesně
+    jeden pokus bez opakování.
+    """
+    try:
+        return _groq_complete_direct(client, prompt)
+    except Cancelled:
+        raise
+    except Exception as groq_error:  # noqa: BLE001
+        if not openrouter_available():
+            raise
+        emit("super_robot", logging.WARNING,
+             f"   ⚠️ Groq selhal ({groq_error}); zkouším zálohu OpenRouter ({OPENROUTER_MODEL}).")
+        try:
+            return openrouter_complete(prompt)
+        except Cancelled:
+            raise
+        except Exception as openrouter_error:  # noqa: BLE001
+            raise RuntimeError(
+                f"Textová úloha selhala u obou poskytovatelů. Groq: {groq_error} | OpenRouter: {openrouter_error}"
+            ) from groq_error
 
 # === STRUKTURA ADRESÁŘŮ ===
 # Data a konfigurace
@@ -226,7 +334,7 @@ def ensure_dirs() -> None:
         os.makedirs(directory, exist_ok=True)
 
 
-# --- Pollinations (bod 89): kanonický model, evidence původu, varianty ---
+# --- Pollinations (bod 90): kanonický model, evidence původu, varianty ---
 # Alias "flux" v katalogu gen.pollinations.ai/image/models (ověřeno
 # 21. 12. 2026) míří na black-forest-labs/flux.1-schnell (0,002 Pollen/obraz,
 # paid_only=false, tj. lze platit Quest Pollen). FLUX.1 [schnell] je pod
@@ -253,7 +361,7 @@ def pollinations_model(model=None) -> str:
 
 
 def _pollinations_metadata(prompt, model, seed, width, height) -> dict:
-    """Evidence původu výstupu pro licenční evidenci produktu (bod 89)."""
+    """Evidence původu výstupu pro licenční evidenci produktu (bod 90)."""
     from datetime import timezone
 
     return {
@@ -725,8 +833,9 @@ def reload_config() -> None:
     """
     global _PROJECT_CONFIG, _GROQ_CONFIG, DEFAULT_PRICE_SINGLE, DEFAULT_PRICE_BUNDLE
     global GROQ_MODEL, GROQ_TIMEOUT, GROQ_MAX_RETRIES, GROQ_API_KEY, ETSY_API_KEY, ETSY_SHOP_ID
-    global MOCKUP_TEMPLATES
+    global OPENROUTER_API_KEY, MOCKUP_TEMPLATES
     load_dotenv(os.path.join(PROJECT_ROOT, ".env"), override=True)
+    OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     ETSY_API_KEY = os.getenv("ETSY_API_KEY")
     ETSY_SHOP_ID = os.getenv("ETSY_SHOP_ID")
@@ -1710,7 +1819,7 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
     try:
         emit("super_robot", logging.INFO, f"\n🖼️  Začínám produkci {total} Art Printů do: {bundle_dir}")
         warnings = []  # S-7 ořez + neúplnost + mockupy → listing_data.json
-        ai_provenance = []  # evidence původu AI obrazů (bod 89) → listing_data.json
+        ai_provenance = []  # evidence původu AI obrazů (bod 90) → listing_data.json
         for i, prompt in enumerate(prompts, 1):
             check_cancel()
             step(0.6 * (i - 1) / max(total, 1), f"Generuji obraz {i}/{total}")

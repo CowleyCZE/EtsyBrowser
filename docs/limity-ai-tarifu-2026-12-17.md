@@ -24,7 +24,7 @@ producitech denně nebo přejít na placený tarif.
 
 ## Pollinations (obrázky/mockupy, FLUX.1 schnell)
 
-Aktualizace 21. 12. 2026 (bod 89): ověřeno v živém katalogu
+Aktualizace 21. 12. 2026 (bod 90): ověřeno v živém katalogu
 `gen.pollinations.ai/image/models`. Aplikace volá
 `https://gen.pollinations.ai/image/{prompt}?model=black-forest-labs/flux.1-schnell…`
 (`automation/super_robot.py`, přepsatelné `POLLINATIONS_MODEL`) a používá

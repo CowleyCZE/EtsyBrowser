@@ -20,6 +20,7 @@ PING_TIMEOUT = 5.0
 MIN_FREE_GB = 1.0
 GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 POLLINATIONS_URL = "https://gen.pollinations.ai/image/ping?width=64&height=64"
+OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
 POLLINATIONS_BALANCE_URL = "https://gen.pollinations.ai/account/balance"
 POLLINATIONS_DEFAULT_MODEL = "black-forest-labs/flux.1-schnell"
 
@@ -39,6 +40,29 @@ def _ping(url: str, headers: Optional[Dict[str, str]] = None) -> Tuple[bool, str
     return False, f"HTTP {code}"
 
 
+def _openrouter_key_check(api_key: str) -> Tuple[bool, str]:
+    """GET /api/v1/key: ověří klíč a vrátí zbývající denní limit free modelů.
+
+    Klíč se nikam nevypisuje; detail obsahuje jen počty dotazů.
+    """
+    req = urllib.request.Request(
+        OPENROUTER_KEY_URL, headers={"Authorization": f"Bearer {api_key}"}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=PING_TIMEOUT) as resp:
+            code = resp.status
+            payload = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+    except urllib.error.HTTPError as exc:
+        return False, f"OpenRouter: {_http_detail(f'HTTP {exc.code}')}"
+    except Exception as exc:  # noqa: BLE001 - diagnostika nesmí spadnout na síti
+        return False, f"OpenRouter: {str(exc) or type(exc).__name__}"
+    if not (200 <= code < 400):
+        return False, f"OpenRouter: {_http_detail(f'HTTP {code}')}"
+    data = payload.get("data") if isinstance(payload, dict) else None
+    daily = data.get("free_model_daily_requests") if isinstance(data, dict) else None
+    if isinstance(daily, dict) and daily.get("remaining") is not None:
+        return True, (f"Klíč platí; zbývá {daily.get('remaining')} z {daily.get('limit')} "
+                      f"bezplatných dotazů na dnešek (použito {daily.get('used')}).")
+    return True, "Klíč platí, API odpovídá (denní limit free modelů se nepodařilo přečíst)."
 def _fetch_json(url: str, headers: Optional[Dict[str, str]] = None):
     """GET JSON; vrací (data|None, detail). Nikdy nevyhodí výjimku."""
     try:
@@ -98,6 +122,16 @@ def run_checks() -> List[Dict[str, Any]]:
     else:
         ok, detail = _ping(GROQ_MODELS_URL, {"Authorization": f"Bearer {groq_key}"})
         checks.append(_row("Groq API klíč", ok, "Klíč platí, API odpovídá." if ok else f"Groq: {_http_detail(detail)}.",
+                           "" if ok else "Zkontroluj klíč v Nastavení (po uložení restart GUI není potřeba)."))
+
+    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if not openrouter_key:
+        checks.append(_row("OpenRouter API klíč (záloha textů)", True,
+                           "Není nastaven — záloha při výpadku Groqu neběží, vše funguje jako dosud.",
+                           "Pro zálohu doplň klíč v Nastavení (účet zdarma, bez nákupu kreditů)."))
+    else:
+        ok, detail = _openrouter_key_check(openrouter_key)
+        checks.append(_row("OpenRouter API klíč (záloha textů)", ok, detail,
                            "" if ok else "Zkontroluj klíč v Nastavení (po uložení restart GUI není potřeba)."))
 
     poll_key = os.getenv("POLLINATIONS_API_KEY", "").strip()

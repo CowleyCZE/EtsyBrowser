@@ -51,6 +51,20 @@ prázdné = `black-forest-labs/flux.1-schnell`) a `POLLINATIONS_SEED`.
 OAuth údaje patří do `oauth/.env`. Tajemství nikdy
 necommitujte a neukládejte do databáze řídicí vrstvy.
 
+Volitelná záloha textových úloh (SEO texty, průzkum, prompty) při výpadku
+či limitu Groqu: vytvořte bezplatný účet na openrouter.ai a v nastavení
+klíčů API klíč jen pro EtsyBrowser; hodnotu vložte lokálně jako
+`OPENROUTER_API_KEY` do `.env` (nebo přes Nastavení v GUI) a nikam ji
+neposílejte. Nekupujte kredity a nezapínejte automatické dobíjení —
+záloha počítá s limitem free modelů 20 požadavků/min a 50/den bez nákupu
+(ověřeno 21. 12. 2026). V nastavení soukromí účtu zakažte poskytovatele
+trénující na datech i pro free modely a nechte vypnuté sdílení
+vstupů/výstupů. Model a zapnutí se řídí sekcí `openrouter`
+(`enabled`, `model`, `timeout`) v `config.json`; povolený je jen model
+končící `:free` (výchozí `google/gemma-4-31b-it:free`). Aktivaci ověřte
+na stránce Diagnostika (kontrola klíče a zbývající denní limit) a jedním
+skutečným dotazem nanečisto.
+
 `config.json` je lokální soubor mimo git; vytvořte ho z
 `config.example.json` a vyplňte jen potřebné údaje:
 

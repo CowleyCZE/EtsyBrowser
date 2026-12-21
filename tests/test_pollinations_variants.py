@@ -1,4 +1,4 @@
-"""Bod 89: Pollinations — kanonický model, 402, Retry-After, varianty, evidence.
+"""Bod 90: Pollinations — kanonický model, 402, Retry-After, varianty, evidence.
 
 Vše offline s mockem requests (conftest blokuje síť); živé generování
 ověřuje majitel ručně s malým počtem variant.
