@@ -101,6 +101,20 @@ blokuje síť. Strategie a baseline: [docs/testovaci-strategie.md](./docs/testov
 #### Konfigurace
 Přejmenujte soubor `.env.example` na `.env` a doplňte své údaje:
 - **GROQ_API_KEY**: generování promptů a SEO textů
+- **OPENROUTER_API_KEY** (volitelný): záloha textových úloh při výpadku či
+  limitu Groqu; volá se jen připnutý bezplatný model s příponou `:free`
+  (výchozí `google/gemma-4-31b-it:free`, ověřeno 21. 12. 2026: kontext
+  262 144 tokenů, váhy Apache 2.0; alternativa `z-ai/glm-5.3:free` má
+  vlastní GLM-5.3 licenci). Limity free modelů jsou 20 požadavků/min a
+  50/den bez nákupu kreditů — kredity se nekupují (rozpočet 0 €) a kód
+  placený model odmítne. Bez klíče záloha neběží a vše funguje jako dosud.
+  Nastavení: GUI → Nastavení (klíč i sekce OpenRouter), sekce `openrouter`
+  v `config.json` (vzor `config.example.json`); zbývající denní limit
+  ukazuje stránka Diagnostika. Požadavky jdou jen na poskytovatele, kteří
+  data nesbírají (`provider.data_collection=deny`); přesto neposílejte
+  citlivá data, jen témata, klíčová slova a SEO zadání. Podmínky modelu
+  před publikací textů znovu ověřte (práva k výstupu určují podmínky
+  konkrétního modelu, použitý model se zapisuje do logu).
 - **POLLINATIONS_API_KEY**: generování obrázků
 - **ETSY_API_KEY / ETSY_SHOP_ID**: údaje z Etsy Developer Console
 - **ETSY_ACCESS_TOKEN**: OAuth2 token pro Etsy API

@@ -133,12 +133,16 @@ nově čeká do 30 s, test_jobs_api_returns_items 5→30 s, bulk-zip smyčky 5�
 Dřívější červené CI běhy padaly navíc na nesourodých závislostech
 fastmcp/pydantic — vyřešeno commit „fix(ci): fastmcp>=2.12,<3…".
 
+- [~] 89. Záloha textových úloh přes OpenRouter (jen modely :free) při výpadku/limitu Groqu | Priorita: P2 | Závislosti: žádné | Ověření: tests/test_openrouter_fallback.py (mockované requests.post, bez sítě) + celá sada a lint; aktivace manuálně majitelem
+  - Poznámka 21. 12. 2026: implementováno podle schváleného plánu z prostoru „Přehled AI nástrojů zdarma“ — `openrouter_complete()` a záložní obálka kolem `groq_complete()` v automation/super_robot.py (jeden pokus, `provider.data_collection=deny`, vynucená přípona `:free`, logování poskytovatele/modelu bez promptu a klíče), sekce `openrouter` v config.example.json, `OPENROUTER_API_KEY` v .env.example, klíč a sekce v GUI Nastavení, diagnostika GET /api/v1/key včetně zbývajícího denního limitu, dokumentace README/setup/manual. Výchozí připnutý model `google/gemma-4-31b-it:free` ověřen 21. 12. 2026 (kontext 262 144, váhy Apache 2.0; alternativa `z-ai/glm-5.3:free` má vlastní GLM-5.3 licenci); limity free modelů 20/min a 50/den bez nákupu kreditů. Žádná nová závislost, žádná změna Etsy API/uploaderu/schvalovacích bran, nic nepublikováno.
+  - Zbývá [MANUÁLNĚ] majitel: vytvořit bezplatný účet a klíč na openrouter.ai (bez nákupu kreditů a auto-dobíjení, v soukromí účtu zakázat trénující poskytovatele i pro free modely), vložit klíč lokálně do .env/Nastavení, schválit připnutý model po kontrole jeho podmínek, ověřit jeden skutečný dotaz nanečisto a pokles denního limitu v Diagnostice. Teprve pak je záloha aktivní; bez klíče kód zálohu přeskočí.
+
 ## Statistika
 
-- Celkem bodů: 88 (65 hotových archivováno 17. 12. 2026, historie zůstává v gitu)
+- Celkem bodů: 89 (65 hotových archivováno 17. 12. 2026, historie zůstává v gitu)
 - P1: 42
-- P2: 34
+- P2: 35
 - P3: 12
 - [MANUÁLNĚ]: 16
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 17. 12. 2026: rozpracováno [~] 8, otevřeno [ ] 13 (hotové body odstraněny při úklidu, body 84 a 88)
+- Stav k 21. 12. 2026: rozpracováno [~] 9, otevřeno [ ] 13 (hotové body odstraněny při úklidu, body 84 a 88; bod 89 čeká na manuální aktivaci majitelem)

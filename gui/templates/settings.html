@@ -86,6 +86,14 @@
     <label>Počet opakování <input type="text" name="groq_max_retries" value="{{ s.groq.get('max_retries', '') }}"></label>
   </div>
 
+  <div class="card">
+    <h2>OpenRouter (záloha textů)</h2>
+    <p class="muted">Při výpadku či limitu Groqu se stejný prompt pošle jednou na připnutý bezplatný model. Klíč patří do pole OpenRouter API klíč výše; bez klíče záloha neběží. Povolený je jen model končící <code>:free</code> (limity 20/min a 50/den bez nákupu kreditů).</p>
+    <label class="check"><input type="checkbox" name="openrouter_enabled" {% if s.openrouter.get('enabled', True) %}checked{% endif %}> Zálohu používat</label>
+    <label>Model <input type="text" name="openrouter_model" value="{{ s.openrouter.get('model', '') }}" placeholder="google/gemma-4-31b-it:free"></label>
+    <label>Timeout (s) <input type="text" name="openrouter_timeout" value="{{ s.openrouter.get('timeout', '') }}"></label>
+  </div>
+
   <button class="btn" type="submit">Uložit nastavení</button>
 </form>
 {% endblock %}

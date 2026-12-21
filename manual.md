@@ -53,6 +53,30 @@ a soubory skladu nemažou ani nepřesouvají. Zálohy a obnovu popisuje
 [docs/zalohovani-databaze.md](./docs/zalohovani-databaze.md) a
 [docs/provozni-runbook.md](./docs/provozni-runbook.md).
 
+## Záloha textových úloh (OpenRouter)
+
+Textové úlohy (SEO texty, průzkum trhu, prompty k obrázkům) jdou primárně
+přes Groq. Když Groq selže (limit 429, výpadek, timeout, nedostupný model
+nebo chybějící `GROQ_API_KEY`) a je nastavený `OPENROUTER_API_KEY`, pošle
+se stejný prompt právě jednou na připnutý bezplatný model OpenRouteru
+(výchozí `google/gemma-4-31b-it:free`; sekce `openrouter` v `config.json`,
+nebo GUI → Nastavení). Kód odmítne model bez přípony `:free`, takže
+placené volání nemůže vzniknout; náhodný router `openrouter/free` se
+nepoužívá, protože práva k výstupu určují podmínky konkrétního modelu —
+použitý poskytovatel a model se zapisují do logu pro licenční evidenci
+(prompt ani klíč se nelogují). Požadavky jdou jen na poskytovatele, kteří
+data nesbírají (`provider.data_collection=deny`); citlivá data přesto
+neposílejte.
+
+Limity free modelů: 20 požadavků/min a 50/den bez nákupu kreditů
+(ověřeno 21. 12. 2026); neúspěšné pokusy se počítají, proto se záloha
+neopakuje v cyklu. Zbývající denní limit ukazuje stránka Diagnostika.
+Bez klíče nebo při vypnuté záloze (`openrouter.enabled=false`) se chování
+nemění: úloha skončí původní chybou Groqu. Když selžou oba poskytovatelé,
+úloha se zastaví s chybou uvádějící obě příčiny. Před publikací textů
+podmínky použitého modelu znovu ověřte; publikace dál vyžaduje schválení
+a licenční evidenci jako dosud.
+
 ## Schvalovací brány a sazby
 
 AI doporučuje a připravuje; majitel schvaluje výrobu, publikaci, změnu ceny

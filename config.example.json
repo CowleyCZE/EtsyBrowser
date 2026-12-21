@@ -13,6 +13,12 @@
     "timeout": 60,
     "max_retries": 3
   },
+  "openrouter": {
+    "_comment": "Zaloha textovych uloh pri vypadku/limitu Groqu. Jen pripnuty bezplatny model s priponou :free (kod jiny odmitne), klic OPENROUTER_API_KEY patri do .env. Limity free modelu: 20 pozadavku/min, 50/den bez nakupu kreditu (overeno 21. 12. 2026).",
+    "enabled": true,
+    "model": "google/gemma-4-31b-it:free",
+    "timeout": 60
+  },
   "prices": {
     "single": 5.90,
     "bundle": 9.90

@@ -36,6 +36,7 @@ ENV_FIELDS = [
     ("env", "ETSY_EMAIL", "E-mail k Etsy účtu (Selenium upload)", False),
     ("env", "ETSY_PASSWORD", "Heslo k Etsy účtu (Selenium upload)", True),
     ("env", "GROQ_API_KEY", "Groq API klíč", True),
+    ("env", "OPENROUTER_API_KEY", "OpenRouter API klíč (záloha textů, jen modely :free)", True),
     ("env", "POLLINATIONS_API_KEY", "Pollinations API klíč", True),
     ("env", "POLLINATIONS_SEED", "Seed obrázků (prázdné = náhodný)", False),
     ("env", "ETSY_API_KEY", "Etsy API klíč (keystring)", True),
@@ -215,6 +216,7 @@ def settings_view() -> Dict[str, Any]:
         "fields": fields,
         "prices": cfg.get("prices", {}),
         "groq": cfg.get("groq", {}),
+        "openrouter": cfg.get("openrouter", {}) if isinstance(cfg.get("openrouter"), dict) else {},
         "paths": path_rows,
         "cfg": cfg,
         "auto_queue": bool(cfg.get("auto_queue", False)),
@@ -260,6 +262,10 @@ def apply_settings(form) -> List[str]:
     max_per_hour = _num(form, "max_products_per_hour", int, 1, errors, "Limit produktů za hodinu")
     groq_timeout = _num(form, "groq_timeout", float, 5, errors, "Groq timeout")
     groq_retries = _num(form, "groq_max_retries", int, 0, errors, "Groq opakování")
+    openrouter_timeout = _num(form, "openrouter_timeout", float, 5, errors, "OpenRouter timeout")
+    openrouter_model = str(form.get("openrouter_model", "")).strip()
+    if openrouter_model and not openrouter_model.endswith(":free"):
+        errors.append("OpenRouter model musí končit :free (záloha smí volat jen bezplatné modely).")
     if delay_min is not None and delay_max is not None and delay_min > delay_max:
         errors.append("Zpoždění: minimum nesmí být větší než maximum.")
 
@@ -393,6 +399,22 @@ def apply_settings(form) -> List[str]:
         groq["timeout"] = groq_timeout
     if groq_retries is not None:
         groq["max_retries"] = groq_retries
+    # Sekci openrouter měníme jen když ji formulář skutečně poslal (starší
+    # formuláře/testy bez těchto polí zálohu nesmějí tiše vypnout).
+    try:
+        form_keys = set(form.keys())
+    except AttributeError:
+        form_keys = set()
+    if any(key.startswith("openrouter_") for key in form_keys):
+        openrouter = cfg.setdefault("openrouter", {})
+        if not isinstance(openrouter, dict):
+            openrouter = {}
+            cfg["openrouter"] = openrouter
+        openrouter["enabled"] = form.get("openrouter_enabled") == "on"
+        if openrouter_model:
+            openrouter["model"] = openrouter_model
+        if openrouter_timeout is not None:
+            openrouter["timeout"] = openrouter_timeout
     write_config(cfg)
     apply_paths(cfg)
 
