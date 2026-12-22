@@ -262,6 +262,19 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   existující proof v povolených kořenech už při zápisu, mockup
   upload zdroje jen v paměti.
 
+## v2.14 — baseline, retrospektiva a health GUI portu (22. 12. 2026)
+
+- `etsybrowser_health` ověřuje identitu GUI odpovědi (titulek/
+  značka EtsyBrowser), ne jen TCP odpověď portu; skutečný port
+  GUI se zapisuje při startu do `data/gui-runtime.json` a health
+  ho čte před fallback skenem. Cizí služba na 8080 (SearXNG)
+  už nedává falešné reachable=true.
+- Baseline a inventura katalogu/obchodu k 22. 12. 2026
+  (`docs/baseline-a-inventura-2026-12-22.md`, body 1 a 5),
+  retrospektiva auditu (`docs/retrospektiva-audit-2026-12-22.md`,
+  bod 85) a nové body 120–123. Body 17 a 83 uzavřené s důkazy
+  živého běhu a zeleného CI; bod 6 licence dál [~] (0/5).
+
 ## v2.13 — přenos souborů, vzdálená aktualizace, příprava akceptace (22. 12. 2026)
 
 - Bod 117: `mcp_server/tools_files.py` — chunk upload

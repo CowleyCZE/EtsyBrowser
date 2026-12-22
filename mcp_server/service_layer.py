@@ -1513,6 +1513,66 @@ def etsy_shop_listings(state: str = "active", limit: int = 50, offset: int = 0) 
 # Health a audit (body 110/111)
 # ---------------------------------------------------------------------------
 
+def _probe_gui_port(port: int) -> bool:
+    """True jen když na portu odpovídá skutečné EtsyBrowser GUI.
+
+    Samotná TCP/HTTP odpověď nestačí: na výchozím portu 8080 může
+    běžet cizí služba (na notebooku majitele SearXNG) a GUI pak
+    běží na fallback portu. Identita se ověřuje podle titulku
+    a značky v HTML odpovědi kořenové stránky.
+    """
+    import http.client
+
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.5)
+        try:
+            conn.request("GET", "/", headers={"Accept": "text/html"})
+            response = conn.getresponse()
+            body = response.read(65536).decode("utf-8", "ignore")
+        finally:
+            conn.close()
+    except OSError:
+        return False
+    return response.status == 200 and "EtsyBrowser" in body \
+        and ("<title>" in body or 'class="brand"' in body)
+
+
+def _gui_health(root) -> dict:
+    """Skutečný port a dostupnost GUI (identita, ne jen odpověď).
+
+    Kandidáti: port z runtime souboru ``data/gui-runtime.json``
+    (zapisuje GUI při startu), pak preferovaný port z ``GUI_PORT``
+    a fallback rozsah jako v ``gui/__main__.py``. ``reachable`` je
+    True jen pro port s ověřenou identitou EtsyBrowser GUI.
+    """
+    from pathlib import Path
+
+    preferred_raw = os.environ.get("GUI_PORT", "").strip()
+    preferred = int(preferred_raw) if preferred_raw.isdigit() else 8080
+    candidates: list[int] = []
+    try:
+        runtime = json.loads(
+            (Path(root) / "data" / "gui-runtime.json").read_text(
+                encoding="utf-8"))
+        runtime_port = int(runtime.get("port") or 0)
+        if 0 < runtime_port < 65536:
+            candidates.append(runtime_port)
+    except (OSError, ValueError, AttributeError):
+        pass
+    candidates.extend(range(preferred, preferred + 50))
+    seen: set[int] = set()
+    for port in candidates:
+        if port in seen:
+            continue
+        seen.add(port)
+        if _probe_gui_port(port):
+            return {"port": port, "preferred_port": preferred,
+                    "reachable": True, "identity_verified": True}
+    return {"port": candidates[0] if candidates else preferred,
+            "preferred_port": preferred, "reachable": False,
+            "identity_verified": False}
+
+
 @mcp_tool("etsybrowser_health")
 def etsybrowser_health() -> dict:
     """Stav serveru a projektu bez tajemství (bod 111).
@@ -1522,7 +1582,6 @@ def etsybrowser_health() -> dict:
     bran. Žádné hodnoty klíčů ani tokenů.
     """
     import shutil
-    import socket
     import sqlite3
     from pathlib import Path
 
@@ -1561,15 +1620,7 @@ def etsybrowser_health() -> dict:
                 conn.close()
         except sqlite3.Error as exc:
             db_info["integrity"] = f"chyba: {exc}"
-    gui_port_raw = os.environ.get("GUI_PORT", "").strip()
-    gui_port = int(gui_port_raw) if gui_port_raw.isdigit() else 8080
-    gui_reachable = False
-    try:
-        with socket.create_connection(("127.0.0.1", gui_port),
-                                      timeout=0.3):
-            gui_reachable = True
-    except OSError:
-        gui_reachable = False
+    gui_info = _gui_health(root)
     try:
         usage = shutil.disk_usage(root)
         disk = {"free_bytes": usage.free, "total_bytes": usage.total}
@@ -1607,7 +1658,7 @@ def etsybrowser_health() -> dict:
         "tools_visible": len(access.tools_for_scope(
             access.current_scope.get())),
         "db": db_info,
-        "gui": {"port": gui_port, "reachable": gui_reachable},
+        "gui": gui_info,
         "etsy_token_configured": token.get("state") != "missing",
         "disk": disk,
         "jobs": jobs_info,

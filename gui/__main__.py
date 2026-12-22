@@ -69,6 +69,23 @@ def main() -> None:
         print(f"Upozornění: Port {preferred_port} je obsazen, používám port {port}.")
     url = f"http://127.0.0.1:{port}"
     print(f"EtsyBrowser GUI běží na {url} (ukončení: Ctrl+C)")
+    # Skutečný port pro etsybrowser_health: při obsazeném 8080 běží
+    # GUI na fallback portu a health nesmí hlásit cizí službu.
+    try:
+        import json
+        from datetime import datetime, timezone
+        from pathlib import Path
+
+        runtime_path = Path(PROJECT_ROOT) / "data" / "gui-runtime.json"
+        runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = runtime_path.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps({
+            "port": port, "pid": os.getpid(),
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        }), encoding="utf-8")
+        tmp_path.replace(runtime_path)
+    except OSError:
+        pass  # health si port najde fallback skenem s ověřením identity
     if os.getenv("GUI_NO_BROWSER", "") != "1":
         try:
             webbrowser.open(url)

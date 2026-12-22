@@ -39,7 +39,7 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
   záloha skladu dál čeká na lokální data majitele.
 
 ## A. Analýza a požadavky
-- [~] 1. Inventarizovat stávající data: produktové složky Singles/Bundles, listing_data.json, sku_registry.json, uložené výzkumy, jobs_history.json a products.csv; sepsat počty a nesrovnalosti do docs/ | Priorita: P1 | Závislosti: žádné | Ověření: Report v docs/ s počty; kontrola proti sku_registry.json bez mazání dat
+- [x] 1. Inventarizovat stávající data: produktové složky Singles/Bundles, listing_data.json, sku_registry.json, uložené výzkumy, jobs_history.json a products.csv; sepsat počty a nesrovnalosti do docs/ | Priorita: P1 | Závislosti: žádné | Ověření: Report v docs/ s počty; kontrola proti sku_registry.json bez mazání dat Hotovo 22. 12. 2026: inventura živě přes MCP (sklad 5 produktů, 3 výzkumy, DB v8, nesrovnalosti vč. neověřených vazeb) v docs/baseline-a-inventura-2026-12-22.md, bez mazání dat.
   - Poznámka po dokončení: Částečně (12. 12. 2026): inventář repozitáře v docs/analyza-body-1-6_2026-12-12.md (115 souborů, data/ 8 souborů, products.csv prázdný). Zbývá inventář lokálního skladu Singles/Bundles na počítači majitele.
   - Aktualizace 14. 12. 2026: import z GUI majitele = inventář lokálního skladu (5 produktů, 171 souborů, 3 výzkumy, 0 nesrovnalostí importu); soupis a nesrovnalosti v docs/licencni-audit-2026-12-14.md. Bod zůstává [~]: listing_id v metadatech všech 5 produktů tvoří podezřele sekvenční řadu 4541234567–4541234571 a nejsou ověřená proti Etsy (sync 12. 12. u 3 produktů draft na Etsy nenašel), importní report neuvádí, které 2 produkty jsou neúplné, a chybí download odkazy bundlů. Uzavření vyžaduje ověření/opravu ID majitelem a doplnění těchto údajů.
   - Aktualizace 17. 12. 2026: detailní inventura skladu v docs/inventura-skladu-2026-12-17.md — neúplné produkty identifikovány (SP-261123-03-B a -05-B: chybí 04_Delivery, u všech 5 prázdné file_paths). Sekvenční listing_id 4541234567… už v datech NEJSOU (zastaralý poznatek): listing_data.json ID neobsahuje, databáze má 2 reálná nesekvenční ID (4623569757, 4623602219, neověřená) a 3 produktům chybí úplně. Nová nesrovnalost: sku_registry přidělil 9 SKU, složek je 5 (3× S + 1× B bez složky). Zůstává na majiteli: ověřit 2 ID na Etsyu, doplnit 04_Delivery a ID u 3 produktů, vysvětlit 3 aktivní listiny z sync 15. 12. bez páru ve skladu.
@@ -52,13 +52,13 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
   - Poznámka po dokončení:
   - Aktualizace 17. 12. 2026: limity z veřejných zdrojů sepsány v docs/limity-ai-tarifu-2026-12-17.md (Groq: 10 req/min, 100/den, 8k tok/min, 200k/den od 14. 12. 2026; Pollinations: 100 textů/IP/den anonymně, obrázky 1/15 s). Není ověřeno živým voláním ani přihlášením do konzolí — majitel při příležitosti zkontroluje oficiální konzole a případně doplní; proto zůstává [~].
 
-- [~] 5. Zaznamenat výchozí stav katalogu a obchodu (počty produktů/draftů/publikovaných listingů) jako baseline pro pozdější měření | Priorita: P2 | Závislosti: 1 | Ověření: Baseline report v docs/; shoda s inventářem bodu 1
+- [x] 5. Zaznamenat výchozí stav katalogu a obchodu (počty produktů/draftů/publikovaných listingů) jako baseline pro pozdější měření | Priorita: P2 | Závislosti: 1 | Ověření: Baseline report v docs/; shoda s inventářem bodu 1 Hotovo 22. 12. 2026: baseline v docs/baseline-a-inventura-2026-12-22.md (Etsy 5 listingů/4 spárované, draft Melnik 4646215119, aktivní Two Storks 4644057214 bez vazby, objednávky 0, návštěvnost neznámá).
   - Poznámka po dokončení: Částečně (12. 12. 2026): baseline v docs/analyza-body-1-6_2026-12-12.md — drafty 0 po odstranění majitelem, SKU registr a historie úloh z repozitáře. Zbývá počet publikovaných listingů a lokálních produktů.
   - Aktualizace 14. 12. 2026: baseline z importu majitele v docs/licencni-audit-2026-12-14.md — 5 lokálních produktů (1 single, 4 bundly), 171 souborů, 3 výzkumy, ceny 5,90–14,90 EUR (průměr 10,14), 2 neúplné, 0 publikovaných z 5 evidovaných draftů. Bod zůstává [~]: existence draftů na Etsy není ověřená (neověřené sekvenční listing_id, viz bod 1 a 86), takže počet skutečných draftů baseline zatím nepotvrzuje.
   - Aktualizace 17. 12. 2026: baseline doplněn v docs/inventura-skladu-2026-12-17.md — ceny aktuálně 5,90–9,90 EUR (průměr 8,50), 5 draftů (2 s reálným neověřeným listing_id, 3 bez ID), 0 publikovaných. Rozpor se živým obchodem (3 aktivní listiny bez páru ve skladu) vyřízen: majitel rozhodl spárovat — listiny zapsány do DB jako externí produkty EXT-<listing_id> (viz inventura, sekce 5), příští sync je potvrdí. Bod zůstává [~] do ověření draftů/listin na živém Etsyu majitelem.
   - Aktualizace 17. 12. 2026 (idfix): obě neplatná listing_id (4623569757, 4623602219) byla v `data/manager.db` zrušena rozhodnutím majitele (žádné drafty na Etsyu) a vazby nastaveny na NULL; lokální produkty mají 0 vazeb na Etsy. Bod zůstává [~], drafty se budou zakládat nově přes schválený tok.
 
-- [~] 6. Audit licencí stávajících produktů: fonty, assety a AI původ; označit produkty bez dokladu o licenci | Priorita: P2 | Závislosti: 1 | Ověření: Seznam produktů bez licence v docs/; žádný takový produkt se nepublikuje
+- [~] 6. Audit licencí stávajících produktů: fonty, assety a AI původ; označit produkty bez dokladu o licenci | Priorita: P2 | Závislosti: 1 | Ověření: Seznam produktů bez licence v docs/; žádný takový produkt se nepublikuje Stav 22. 12. 2026: dál 0/5 produktů ověřeno; draft Melnik 4646215119 existuje, ale bez doložené licence se nepublikuje.
   - Poznámka po dokončení: Částečně (12. 12. 2026): v repozitáři není evidence licencí ani původ mockup šablon; všechny stávající produkty jsou do auditu lokálního skladu licenčně neověřené. Detail v docs/analyza-body-1-6_2026-12-12.md.
   - Aktualizace 14. 12. 2026: audit v docs/licencni-audit-2026-12-14.md — licenčně ověřeno 0 z 5 produktů a 0 z 13 mockup šablon; u každého produktu i šablon je sepsáno, co přesně musí majitel doložit (původ obrázků a podmínky AI generování, fonty, šablony, práva třetích osob) a evidence se zapíše do licenses_assets. Bod zůstává [~], dokud majitel licence nedoloží; neověřené produkty se nepublikují.
 
@@ -66,7 +66,7 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - [ ] 15. [MANUÁLNĚ] Rotovat přihlašovací údaje (Etsy heslo, Groq/Pollinations klíče, oauth/.env) a ověřit funkčnost napojení | Priorita: P1 | Závislosti: 14 | Ověření: Diagnostika GUI bez chyb klíčů/tokenu; zápis do docs/cli_report_<datum>.md
   - Poznámka po dokončení:
 
-- [ ] 17. [MANUÁLNĚ] Řízeně ověřit upload velkého digitálního ZIP po opravě timeoutu na draftu (jen se souhlasem uživatele) | Priorita: P1 | Závislosti: 15, 16 | Ověření: Report v docs/; všechny soubory draftu nahrané, nebo popsaná chyba
+- [x] 17. [MANUÁLNĚ] Řízeně ověřit upload velkého digitálního ZIP po opravě timeoutu na draftu (jen se souhlasem uživatele) | Priorita: P1 | Závislosti: 15, 16 | Ověření: Report v docs/; všechny soubory draftu nahrané, nebo popsaná chyba Ověřeno živě 22. 12. 2026 se souhlasem majitele: upload digitálních souborů Melniku přes API do draftu 4646215119 proběhl bez timeoutu (8 obrázků + digitální soubory z lokálního skladu, úloha 23 s). Původní ZIPy z Drive se nepoužily, cesta přes lokální sklad timeout neprojevila.
   - Poznámka po dokončení:
 
 - [ ] 18. [MANUÁLNĚ] Ověřit aktivaci/publikaci draftu přes Etsy API na jednom schváleném produktu (jen se souhlasem uživatele) | Priorita: P1 | Závislosti: 17 | Ověření: Listing je aktivní, nebo je zdokumentováno, že oprávnění aktivaci nedovoluje a zůstává ruční krok
@@ -111,10 +111,10 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
   - Aktualizace 17. 12. 2026: náhradní postup a plán pravidelné kontroly (měsíčně / po chybě 429/402) zapsány v docs/limity-ai-tarifu-2026-12-17.md. První pravidelná kontrola proběhne za měsíc majitelem; proto [~].
   - Poznámka po dokončení:
 
-- [~] 83. Aktualizace závislostí po jedné, s testy a lintem po každé změně | Priorita: P3 | Závislosti: žádné | Ověření: python -m pytest tests + ruff check . --select E9,F63,F7,F82 po každé aktualizaci
+- [x] 83. Aktualizace závislostí po jedné, s testy a lintem po každé změně | Priorita: P3 | Závislosti: žádné | Ověření: python -m pytest tests + ruff check . --select E9,F63,F7,F82 po každé aktualizaci Hotovo 22. 12. 2026: pillow 13 a fastmcp 3 (Python 3.11+), pip-audit čistý s cílenou výjimkou CVE-2026-137940, CI celé zelené na matici 3.11/3.12.
   - Poznámka po dokončení: 12. 12. 2026 lokálně, bez pushe: audit závislostí v docs/aktualizace-zavislosti.md — nainstalované verze odpovídají requirements.txt, selenium-stealth odstraněn záměrně (bod 60). Piny selenium/pandas/pillow/numpy jsou starší; povýšení po jedné s testy+lintem a ručním proklikem GUI (bod 20) na počítači majitele, do té doby se funkční kombinace nemění. Bod je průběžný, zůstává [~].
 
-- [ ] 85. Retrospektiva po každé etapě: co fungovalo, co změnit, nové body do vyvoj.md | Priorita: P3 | Závislosti: 80 | Ověření: Retrospektiva v docs/; nové body mají prioritu a závislosti
+- [x] 85. Retrospektiva po každé etapě: co fungovalo, co změnit, nové body do vyvoj.md | Priorita: P3 | Závislosti: 80 | Ověření: Retrospektiva v docs/; nové body mají prioritu a závislosti Hotovo 22. 12. 2026: docs/retrospektiva-audit-2026-12-22.md, nové body 120–123 v sekci S.
   - Poznámka po dokončení:
 
 ## O. Nová zjištění
@@ -220,12 +220,19 @@ v MCP a propojení na Muse neexistuje.
 - [~] 119. Akceptace kompletního ovládání: scénář jen přes Muse bez klikání v GUI — health → import výzkumu → výroba bundle → mockupy → delivery URL → licenční evidence → žádost o schválení → draft dry-run i živě po schválení majitele → sync → analytika a týdenní report → záloha; každá funkce projektu má nástroj, nebo zdokumentovanou výjimku majitele (schválení, OAuth, tajemství) | Priorita: P1 | Závislosti: 113, 114, 115, 116, 117, 118 | Ověření: záznam akceptačního běhu v docs/ s výsledkem každého kroku; tabulka pokrytí bez prázdných řádků; nic nepublikováno bez schválení a licence Živý běh 2026-12-22: kroky 1, 4, 8–14 OK vč. draftu Melnik listing_id 4646215119 (nepublikováno) a vzdálených aktualizací; kroky 2, 3, 5, 6, 7 čekají na majitele (téma/kvóta, delivery URL, doklad licence). Záznam v docs/akceptace-muse-ovladani.md.
   - Poznámka 22. 12. 2026: příprava hotová — akceptační scénář jako automatizovaný test s mocky (tests/test_audit_batch_117_119.py: health → import výzkumu → výroba dry-run → přenos souboru → mockupy → delivery URL → licenční evidence → žádost o schválení → draft dry-run → sync dry-run → analytika/report → záloha, nic živého) a docs/akceptace-muse-ovladani.md se scénářem krok za krokem a prázdnou tabulkou záznamu. Živý běh čeká na push dávky 117–118, restart služeb na notebooku a schválení majitele (vč. draftu živě); bod proto [~], ne [x].
 
+## S. Po auditu 22. 12. 2026 — úklid vazeb a dokončení akceptace
+
+- [ ] 120. Převzít aktivní listing Two Storks at Sunset (4644057214) do lokálního skladu a evidence, vč. ověření vazby | Priorita: P2 | Závislosti: 114, 116 | Ověření: sync bez remote-only položky; produkt ve skladu s ověřenou vazbou
+- [ ] 121. Odstranit neověřené vazby Botanical Line Art (4623569757) a Hydrangea (4623602219) přes D nástroj po schválení majitele | Priorita: P2 | Závislosti: 114 | Ověření: warehouse_health bez nálezů neověřených vazeb; sync bez rozdílů tohoto typu
+- [ ] 122. Dokončit akceptaci bodu 119: kroky 2, 3, 5, 6, 7 (výzkum, výroba bundle, mockupy, delivery URL, licenční evidence) po dodání tématu/kvóty, odkazu a dokladu licence majitelem | Priorita: P1 | Závislosti: 119, 6 | Ověření: záznam v docs/akceptace-muse-ovladani.md kompletní, bod 119 [x]
+- [ ] 123. Import návštěvnosti z Etsy do analytiky, aby KPI nebyly neznámé | Priorita: P3 | Závislosti: 115 | Ověření: manager_analytics_dashboard vrací visits/views za období
+
 ## Statistika
 
-- Celkem bodů: 119 (67 hotových archivováno, historie zůstává v gitu; naposledy bod 84 archivován 22. 12. 2026 při auditu funkcí)
+- Celkem bodů: 123 (67 hotových archivováno, historie zůstává v gitu; naposledy bod 84 archivován 22. 12. 2026 při auditu funkcí)
 - P1: 58
 - P2: 49
 - P3: 12
 - [MANUÁLNĚ]: 17
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 22. 12. 2026: rozpracováno [~] 14, otevřeno [ ] 10 (body 91–119 přidány auditem funkcí 22. 12. 2026; dávky 92–112 hotové 22. 12. 2026 vč. živého ověření propojení Muse a smazání uniklého klíče majitelem, testy 586 passed, ruff čistý, CI celé zelené; body 113–116 v main (6da2fe5) a živě ověřené na notebooku (153 nástrojů write klíčem); body 117–118 hotové lokálně 22. 12. 2026 (169 MCP nástrojů R78/W67/X17/D7), bod 119 připravený [~], čekají na schválení pushe a živou akceptaci)
+- Stav k 22. 12. 2026: rozpracováno [~] 11, otevřeno [ ] 12 (body 91–119 audit funkcí; 91–118 uzavřené a živě ověřené vč. 169 MCP nástrojů, přenosu souborů, vzdálené aktualizace a draftu Melnik 4646215119; bod 119 částečně, kroky 2, 3, 5, 6, 7 čekají na majitele; body 1, 5, 17, 83, 85 uzavřené 22. 12. 2026, nové body 120–123 po retrospektivě)
