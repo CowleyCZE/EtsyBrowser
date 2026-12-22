@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.12"]
+        python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,7 +46,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install "pip-audit>=2.7,<3"
       - name: Audit produkčních závislostí
-        run: pip-audit -r requirements.txt
+        # CVE-2026-137940 (Pillow ImageMath INT32_MIN / -1) zatím nemá
+        # vydanou opravu a ImageMath se v repu nepoužívá; výjimku
+        # odstranit, jakmile vyjde opravený Pillow (viz
+        # docs/aktualizace-zavislosti.md).
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
   secret-scan:
     name: Sken tajemství (gitleaks, strom i historie)
     runs-on: ubuntu-latest
