@@ -14,6 +14,7 @@ import os
 import re
 import sys
 import time
+import urllib.parse
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -108,8 +109,39 @@ def check_publish_config(config: dict) -> None:
             "majitele a doložení licence, nebo nastav publish_listings=false.")
 
 
+def validate_etsy_url(url: str, purpose: str = "URL") -> str:
+    """Ověří, že URL míří na Etsy (bod 99); jinak ValueError.
+
+    Heslo/e-mail se smí psát jen na https://*.etsy.com (vč. holé
+    etsy.com) bez přihlašovacích údajů v URL a bez nestandardního
+    portu. Upravený config tak nemůže heslo exfiltrovat na cizí web.
+    """
+    raw = str(url or "").strip()
+    parsed = urllib.parse.urlsplit(raw)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (
+            host == "etsy.com" or host.endswith(".etsy.com")):
+        raise ValueError(
+            f"{purpose} musí být https://*.etsy.com, ne {raw!r}; "
+            "přihlašovací údaje se na cizí host neposílají.")
+    if parsed.username or parsed.password:
+        raise ValueError(f"{purpose} nesmí obsahovat přihlašovací údaje v URL.")
+    if parsed.port not in (None, 443):
+        raise ValueError(f"{purpose} nesmí používat nestandardní port.")
+    return raw
+
+
+def _is_etsy_host(url: str) -> bool:
+    try:
+        validate_etsy_url(url)
+        return True
+    except ValueError:
+        return False
+
 class EtsyUploader:
     """Etsy Browser Bulk Uploader class."""
+
+    LOGIN_PAGE_MARKERS = ("/signin", "/login", "/join", "sign-in")
     
     def __init__(self, config_path: str = "config.json", selectors_file: str = "src/selectors.json"):
         """Initialize uploader with configuration.
@@ -195,7 +227,8 @@ class EtsyUploader:
             url = self.driver.current_url.lower()
         except WebDriverException:
             return False
-        return "etsy.com" in url and not any(m in url for m in self.LOGIN_PAGE_MARKERS)
+        return _is_etsy_host(url) and not any(
+            m in url.lower() for m in self.LOGIN_PAGE_MARKERS)
 
     def login(self) -> bool:
         """Přihlásí se na Etsy. E-mail a heslo vyplní sám, kód 2FA/captchu zadej ručně v okně
@@ -208,7 +241,10 @@ class EtsyUploader:
         email_css = ['input[type="email"]', 'input[name="email"]', '#join_neu_email_field']
         pass_css = ['input[type="password"]', 'input[name="password"]', '#join_neu_password_field']
         try:
-            self.driver.get(self.config.get("login_url", "https://www.etsy.com/signin"))
+            login_url = validate_etsy_url(
+                self.config.get("login_url", "https://www.etsy.com/signin"),
+                "login_url")
+            self.driver.get(login_url)
             polite_delay(2, 4)
             deadline = time.monotonic() + timeout
             email_done = password_done = False
@@ -219,6 +255,14 @@ class EtsyUploader:
                 if self._is_logged_in():
                     logger.info(f"Přihlášení úspěšné (url: {self.driver.current_url})")
                     return True
+                if (email or password) and not _is_etsy_host(
+                        self.driver.current_url):
+                    # Přesměrování mimo Etsy: údaje se nepíšou (bod 99).
+                    logger.error(
+                        "Přihlašovací stránka není na *.etsy.com "
+                        f"({self.driver.current_url}); e-mail ani heslo "
+                        "se nezadávají.")
+                    return False
                 pass_el = self._visible(pass_css)
                 email_el = self._visible(email_css)
                 if pass_el is not None and not password_done and password and (email_el is None or email_done or not email):
@@ -251,6 +295,9 @@ class EtsyUploader:
             return False
         except progress.Cancelled:
             raise
+        except ValueError as e:
+            logger.error(f"Chyba přihlášení: {e}")
+            return False
         except Exception as e:
             logger.error(f"Chyba přihlášení: {e}")
             log_error_screenshot(self.driver, "login_failed")
@@ -312,7 +359,9 @@ class EtsyUploader:
         title = product.get("title", "Unknown")
         logger.info(f"Nahrávám produkt: {title}")
         try:
-            url = self.config.get("new_listing_url") or self.build_new_listing_url()
+            url = validate_etsy_url(
+                self.config.get("new_listing_url")
+                or self.build_new_listing_url(), "new_listing_url")
             logger.info(f"Otevírám formulář nového inzerátu: {url}")
             self.driver.get(url)
             polite_delay(2, 4)

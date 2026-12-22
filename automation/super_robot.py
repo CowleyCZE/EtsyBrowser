@@ -44,6 +44,7 @@ except ImportError:
 from src.etsy_enums import WhoMade, WhenMade, ListingType, ListingState, AI_DISCLOSURE_TEXT
 from src.progress import Cancelled, check_cancel, report  # průběh/rušení úloh (mimo GUI fronta nic nedělají)
 from src.logger import emit  # print -> logging (úrovně, jediný rotační log, výstup zachytí i GUI úlohy)
+from src.path_safety import resolve_inside_root, sanitize_filename_component
 
 # --- 1. KONFIGURACE ---
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
@@ -103,7 +104,7 @@ def _apply_paths(paths: dict) -> None:
     Sklad (warehouse) = kořen 02_Warehouse, Singles/Bundles se odvozují.
     Vstupní fronta (input_queue) = kořen 00_Input_Queue, _To_Edit se odvozuje.
     """
-    global INPUT_QUEUE_DIR, TO_EDIT_DIR, WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, ARCHIVE_ROOT_DIR, OUTPUT_DIR
+    global INPUT_QUEUE_DIR, TO_EDIT_DIR, WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, ARCHIVE_ROOT_DIR, OUTPUT_DIR, SOLO_INPUT_DIR
 
     if not any(str(v or "").strip() for v in paths.values()):
         return  # prazdna sekce paths = ponechat dosavadni cesty (neprepisovat napr. presmerovane v testech)
@@ -123,6 +124,7 @@ def _apply_paths(paths: dict) -> None:
     BUNDLES_DIR = os.path.join(WAREHOUSE_DIR, "Bundles")
     ARCHIVE_ROOT_DIR = _resolve("archive", _DEFAULT_ARCHIVE_ROOT_DIR)
     OUTPUT_DIR = SINGLES_DIR
+    SOLO_INPUT_DIR = TO_EDIT_DIR
 
 
 def _apply_project_config() -> None:
@@ -532,7 +534,8 @@ def generate_image_variants(prompt, n=3, width=None, height=None, model=None,
             emit("super_robot", logging.WARNING, f"   ⚠️ Varianta {i}/{n} se nepodařila, pokračuji další.")
             continue
         metadata = dict(metadata, purpose=purpose, variant=f"{i}/{n}")
-        filename = f"pollinations_{purpose}_{stamp}_v{i}_seed{seed}.png"
+        safe_purpose = sanitize_filename_component(purpose, fallback="variant")
+        filename = f"pollinations_{safe_purpose}_{stamp}_v{i}_seed{seed}.png"
         path = _unique_path(directory, filename)
         img.save(path)
         evidence = write_provenance_sidecar(path, metadata)
@@ -2069,16 +2072,33 @@ def generate_solo_seo(client, title_hint, topic):
 
 
 def archive_queue_file(rel_path):
-    """Přesune jeden zdrojový obrázek z fronty do 03_Archive/RRRR_MM (podsložky se zploští: Batch__x.png)."""
+    """Přesune jeden zdrojový obrázek z fronty do 03_Archive/RRRR_MM.
+
+    Podsložky se zploští (Batch__x.png). Cesta musí zůstat uvnitř
+    fronty (bod 99): ``../`` ani absolutní cesta se odmítne a soubor
+    mimo frontu se nedotkne.
+    """
     import shutil
+    src_path = resolve_inside_root(SOLO_INPUT_DIR, rel_path)
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Soubor ve frontě neexistuje: {rel_path}")
     target_dir = os.path.join(ARCHIVE_ROOT_DIR, datetime.now().strftime("%Y_%m"))
     os.makedirs(target_dir, exist_ok=True)
-    src = os.path.join(SOLO_INPUT_DIR, rel_path)
-    dst = os.path.join(target_dir, rel_path.replace(os.sep, "__").replace("/", "__"))
+    from pathlib import Path as _Path
+    relative = src_path.relative_to(_Path(SOLO_INPUT_DIR).resolve())
+    flat = "__".join(
+        sanitize_filename_component(part, fallback="soubor", max_length=120)
+        if "." not in part else
+        sanitize_filename_component(part.rsplit(".", 1)[0], fallback="soubor",
+                                    max_length=120)
+        + "." + sanitize_filename_component(part.rsplit(".", 1)[1],
+                                            fallback="bin", max_length=16)
+        for part in relative.parts)
+    dst = str(resolve_inside_root(target_dir, flat))
     if os.path.exists(dst):
         base, ext = os.path.splitext(dst)
         dst = f"{base}_{datetime.now().strftime('%H%M%S')}{ext}"
-    shutil.move(src, dst)  # funguje i mezi souborovými systémy (os.rename ne)
+    shutil.move(str(src_path), dst)  # funguje i mezi souborovými systémy (os.rename ne)
     return dst
 
 
@@ -2268,10 +2288,53 @@ def db_listing_id(sku) -> object:
     return link.get("etsy_listing_id") if link else None
 
 
-def _save_etsy_state(metadata_path: str, data: dict, listing_id, state: str, files_uploaded: bool) -> bool:
-    """Atomicky zapíše stav na Etsy; False = vazba se neuložila (draft přesto existuje)."""
-    data["etsy"] = {"listing_id": listing_id, "state": state, "files_uploaded": files_uploaded}
+def _sync_etsy_state_db(sku, listing_id, state, files_uploaded) -> None:
+    """Best-effort synchronizace stavu/files_uploaded do DB (body 96/103)."""
+    if not sku:
+        return
+    try:
+        from manager import backup as _backup, db as _db
+        db_path = _backup.manager_db_path()
+        if not db_path.is_file() or db_path.stat().st_size == 0:
+            return
+        _db.migrate(db_path)
+        conn = _db.connect(db_path)
+        try:
+            columns = {row[1] for row in conn.execute(
+                "PRAGMA table_info(listings)")}
+            if "files_uploaded" in columns:
+                conn.execute(
+                    "UPDATE listings SET state = ?, files_uploaded = ?, "
+                    "updated_at = datetime('now') WHERE product_id = "
+                    "(SELECT id FROM products WHERE sku = ?)",
+                    (state, 1 if files_uploaded else 0, str(sku)))
+            else:
+                conn.execute(
+                    "UPDATE listings SET state = ?, "
+                    "updated_at = datetime('now') WHERE product_id = "
+                    "(SELECT id FROM products WHERE sku = ?)",
+                    (state, str(sku)))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 - metadata/registr drží vazbu
+        emit("super_robot", logging.WARNING,
+             f"   ⚠️ Stav listingu se nepodařilo zapsat do databáze ({exc}).")
+
+
+def _save_etsy_state(metadata_path: str, data: dict, listing_id, state: str,
+                     files_uploaded: bool, needs_completion: bool = False) -> bool:
+    """Atomicky zapíše stav na Etsy; False = vazba se neuložila (draft přesto existuje).
+
+    needs_completion=True označí draft k ručnímu dokončení (bod 97:
+    selhaný obrázek/soubor), aby nevypadal jako hotový.
+    """
+    data["etsy"] = {"listing_id": listing_id, "state": state,
+                    "files_uploaded": files_uploaded}
+    if needs_completion:
+        data["etsy"]["needs_completion"] = True
     _record_listing_state(data.get("sku"), listing_id, state)
+    _sync_etsy_state_db(data.get("sku"), listing_id, state, files_uploaded)
     try:
         tmp = metadata_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -2307,6 +2370,33 @@ def activate_etsy_listing(product_dir: str) -> bool:
     if not etsy_state.get("files_uploaded"):
         emit("super_robot", logging.ERROR, "❌ Digitální soubory nejsou nahrané - zveřejnění by vytvořilo nedoručivý listing.")
         return False
+    # Ověřená vazba (bod 103, stejná cesta jako GUI): neověřené ID
+    # z metadat se neaktivuje, dokud ho synchronizace nepotvrdí.
+    sku = data.get("sku") or os.path.basename(
+        os.path.normpath(product_dir)).split("_")[0]
+    try:
+        from manager import listing_links
+        link = listing_links.lookup_db_link(sku=str(sku))
+    except Exception:  # noqa: BLE001 - bez DB rozhodne brána v etsy_api
+        link = None
+    if link and link.get("db_error"):
+        emit("super_robot", logging.ERROR,
+             "❌ Databázi řídicí vrstvy nelze přečíst, vazbu na Etsy "
+             "nelze ověřit - zveřejnění zablokováno.")
+        return False
+    if link and link.get("etsy_listing_id") is not None:
+        if str(link["etsy_listing_id"]) != str(listing_id):
+            emit("super_robot", logging.ERROR,
+                 f"❌ Metadata drží listing {listing_id}, databáze "
+                 f"{link['etsy_listing_id']} - zveřejnění zablokováno, "
+                 "nejdřív srovnej evidenci synchronizací.")
+            return False
+        if not link.get("verified"):
+            emit("super_robot", logging.ERROR,
+                 "❌ Vazba na Etsy není ověřená synchronizací/API "
+                 "(jen tvrzení metadat) - nejdřív spusť synchronizaci "
+                 "s Etsy, pak zveřejňuj.")
+            return False
     try:
         client = EtsyClient.from_env()
     except RuntimeError as e:
@@ -2330,8 +2420,64 @@ def offer_publish_cli(product_dir: str, sku: str) -> None:
         activate_etsy_listing(product_dir)
 
 
+def validate_draft_metadata(data: dict, product_dir: str) -> list:
+    """Validace metadat před vytvořením draftu (bod 97).
+
+    Vrací seznam českých problémů; prázdný = smí se pokračovat.
+    Incomplete bundle, neplatné SKU/cena/titulek/tagy a chybějící
+    mockup obrázky zastaví nahrání dřív, než draft vůbec vznikne.
+    """
+    problems = []
+    sku = str(data.get("sku") or "").strip()
+    if not re.fullmatch(r"SP-\d{6}-\d{2}-[SB]", sku):
+        problems.append(
+            f"SKU {sku!r} nemá platný formát SP-RRMMDD-ČČ-S/B")
+    if data.get("incomplete"):
+        problems.append(
+            "bundle je označen jako neúplný (méně obrazů, než bylo "
+            "plánováno) - draft se nevytváří, nejdřív produkt dokonči")
+    title = str(data.get("title") or "").strip()
+    if not title:
+        problems.append("chybí titulek listingu")
+    elif len(title) > 140:
+        problems.append(f"titulek má {len(title)} znaků, max. je 140")
+    tags = data.get("seo_tags") or data.get("tags") or []
+    if isinstance(tags, str):
+        tags = [tag.strip() for tag in tags.split(",") if tag.strip()]
+    if not tags:
+        problems.append("chybí tagy (SEO)")
+    elif len(tags) > 13:
+        problems.append(f"tagů je {len(tags)}, max. je 13")
+    elif any(len(str(tag)) > 20 for tag in tags):
+        problems.append("některý tag má víc než 20 znaků")
+    pricing = data.get("pricing") or {}
+    if pricing.get("amount") is not None:
+        try:
+            price = float(pricing["amount"])
+        except (TypeError, ValueError):
+            problems.append(f"cena není číslo: {pricing['amount']!r}")
+        else:
+            if price != price or price in (float("inf"), float("-inf")) \
+                    or price < 0.2:
+                problems.append(f"cena musí být alespoň 0.20 (zadáno {price})")
+    marketing_dir = os.path.join(product_dir, "02_Marketing_Assets")
+    images = []
+    if os.path.isdir(marketing_dir):
+        images = [f for f in os.listdir(marketing_dir)
+                  if f.lower().endswith((".jpg", ".jpeg"))]
+    if not images:
+        problems.append(
+            "produkt nemá žádné mockup obrázky (02_Marketing_Assets)")
+    return problems
+
+
 def publish_to_etsy(product_dir):
-    """Nahraje produkt (draft) na Etsy na základě dat ve složce produktu."""
+    """Nahraje produkt (draft) na Etsy na základě dat ve složce produktu.
+
+    Úspěch (True) hlásí jen s aspoň jedním obrázkem a všemi
+    úspěšnými uploady souborů i obrázků (bod 97); jinak draft
+    označí needs_completion a vrátí False.
+    """
     if not EtsyClient:
         emit("super_robot", logging.ERROR, "❌ Chyba: Modul etsy_api není dostupný.")
         return False
@@ -2349,13 +2495,14 @@ def publish_to_etsy(product_dir):
         data = json.load(f)
 
     emit("super_robot", logging.INFO, f"\n📤 NAHRÁVÁNÍ NA ETSY: {data.get('title')}")
-    try:
-        # Tokeny se načítají z oauth/etsy_tokens.json a automaticky se obnovují
-        client = EtsyClient.from_env()
-    except RuntimeError as e:
-        emit("super_robot", logging.ERROR, f"❌ Etsy autorizace: {e}")
+    problems = validate_draft_metadata(data, product_dir)
+    if problems:
+        for problem in problems:
+            emit("super_robot", logging.ERROR, f"❌ {problem}")
+        emit("super_robot", logging.ERROR,
+             "Nahrání draftu zastaveno validací metadat; na Etsy nic nevzniklo.")
         return False
-    
+
     # 1. Příprava dat pro listing
     existing_id = (data.get("etsy") or {}).get("listing_id") or registry_listing_id(data.get("sku")) \
         or db_listing_id(data.get("sku"))
@@ -2369,6 +2516,13 @@ def publish_to_etsy(product_dir):
               f"Ověř draft na Etsy; pro nový pokus smaž draft na Etsy a klíč 'etsy' v {metadata_path}.")
         return False
 
+    try:
+        # Tokeny se načítají z oauth/etsy_tokens.json a automaticky se obnovují
+        client = EtsyClient.from_env()
+    except RuntimeError as e:
+        emit("super_robot", logging.ERROR, f"❌ Etsy autorizace: {e}")
+        return False
+
     report(5, "Zjišťuji kategorii na Etsy")
     taxonomy_id = resolve_taxonomy_id(client)
     if not taxonomy_id:
@@ -2377,8 +2531,6 @@ def publish_to_etsy(product_dir):
 
     # Digitální soubory připravíme předem - když se nevejdou do limitů Etsy, nevytváříme zbytečný draft
     report(15, "Připravuji ZIP soubory")
-    if data.get("incomplete"):
-        emit("super_robot", logging.WARNING, "⚠️ Bundle je označen jako neúplný (méně obrazů, než bylo plánováno) - zkontroluj titulek a popis.")
     sku_value = data.get("sku", "product")
     if sku_value.endswith("-B"):  # bundle se do limitu Etsy nevejde: kupující dostane PDF s odkazem na plné soubory
         delivery_files = build_external_delivery(product_dir, sku_value)
@@ -2394,7 +2546,8 @@ def publish_to_etsy(product_dir):
     listing_id = client.create_listing(listing_payload, sku=data.get("sku"))
     if not listing_id:
         return False
-    if not _save_etsy_state(metadata_path, data, listing_id, "draft", False):
+    if not _save_etsy_state(metadata_path, data, listing_id, "draft", False,
+                            needs_completion=True):
         emit("super_robot", logging.ERROR, f"❌ Draft {listing_id} na Etsy vznikl, ale lokální vazbu se "
              "nepodařilo uložit. NENAHRÁVEJ produkt znovu (vznikla by duplicita); vazbu obnov ručně "
              f"z data/listing_registry.json do {metadata_path}.")
@@ -2406,25 +2559,34 @@ def publish_to_etsy(product_dir):
     for i, zip_path in enumerate(delivery_files, 1):
         if not client.upload_listing_file(listing_id, zip_path, rank=i, sku=data.get("sku")):
             files_ok = False
-    _save_etsy_state(metadata_path, data, listing_id, "draft", files_ok)
+    _save_etsy_state(metadata_path, data, listing_id, "draft", files_ok,
+                     needs_completion=not files_ok)
 
     # 3. Nahrání obrázků z 02_Marketing_Assets
     marketing_dir = os.path.join(product_dir, "02_Marketing_Assets")
-    if os.path.exists(marketing_dir):
-        # Najít JPG soubory (mockupy) a seřadit je podle názvu (01_Main_Thumbnail bude první)
-        images = sorted([f for f in os.listdir(marketing_dir) if f.lower().endswith(('.jpg', '.jpeg'))])
-        
-        emit("super_robot", logging.INFO, f"🖼️ Nahrávám {len(images)} obrázků k listingu {listing_id}...")
-        for i, img_name in enumerate(images, 1):
-            report(70 + 28 * i / max(len(images), 1), f"Nahrávám obrázek {i}/{len(images)}")
-            img_path = os.path.join(marketing_dir, img_name)
-            client.upload_listing_image(listing_id, img_path, rank=i, sku=data.get("sku"))
+    images = sorted([f for f in os.listdir(marketing_dir)
+                     if f.lower().endswith(('.jpg', '.jpeg'))]) \
+        if os.path.isdir(marketing_dir) else []
+    images_ok = 0
+    emit("super_robot", logging.INFO, f"🖼️ Nahrávám {len(images)} obrázků k listingu {listing_id}...")
+    for i, img_name in enumerate(images, 1):
+        report(70 + 28 * i / max(len(images), 1), f"Nahrávám obrázek {i}/{len(images)}")
+        img_path = os.path.join(marketing_dir, img_name)
+        if client.upload_listing_image(listing_id, img_path, rank=i, sku=data.get("sku")):
+            images_ok += 1
 
-    if not files_ok:
-        emit("super_robot", logging.WARNING, f"⚠️ Draft {listing_id} vznikl, ale digitální soubory se nenahrály - NEZVEŘEJŇUJ ho; "
-              "dokonči ho ručně na Etsy nebo ho smaž.")
+    if not files_ok or images_ok < 1 or images_ok < len(images):
+        _save_etsy_state(metadata_path, data, listing_id, "draft", files_ok,
+                         needs_completion=True)
+        emit("super_robot", logging.WARNING,
+             f"⚠️ Draft {listing_id} vznikl, ale není kompletní "
+             f"(digitální soubory: {'OK' if files_ok else 'SELHALY'}, "
+             f"obrázky {images_ok}/{len(images)}) - je označen "
+             "needs_completion, NEZVEŘEJŇUJ ho; dokonči ho ručně na "
+             "Etsy nebo ho smaž.")
         return False
 
+    _save_etsy_state(metadata_path, data, listing_id, "draft", True)
     emit("super_robot", logging.INFO, f"✅ Produkt {data.get('sku')} byl úspěšně nahrán na Etsy jako draft (listing_id {listing_id}).")
     return True
 

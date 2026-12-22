@@ -50,7 +50,7 @@ def _local_by_listing() -> Dict[str, Dict[str, Any]]:
     """
     local: Dict[str, Dict[str, Any]] = {}
     links = core.db_links()
-    for kind_key, (_label, base) in products.KINDS.items():
+    for kind_key, (_label, base) in products.kinds().items():
         if not base.is_dir():
             continue
         for folder in base.iterdir():

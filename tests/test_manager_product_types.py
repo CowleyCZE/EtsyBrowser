@@ -6,7 +6,13 @@ from manager import audit, db, opportunities, product_types
 
 
 @pytest.fixture()
-def conn(tmp_path):
+def conn(tmp_path, monkeypatch):
+    # Bod 96: proof soubory musí existovat.
+    proof_dir = tmp_path / "docs" / "licence"
+    proof_dir.mkdir(parents=True)
+    (proof_dir / "doklad.txt").write_text("doklad", encoding="utf-8")
+    (proof_dir / "prvek-1.txt").write_text("doklad", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "manager.db"
     db.migrate(path)
     connection = db.connect(path)
@@ -30,7 +36,8 @@ def _complete_all(conn, checklist_id):
 def _license(conn, product_id):
     product_types.add_license_evidence(
         conn, product_id, source="vlastní tvorba", license_name="vlastní dílo",
-        proof_path="docs/licence/doklad.txt", allowed_use="komerční prodej na Etsy")
+        proof_path="docs/licence/doklad.txt", allowed_use="komerční prodej na Etsy",
+        covered_assets=["final.pdf"])
 
 
 def test_pdf_planner_flow_research_score_approval_production_qc(conn):
@@ -105,7 +112,8 @@ def test_graphic_elements_without_license_cannot_be_ready(conn):
             proof_path="", allowed_use="prodej")
     product_types.add_license_evidence(
         conn, product_id, source="vlastní tvorba", license_name="vlastní dílo",
-        proof_path="docs/licence/prvek-1.txt", allowed_use="komerční prodej na Etsy")
+        proof_path="docs/licence/prvek-1.txt", allowed_use="komerční prodej na Etsy",
+        covered_assets=["prvek-1.png"])
     assert product_types.mark_ready(conn, checklist_id)["ready"]
 
 

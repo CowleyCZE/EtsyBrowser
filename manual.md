@@ -82,7 +82,11 @@ a licenční evidenci jako dosud.
 AI doporučuje a připravuje; majitel schvaluje výrobu, publikaci, změnu ceny
 a mazání. Bez schválení příslušná funkce balíčku `manager/` akci odmítne
 a stav nemění. Publikace navíc vyžaduje úplnou licenční evidenci
-produktu. Zveřejnění (aktivace draftu) z GUI navíc vynucuje publikační
+produktu — evidence musí mít existující proof soubor, povolené
+`allowed_use` pro komerční prodej a vazbu dokladu na assety
+(`covered_assets`); publikaci blokují i nenahrané digitální soubory,
+neplatná cena a nesplněný readiness checklist (bod 96). Zveřejnění
+(aktivace draftu) z GUI navíc vynucuje publikační
 bránu `manager.publication.assert_can_publish`: složka produktu se
 namapuje na listing v databázi (přes `etsy.listing_id`
 v `listing_data.json`, jinak přes složku/SKU) a bez úplné licenční

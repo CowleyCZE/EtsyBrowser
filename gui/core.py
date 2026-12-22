@@ -28,6 +28,10 @@ WAREHOUSE_DIR = PROJECT_ROOT / "automation" / "02_Warehouse"
 SINGLES_DIR = WAREHOUSE_DIR / "Singles"
 BUNDLES_DIR = WAREHOUSE_DIR / "Bundles"
 TO_EDIT_DIR = PROJECT_ROOT / "automation" / "00_Input_Queue" / "_To_Edit"
+ARCHIVE_DIR = PROJECT_ROOT / "automation" / "03_Archive"
+# Cesty naposledy aplikované z config.json (bod 102): refresh pozná
+# změnu nastavení na disku a nepřepíše ručně přesměrované cesty.
+_applied_paths: Optional[Dict[str, Path]] = None
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg")
 
@@ -161,10 +165,9 @@ def print_sizes_settings(cfg: Dict[str, Any]) -> Dict[str, Any]:
     return {"selected": selected, "catalogue": catalogue()}
 
 
-def apply_paths(cfg: Dict[str, Any]) -> None:
-    """Přebinduje cesty GUI podle config.json (sekce paths, GUI-3). Relativní cesty k PROJECT_ROOT."""
-    global WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, TO_EDIT_DIR
-    paths = cfg.get("paths", {})
+def configured_paths(cfg: Dict[str, Any]) -> Dict[str, Path]:
+    """Efektivní cesty skladu/fronty/archivu podle config.json (bod 102)."""
+    paths = cfg.get("paths", {}) if isinstance(cfg, dict) else {}
     if not isinstance(paths, dict):
         paths = {}
 
@@ -175,10 +178,67 @@ def apply_paths(cfg: Dict[str, Any]) -> None:
         p = Path(raw)
         return p if p.is_absolute() else PROJECT_ROOT / p
 
-    WAREHOUSE_DIR = _resolve("warehouse", PROJECT_ROOT / "automation" / "02_Warehouse")
-    SINGLES_DIR = WAREHOUSE_DIR / "Singles"
-    BUNDLES_DIR = WAREHOUSE_DIR / "Bundles"
-    TO_EDIT_DIR = _resolve("input_queue", PROJECT_ROOT / "automation" / "00_Input_Queue") / "_To_Edit"
+    warehouse = _resolve("warehouse", PROJECT_ROOT / "automation" / "02_Warehouse")
+    return {
+        "warehouse": warehouse,
+        "singles": warehouse / "Singles",
+        "bundles": warehouse / "Bundles",
+        "to_edit": _resolve(
+            "input_queue", PROJECT_ROOT / "automation" / "00_Input_Queue")
+        / "_To_Edit",
+        "archive": _resolve(
+            "archive", PROJECT_ROOT / "automation" / "03_Archive"),
+    }
+
+
+def apply_paths(cfg: Dict[str, Any]) -> Dict[str, Path]:
+    """Přebinduje cesty GUI podle config.json (sekce paths, GUI-3, bod 102).
+
+    Relativní cesty k PROJECT_ROOT. Aktualizuje i gui.products.KINDS,
+    pokud je modul načtený, aby sklad/detail/sync po změně nastavení
+    bez restartu ukazovaly nový sklad, ne starý zachycený při importu.
+    """
+    global WAREHOUSE_DIR, SINGLES_DIR, BUNDLES_DIR, TO_EDIT_DIR, ARCHIVE_DIR
+    global _applied_paths
+    resolved = configured_paths(cfg)
+    WAREHOUSE_DIR = resolved["warehouse"]
+    SINGLES_DIR = resolved["singles"]
+    BUNDLES_DIR = resolved["bundles"]
+    TO_EDIT_DIR = resolved["to_edit"]
+    ARCHIVE_DIR = resolved["archive"]
+    _applied_paths = dict(resolved)
+    import sys
+    products_mod = sys.modules.get("gui.products")
+    if products_mod is not None:
+        products_mod.KINDS = {
+            "single": ("Single", SINGLES_DIR),
+            "bundle": ("Bundle", BUNDLES_DIR),
+        }
+        products_mod._KINDS_SYNCED = (SINGLES_DIR, BUNDLES_DIR)
+    return resolved
+
+
+def refresh_paths() -> bool:
+    """Znovu načte cesty z config.json, když se nastavení změnilo (bod 102).
+
+    MCP server tak vidí stejný sklad/frontu jako GUI i po změně cest
+    v Nastavení, bez restartu. Ručně přesměrované cesty (testy) se
+    nepřepisují: refresh aplikuje jen tehdy, když současné cesty
+    odpovídají výchozím nebo naposledy aplikovaným z configu.
+    """
+    resolved = configured_paths(read_config())
+    current = {"warehouse": WAREHOUSE_DIR, "singles": SINGLES_DIR,
+               "bundles": BUNDLES_DIR, "to_edit": TO_EDIT_DIR,
+               "archive": ARCHIVE_DIR}
+    if resolved == current:
+        return False
+    defaults = configured_paths({})
+    if _applied_paths is None and current != defaults:
+        return False
+    if _applied_paths is not None and current != _applied_paths:
+        return False
+    apply_paths(read_config())
+    return True
 
 
 def settings_view() -> Dict[str, Any]:

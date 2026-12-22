@@ -17,10 +17,11 @@ ponechají současnou cenu i měnu beze změny.
 
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
 
-from manager import audit
+from manager import audit, publication
 from manager.text import clean_text as _clean
 
 CHECKLISTS: dict[str, list[tuple[str, str]]] = {
@@ -155,20 +156,46 @@ def record_access_link(conn: sqlite3.Connection, checklist_id: int, url: str,
 def add_license_evidence(conn: sqlite3.Connection, product_id: int, *,
                          source: str, license_name: str, proof_path: str,
                          allowed_use: str, author: str | None = None,
-                         restrictions: str | None = None) -> int:
-    """Zapíše doklad o licenci; bez zdroje, licence, dokladu a povoleného
-    použití záznam nevznikne (licence se nevymýšlí)."""
+                         restrictions: str | None = None,
+                         covered_assets=None) -> int:
+    """Zapíše doklad o licenci vázaný na konkrétní assety (bod 96).
+
+    Bez zdroje, licence, dokladu, povoleného komerčního použití
+    (publication.ALLOWED_USE_VALUES) a vazby na assety záznam
+    nevznikne (licence se nevymýšlí). Existenci proof souboru na disku
+    ověřuje až publikační brána, takže evidenci lze zapsat před
+    synchronizací dokladu, publikace ale bez souboru neprojde.
+    """
     _product(conn, product_id)
     missing = [name for name, value in (
         ("zdroj", source), ("licence", license_name),
         ("doklad (proof_path)", proof_path), ("povolené použití", allowed_use))
         if not _clean(value)]
+    assets = publication.parse_covered_assets(covered_assets)
+    if not assets:
+        missing.append("vazba na assety (covered_assets)")
     if missing:
         raise ValueError(f"Licenční evidence chybí: {', '.join(missing)}.")
-    cursor = conn.execute(
-        "INSERT INTO licenses_assets (product_id, source, author, license, proof_path, "
-        "allowed_use, restrictions) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (product_id, source, author, license_name, proof_path, allowed_use, restrictions))
+    if not publication.allowed_use_ok(allowed_use):
+        raise ValueError(
+            "allowed_use musí být povolená hodnota komerčního prodeje "
+            f"({', '.join(publication.ALLOWED_USE_VALUES)}), "
+            f"ne {allowed_use!r}.")
+    columns = {row[1] for row in conn.execute(
+        "PRAGMA table_info(licenses_assets)")}
+    if "covered_assets" in columns:
+        cursor = conn.execute(
+            "INSERT INTO licenses_assets (product_id, source, author, license, "
+            "proof_path, allowed_use, restrictions, covered_assets) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (product_id, source, author, license_name, proof_path,
+             allowed_use, restrictions, json.dumps(assets, ensure_ascii=False)))
+    else:  # starší schéma bez migrace v9: vazbu nelze uložit, brána blokuje
+        cursor = conn.execute(
+            "INSERT INTO licenses_assets (product_id, source, author, license, "
+            "proof_path, allowed_use, restrictions) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (product_id, source, author, license_name, proof_path,
+             allowed_use, restrictions))
     conn.commit()
     return cursor.lastrowid
 
@@ -201,17 +228,14 @@ def add_pollinations_evidence(conn: sqlite3.Connection, product_id: int, *,
         source=_clean(metadata.get("provider")) or "Pollinations (gen.pollinations.ai)",
         license_name=f"{license_name}; model {model}",
         proof_path=proof_path,
-        allowed_use="prodej digitálního wall-art produktu (po schválení majitelem)",
-        author=model, restrictions=restrictions)
+        allowed_use="prodej digitálního wall-art produktu",
+        author=model, restrictions=restrictions,
+        covered_assets=[str(proof_path).removesuffix(".pollinations.json")])
 
 
 def _has_license_evidence(conn, product_id: int) -> bool:
-    row = conn.execute(
-        "SELECT 1 FROM licenses_assets WHERE product_id = ? "
-        "AND TRIM(COALESCE(source, '')) <> '' AND TRIM(COALESCE(license, '')) <> '' "
-        "AND TRIM(COALESCE(proof_path, '')) <> '' "
-        "AND TRIM(COALESCE(allowed_use, '')) <> '' LIMIT 1", (product_id,)).fetchone()
-    return row is not None
+    """Úplná licenční evidence podle obsahu (bod 96), ne jen vyplněnost."""
+    return publication.license_evidence_status(conn, product_id)["complete"]
 
 
 def readiness(conn: sqlite3.Connection, checklist_id: int) -> dict:
@@ -230,9 +254,11 @@ def readiness(conn: sqlite3.Connection, checklist_id: int) -> dict:
     # Skutečná licenční evidence v licenses_assets je povinná pro
     # všechny typy; odškrtnutá položka 'license' ji nenahrazuje.
     if not _has_license_evidence(conn, row["product_id"]):
+        status = publication.license_evidence_status(conn, row["product_id"])
+        detail = "; ".join(status["problems"])
         blockers.append(
-            "chybí licenční evidence v licenses_assets (zdroj, licence, "
-            "doklad a povolené použití)")
+            "chybí úplná licenční evidence v licenses_assets"
+            + (f" ({detail})" if detail else ""))
     return {"checklist_id": checklist_id, "product_id": row["product_id"],
             "product_type": row["product_type"], "status": row["status"],
             "items": items, "missing_items": missing, "blockers": blockers,

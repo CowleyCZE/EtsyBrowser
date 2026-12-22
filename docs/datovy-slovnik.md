@@ -224,7 +224,8 @@ Zdroj plnění: licenční evidence (`manager.product_types.add_license_evidence
 | `author` | TEXT | ne | — |
 | `license` | TEXT | ne | — |
 | `proof_path` | TEXT | ne | — |
-| `allowed_use` | TEXT | ne | — |
+| `allowed_use` | TEXT | ne | jen povolené hodnoty komerčního prodeje (bod 96) |
+| `covered_assets` | TEXT | ne | JSON seznam assetů krytých dokladem (migrace v9, bod 96); prázdné = doklad nic nekryje |
 | `restrictions` | TEXT | ne | — |
 | `created_at` | TEXT | ano | výchozí datetime('now') |
 | `updated_at` | TEXT | ano | výchozí datetime('now') |
@@ -281,6 +282,7 @@ Zdroj plnění: import `listing_data.json`, synchronizace/API evidence, lokáln�
 | `price` | REAL | ne | — |
 | `currency` | TEXT | ne | — |
 | `state` | TEXT | ano | výchozí 'draft' |
+| `files_uploaded` | INTEGER | ne | 1 = digitální soubory nahrané na Etsy, 0/NULL = ne/nezjištěno, publikace blokuje (migrace v9, bod 96) |
 | `published_at` | TEXT | ne | — |
 | `version` | INTEGER | ano | výchozí 1 |
 | `created_at` | TEXT | ano | výchozí datetime('now') |

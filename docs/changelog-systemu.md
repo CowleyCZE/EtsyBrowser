@@ -138,6 +138,29 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   logů, MCP jobs list/get/cancel/log). Testy 440 → 463 passed,
   ruff čistý. Manuálně dál zbývá bod 91 (zneplatnění uniklého klíče).
 
+## v2.8 — obsahové brány a jednotné cesty z auditu (22. 12. 2026, lokálně, bez pushe)
+
+- Body 96–99 a 102–103 z auditu funkcí 22. 12. 2026: licenční brána
+  ověřuje obsah evidence (existující proof soubor, povolené hodnoty
+  `allowed_use` pro komerční prodej, vazba dokladu na assety
+  `covered_assets` v migraci v9) a publikační brána navíc nahrané
+  digitální soubory (`listings.files_uploaded`), platnou cenu
+  a readiness checklist; retry ne-idempotentních POSTů nevytváří
+  duplicitní drafty (po 5xx/síťové chybě dohledání podle SKU/titulku
+  nebo jasný nejistý stav, selhaný upload = `needs_completion`,
+  incomplete bundle = stop); obnova Etsy tokenů pod mezprocesovým
+  zámkem s tmp souborem rovnou 0600 a fsync (i v
+  `oauth/get_etsy_token.py`, `force` po 401); path traversal
+  a Selenium heslo jen na `*.etsy.com`, screenshoty chyb s retencí
+  a mimo cloud export; jednotné cesty skladu/fronty pro GUI i MCP
+  bez restartu, MCP import jako GUI s migrací a povolenými kořeny,
+  čtecí nástroje bez DB nic nezakládají; MCP aktivace stejnou cestou
+  jako GUI a dry-run draftu/aktivace jako plná předkontrola
+  s blokery (dry-run mají jen živé Etsy nástroje). Existující
+  licenční evidence bez existujícího proof souboru, kanonického
+  `allowed_use` nebo vazby na assety bude do doplnění publikaci
+  blokovat. Testy 463 → 496 passed, ruff čistý.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

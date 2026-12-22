@@ -141,8 +141,10 @@ def test_evidence_v_manageru(tmp_path):
     product_id = conn.execute("INSERT INTO products (sku) VALUES ('SP-1')").lastrowid
     conn.commit()
     meta = sr._pollinations_metadata("hrad", sr.POLLINATIONS_DEFAULT_MODEL, 42, 1536, 2048)
+    proof = tmp_path / "Art_A.pollinations.json"
+    proof.write_text("{}", encoding="utf-8")
     product_types.add_pollinations_evidence(
-        conn, product_id, metadata=meta, proof_path="Art_A.pollinations.json")
+        conn, product_id, metadata=meta, proof_path=str(proof))
     status = publication.license_evidence_status(conn, product_id)
     assert status["complete"] is True
     row = conn.execute("SELECT source, license, restrictions FROM licenses_assets").fetchone()

@@ -96,6 +96,50 @@ def _db_path():
     return manager_db_path()
 
 
+def _refresh_paths() -> None:
+    """Sjednotí cesty skladu/fronty s GUI nastavením (bod 102).
+
+    Před každým nástrojem se znovu přečte config.json; změna cest
+    v GUI Nastavení se tak projeví v MCP bez restartu. Načtený
+    super_robot dostane tytéž cesty (fronta generování).
+    """
+    try:
+        from gui import core
+        core.refresh_paths()
+        import sys
+        sr = sys.modules.get("automation.super_robot")
+        if sr is not None:
+            cfg = core.read_config()
+            paths = cfg.get("paths") if isinstance(cfg, dict) else {}
+            if isinstance(paths, dict) and any(
+                    str(v or "").strip() for v in paths.values()):
+                sr._apply_paths(paths)
+    except Exception:  # noqa: BLE001 - cesty nesmí shodit nástroj
+        logger.exception("MCP: cesty z config.json nelze obnovit")
+
+
+def _connect_readonly_db():
+    """Read-only spojení na existující DB; nic nezakládá (bod 102).
+
+    Čtecí nástroje bez DB odmítnou s návodem na import místo toho,
+    aby db.connect() vytvořil prázdný soubor a GUI pak řešilo
+    prázdnou DB místo „DB neexistuje“.
+    """
+    import sqlite3
+    from pathlib import Path
+
+    path = Path(_db_path())
+    if not path.is_file() or path.stat().st_size == 0:
+        raise PermissionError(
+            f"Databáze řídicí vrstvy chybí ({path}); čtecí nástroj ji "
+            "nezakládá. Nejdřív importuj produkty (manager_import_products "
+            "nebo GUI /manager → Import).")
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
 def _connect_existing_db():
     """Spojení na existující DB; chybějící/prázdnou nezakládá (bod 95).
 
@@ -160,6 +204,7 @@ def mcp_tool(name: str) -> Callable:
             summary = _args_summary(bound)
             ok, data, error = True, None, ""
             try:
+                _refresh_paths()
                 data = fn(*args, **kwargs)
             except Exception as exc:  # noqa: BLE001 - nástroj nikdy nepropadne výjimkou
                 ok = False
@@ -221,7 +266,7 @@ def manager_weekly_report(period_start: str, period_end: str) -> str:
     """Týdenní report generovaný z databáze (markdown)."""
     from manager import analytics, db
 
-    conn = db.connect(_db_path())
+    conn = _connect_readonly_db()
     try:
         return analytics.weekly_report(conn, period_start, period_end)
     finally:
@@ -250,7 +295,7 @@ def manager_seasonal_calendar(country: str, year: int) -> dict:
     """Sezónní kalendář země se zpětnými termíny výroby a publikace."""
     from manager import db, planning
 
-    conn = db.connect(_db_path())
+    conn = _connect_readonly_db()
     try:
         events = planning.seasonal_calendar(conn, country=country, year=year)
     finally:
@@ -263,7 +308,7 @@ def manager_publication_blockers(listing_id: int) -> dict:
     """Vrátí blokery publikace listingu (licence, schválení, neověřená vazba)."""
     from manager import db, publication
 
-    conn = db.connect(_db_path())
+    conn = _connect_readonly_db()
     try:
         blockers = publication.publication_blockers(conn, listing_id)
     finally:
@@ -276,7 +321,7 @@ def manager_list_experiments(status: Optional[str] = None) -> dict:
     """Seznam experimentů (volitelně filtrovaný podle stavu)."""
     from manager import db, planning
 
-    conn = db.connect(_db_path())
+    conn = _connect_readonly_db()
     try:
         experiments = planning.list_experiments(conn, status=status)
     finally:
@@ -293,7 +338,7 @@ def manager_price_recommendation(country: str, currency: str = "EUR",
     """Tržní a interní doporučená cena odděleně (nad potvrzenými sazbami)."""
     from manager import db, pricing
 
-    conn = db.connect(_db_path())
+    conn = _connect_readonly_db()
     try:
         return pricing.price_recommendation(
             conn, country=country, currency=currency, costs=costs,
@@ -308,7 +353,7 @@ def manager_costs(product_id: Optional[int] = None) -> dict:
     """Evidence nákladů produktu (licence, assety, software, reklama)."""
     from manager import db, pricing
 
-    conn = db.connect(_db_path())
+    conn = _connect_readonly_db()
     try:
         rows = pricing.list_costs(conn, product_id=product_id)
         totals = pricing.total_costs(conn, product_id=product_id)
@@ -322,7 +367,7 @@ def manager_keywords(niche_id: Optional[int] = None) -> dict:
     """Evidence klíčových slov (volitelně jen dané nikhily)."""
     from manager import db, opportunities
 
-    conn = db.connect(_db_path())
+    conn = _connect_readonly_db()
     try:
         rows = opportunities.list_keywords(conn, niche_id=niche_id)
     finally:
@@ -335,7 +380,7 @@ def manager_license_status(product_id: int) -> dict:
     """Stav licenční evidence produktu (blokery publikace z licencí)."""
     from manager import db, publication
 
-    conn = db.connect(_db_path())
+    conn = _connect_readonly_db()
     try:
         status = publication.license_evidence_status(conn, product_id)
     finally:
@@ -533,38 +578,111 @@ def fetch_resource(uri: str) -> dict:
 # Výrobní a přípravné nástroje (MCP-4): import, kalkulace, zálohy, generování
 # ---------------------------------------------------------------------------
 
-@mcp_tool("manager_import_products")
-def manager_import_products(warehouse_root: str) -> dict:
-    """Import produktových složek a listing_data.json do databáze (idempotentní)."""
-    from manager import db, importer
+def _allowed_roots() -> list:
+    """Povolené kořeny pro cesty importů/exportů z MCP (bod 102).
 
-    conn = db.connect(_db_path())
+    Cesty z nastavení GUI (sklad, fronta, archiv), výzkumy, datová
+    složka projektu, složka databáze a výslovné přepisy prostředí
+    (MANAGER_WAREHOUSE_DIR, ETSYBROWSER_ALLOWED_ROOTS oddělené
+    os.pathsep). Libovolná cesta od klienta (např. /etc) se odmítne.
+    """
+    from pathlib import Path
+
+    from gui import core, tasks
+
+    roots = [core.WAREHOUSE_DIR, core.TO_EDIT_DIR.parent, core.ARCHIVE_DIR,
+             tasks.RESEARCH_DIR, core.PROJECT_ROOT / "data",
+             Path(_db_path()).parent]
+    warehouse_env = os.environ.get("MANAGER_WAREHOUSE_DIR", "").strip()
+    if warehouse_env:
+        roots.append(Path(warehouse_env))
+    for raw in os.environ.get("ETSYBROWSER_ALLOWED_ROOTS", "").split(os.pathsep):
+        if raw.strip():
+            roots.append(Path(raw.strip()))
+    resolved = []
+    for root in roots:
+        try:
+            resolved.append(Path(root).resolve())
+        except OSError:
+            continue
+    return resolved
+
+
+def _validate_allowed_path(raw: str, default, purpose: str):
+    """Cesta importu/exportu uvnitř povolených kořenů, jinak ValueError."""
+    from pathlib import Path
+
+    candidate = Path(str(raw).strip()).expanduser() if str(raw or "").strip() \
+        else Path(default)
+    if not candidate.is_absolute():
+        from gui import core
+        candidate = core.PROJECT_ROOT / candidate
+    resolved = candidate.resolve()
+    for root in _allowed_roots():
+        if resolved == root or root in resolved.parents:
+            return resolved
+    raise ValueError(
+        f"{purpose} {resolved} je mimo povolené kořeny "
+        f"({', '.join(str(r) for r in _allowed_roots())}). Cestu nastav "
+        "v GUI Nastavení, nebo kořen povol přes ETSYBROWSER_ALLOWED_ROOTS.")
+
+
+def _import_conn():
+    """Spojení pro import jako GUI: migrace založí DB na prázdném
+    prostředí (bod 102), teprve pak importuje."""
+    from manager import db
+
+    path = _db_path()
+    db.migrate(path)
+    return db.connect(path)
+
+
+@mcp_tool("manager_import_products")
+def manager_import_products(warehouse_root: str = "") -> dict:
+    """Import produktových složek do databáze (idempotentní, jako GUI).
+
+    Bez warehouse_root použije sklad z nastavení GUI; zadaná cesta
+    musí být uvnitř povolených kořenů. Na prázdném prostředí import
+    nejdřív založí databázi migrací.
+    """
+    from gui import core
+    from manager import importer
+
+    root = _validate_allowed_path(warehouse_root, core.WAREHOUSE_DIR,
+                                  "Sklad pro import")
+    conn = _import_conn()
     try:
-        return importer.import_products(conn, warehouse_root)
+        return importer.import_products(conn, root)
     finally:
         conn.close()
 
 
 @mcp_tool("manager_import_product_files")
-def manager_import_product_files(warehouse_root: str) -> dict:
-    """Import souborů produktů do Product_Files skenem složek (idempotentní)."""
-    from manager import db, importer
+def manager_import_product_files(warehouse_root: str = "") -> dict:
+    """Import souborů produktů do Product_Files (idempotentní, jako GUI)."""
+    from gui import core
+    from manager import importer
 
-    conn = db.connect(_db_path())
+    root = _validate_allowed_path(warehouse_root, core.WAREHOUSE_DIR,
+                                  "Sklad pro import souborů")
+    conn = _import_conn()
     try:
-        return importer.import_product_files(conn, warehouse_root)
+        return importer.import_product_files(conn, root)
     finally:
         conn.close()
 
 
 @mcp_tool("manager_import_research_runs")
-def manager_import_research_runs(directory: str) -> dict:
-    """Import uložených výzkumů do Research_Runs (idempotentní)."""
-    from manager import db, importer
+def manager_import_research_runs(directory: str = "") -> dict:
+    """Import uložených výzkumů do Research_Runs (idempotentní, jako GUI)."""
+    from gui import tasks
+    from manager import importer
 
-    conn = db.connect(_db_path())
+    root = _validate_allowed_path(directory, tasks.RESEARCH_DIR,
+                                  "Složka výzkumů pro import")
+    conn = _import_conn()
     try:
-        return importer.import_research_runs(conn, directory)
+        return importer.import_research_runs(conn, root)
     finally:
         conn.close()
 
@@ -577,7 +695,7 @@ def manager_price_calculate(price: float, country: str = "CZ",
     """Poplatky a čistý příspěvek nad potvrzenými sazbami (bez nich odmítne)."""
     from manager import db, pricing
 
-    conn = db.connect(_db_path())
+    conn = _connect_readonly_db()
     try:
         return pricing.calculate(conn, price=price, country=country,
                                  currency=currency, shipping=shipping,
@@ -592,7 +710,9 @@ def manager_cloud_backup(export_dir: str = "data/cloud-export") -> dict:
     """Vytvoří ověřitelný ZIP balíček zálohy (DB + sklad) do exportní složky."""
     from manager import cloud_backup
 
-    bundle = cloud_backup.create_export_bundle(export_dir=export_dir)
+    target = _validate_allowed_path(export_dir, "data/cloud-export",
+                                    "Exportní složka zálohy")
+    bundle = cloud_backup.create_export_bundle(export_dir=target)
     return {"bundle_path": str(bundle)}
 
 
@@ -677,10 +797,14 @@ def start_image_generation(prompt: str, width: int = 0, height: int = 0,
         if img is None:
             raise RuntimeError("Generování obrázku selhalo (klíč/připojení); "
                                "podrobnosti jsou v logu úlohy.")
-        os.makedirs(sr.TO_EDIT_DIR, exist_ok=True)
+        # Fronta z nastavení GUI (bod 102), ne zachycená cesta robota.
+        from gui import core
+        _refresh_paths()
+        queue_dir = str(core.TO_EDIT_DIR)
+        os.makedirs(queue_dir, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         path = sr._unique_path(
-            sr.TO_EDIT_DIR, f"pollinations_mcp_{stamp}_seed{metadata['seed']}.png")
+            queue_dir, f"pollinations_mcp_{stamp}_seed{metadata['seed']}.png")
         img.save(path)
         evidence = sr.write_provenance_sidecar(path, metadata)
         return {"image_path": path, "evidence_path": evidence,
@@ -760,7 +884,9 @@ def jobs_log(job_id: str, tail: int = 400) -> dict:
 # ---------------------------------------------------------------------------
 # Zápisové/publikační nástroje s vynucením schvalovacích bran (MCP-5)
 #
-# Všechny akce na živém Etsy mají dry_run=True jako výchozí; brány
+# Živé Etsy akce (draft/aktivace/mazání) mají dry_run=True jako
+# výchozí — u draftu a aktivace jako plnou předkontrolu s blokery
+# (bod 103); ostatní zápisové nástroje dry-run nemají. Brány
 # (30denní jednorázová schválení, licenční evidence) už vynucuje kód
 # v manager/ a automation/etsy_api.py — MCP přidává předkontrolu
 # dle MCP_REQUIRE_APPROVAL_FOR_PUBLISH jako druhou vrstvu obrany.
@@ -829,58 +955,98 @@ def manager_apply_price_change(listing_id: int, approval_id: int) -> dict:
     return result
 
 
+def _draft_blockers(kind: str, folder: str, product: dict) -> list:
+    """Plná předkontrola draftu (bod 103): vazba, připravenost, brány.
+
+    Stejné kontroly, jaké pak vynutí GUI cesta a brána v etsy_api,
+    aby dry-run i živé spuštění hlásily blokery předem, ne až jako
+    selhání úlohy.
+    """
+    blockers: list = []
+    preview = product.get("preview") or {}
+    blockers.extend(preview.get("issues") or [])
+    existing = product.get("effective_listing_id")
+    if existing:
+        blockers.append(
+            f"produkt už má evidovanou vazbu na Etsy (listing_id "
+            f"{existing}); druhé nahrání by vytvořilo duplicitní draft")
+    from gui import core
+    if core.db_links().get("db_error"):
+        blockers.append(
+            "databázi řídicí vrstvy nelze přečíst, vazbu ani schválení "
+            "nelze ověřit")
+        return blockers
+    # Brána schválení: evidovaný produkt potřebuje výrobu/publikaci;
+    # chybějící DB při produktu ve skladu create stejně zablokuje
+    # (fail closed bodu 95), dry-run to hlásí předem.
+    from pathlib import Path
+
+    db_path = Path(_db_path())
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        blockers.append(
+            "databáze řídicí vrstvy chybí a produkt je ve skladu; "
+            "nejdřív importuj produkty, ať platí schvalovací brány")
+        return blockers
+    from manager import audit
+
+    conn = _connect_readonly_db()
+    try:
+        row = conn.execute(
+            "SELECT id, idea_id FROM products WHERE sku = ?",
+            (product.get("sku"),)).fetchone()
+        if row is None:
+            blockers.append(
+                "produkt není v databázi řídicí vrstvy; nejdřív ho "
+                "importuj, ať platí schvalovací brány")
+            return blockers
+        product_id, idea_id = row[0], row[1]
+        listing_row = conn.execute(
+            "SELECT id FROM listings WHERE product_id = ? "
+            "ORDER BY id LIMIT 1", (product_id,)).fetchone()
+        approved = (
+            (idea_id is not None and audit.has_approval(
+                conn, approval_type="production",
+                entity_type="product_ideas", entity_id=idea_id))
+            or (listing_row is not None and audit.has_approval(
+                conn, approval_type="publication",
+                entity_type="listings", entity_id=listing_row[0])))
+        if not approved:
+            blockers.append(
+                "chybí platné schválení výroby/publikace majitelem "
+                "(žádost přes manager_request_approval, rozhodnutí "
+                "jen majitel v GUI)")
+    finally:
+        conn.close()
+    return blockers
+
+
 @mcp_tool("start_etsy_draft")
 def start_etsy_draft(kind: str, folder: str, dry_run: bool = True) -> dict:
     """Nahraje produkt na Etsy jako draft (API, bez zveřejnění); vrací job_id.
 
-    dry_run=True (výchozí) jen vrátí plán a stav bran bez volání Etsy.
-    Evidovaný produkt smí do draftu jen se schválením výroby nebo
-    publikace (brána v automation/etsy_api.py). Žádné zveřejnění.
+    dry_run=True (výchozí) je plná předkontrola (bod 103): existující
+    vazba, připravenost produktu (preview issues vč. incomplete
+    bundlu) a schvalovací brány — vrací ``blockers`` a ``ready``
+    bez spuštění úlohy a bez volání Etsy. Živé spuštění s blokery
+    odmítne stejně; bez blokerů spustí úlohu jako GUI.
     """
     from gui import products as gui_products
     from src import jobs
 
     product = gui_products.get_product(kind, folder)
+    blockers = _draft_blockers(kind, folder, product)
     plan = {"action": "create_draft", "kind": kind, "folder": folder,
             "sku": product.get("sku"), "title": product.get("title"),
-            "job": None, "gates": "schválení vynucuje automation/etsy_api.py"}
+            "existing_listing_id": product.get("effective_listing_id"),
+            "preview_issues": (product.get("preview") or {}).get("issues", []),
+            "blockers": blockers, "ready": not blockers, "job": None}
     if dry_run:
         plan["dry_run"] = True
         return plan
-
-    settings = _require_settings()
-    if settings.require_approval_for_publish:
-        # Předkontrola: evidovaný produkt musí mít schválení výroby/publikace.
-        from manager import audit, db
-
-        sku = product.get("sku")
-        conn = _connect_existing_db()
-        try:
-            row = conn.execute(
-                "SELECT id, idea_id FROM products WHERE sku = ?", (sku,)).fetchone()
-            if row is not None:
-                product_id, idea_id = row[0], row[1]
-                listing_row = conn.execute(
-                    "SELECT id FROM listings WHERE product_id = ? "
-                    "ORDER BY id LIMIT 1", (product_id,)).fetchone()
-                # Stejná logika jako brána v etsy_api (bod 95):
-                # production na product_ideas, publication na listings.
-                approved = (
-                    (idea_id is not None and audit.has_approval(
-                        conn, approval_type="production",
-                        entity_type="product_ideas", entity_id=idea_id))
-                    or (listing_row is not None and audit.has_approval(
-                        conn, approval_type="publication",
-                        entity_type="listings", entity_id=listing_row[0])))
-            else:
-                approved = None  # neevidovaný produkt — bránu řeší etsy_api
-        finally:
-            conn.close()
-        if approved is False:
-            raise PermissionError(
-                "Evidovaný produkt bez schválení majitele (výroba/publikace) "
-                "se neposílá na Etsy. Žádost zadej přes manager_request_approval "
-                "a nech ji schválit v GUI.")
+    if blockers:
+        raise PermissionError(
+            "Draft se nevytváří, předkontrola našla blokery: "
+            + "; ".join(blockers))
     job = jobs.get_manager().submit(
         "MCP: nahrání draftu na Etsy",
         lambda: _draft_job(str(gui_products.product_dir(kind, folder))))
@@ -907,52 +1073,123 @@ def start_etsy_sync() -> dict:
     return {"job_id": job.id}
 
 
-@mcp_tool("etsy_activate_listing")
-def etsy_activate_listing(etsy_listing_id: int, dry_run: bool = True) -> dict:
-    """Zveřejní draft (state=active); jen se schválenou publikací a licencí.
+def _activation_context(etsy_listing_id: int) -> dict:
+    """Kontext aktivace jako GUI (bod 103): vazba, soubory, brány, složka."""
+    from pathlib import Path
 
-    dry_run=True (výchozí) vrátí stav bran bez volání Etsy. Předkontrola:
-    publikační brána (licence + schválení majitele) z manager/publication.py
-    a přepínač MCP_REQUIRE_APPROVAL_FOR_PUBLISH; samotné API pak bránu
-    vynucuje znovu (fail closed).
-    """
-    from manager import db, publication
+    from manager import publication
 
     conn = _connect_existing_db()
     try:
-        internal = _internal_listing_id(conn, etsy_listing_id)
-        preview = {"action": "activate_listing", "etsy_listing_id": etsy_listing_id,
-                   "evidenced": internal is not None}
-        if internal is None:
-            preview["gates"] = ("listing není v řídicí vrstvě evidovaný; "
-                                "aktivace neprojde publikační bránou")
-            if dry_run:
-                return preview
-            raise PermissionError(
-                "Listing není evidovaný v řídicí vrstvě — aktivace se neprovádí.")
-        settings = _require_settings()
+        columns = {row[1] for row in conn.execute(
+            "PRAGMA table_info(listings)")}
+        files_expr = "files_uploaded" if "files_uploaded" in columns else "NULL"
+        verified_expr = ("link_verified_at"
+                         if "link_verified_at" in columns else "NULL")
+        row = conn.execute(
+            "SELECT l.id, l.product_id, l.state, "
+            f"{files_expr}, {verified_expr}, p.sku, p.product_folder_path "
+            "FROM listings l JOIN products p ON p.id = l.product_id "
+            "WHERE l.etsy_listing_id = ?", (int(etsy_listing_id),)).fetchone()
+        if row is None:
+            return {"evidenced": False, "blockers": [
+                "listing není evidovaný v řídicí vrstvě — aktivace "
+                "se neprovádí (nejdřív import/synchronizace)"]}
+        (internal, product_id, state, db_files, verified_at, sku,
+         folder_path) = row
         blockers = publication.publication_blockers(conn, internal)
-        preview["blockers"] = blockers
-        if dry_run:
-            return preview
-        if settings.require_approval_for_publish and blockers:
-            raise PermissionError(
-                "Publikační brána neprošla: " + "; ".join(blockers))
-        if settings.require_approval_for_publish and not audit_has_publication(conn, internal):
-            raise PermissionError(
-                "Publikace bez schválené brány majitele je zakázaná "
-                "(schvalovací fronta: manager_request_approval + GUI).")
     finally:
         conn.close()
+    # Složka produktu: z DB, jinak dohledat ve skladu podle vazby.
+    folder = None
+    if folder_path and Path(folder_path).is_dir():
+        folder = Path(folder_path)
+    else:
+        try:
+            from gui import products as gui_products
+            for item in gui_products.list_products():
+                if str(item.get("effective_listing_id")) == str(etsy_listing_id):
+                    folder = gui_products.product_dir(
+                        item["kind"], item["folder"])
+                    break
+        except Exception:  # noqa: BLE001 - složka je jen jedna z evidencí
+            folder = None
+    metadata_files = None
+    metadata_state = None
+    if folder is not None:
+        try:
+            meta = json.loads(
+                (folder / "03_Metadata" / "listing_data.json")
+                .read_text(encoding="utf-8"))
+            etsy_meta = meta.get("etsy") or {}
+            metadata_files = etsy_meta.get("files_uploaded")
+            metadata_state = etsy_meta.get("state")
+            if etsy_meta.get("needs_completion"):
+                blockers.append(
+                    "draft je označen needs_completion (nedokončený "
+                    "upload); nejdřív ho dokonči na Etsy")
+        except (OSError, ValueError):
+            blockers.append("metadata produktu nelze přečíst")
+    files_uploaded = bool(db_files) and metadata_files is not False
+    if metadata_files is True:
+        files_uploaded = True
+    if not files_uploaded and not any(
+            "digitální soubory" in b for b in blockers):
+        blockers.append(
+            "digitální soubory nejsou nahrané na Etsy "
+            "(files_uploaded=false)")
+    if not verified_at:
+        blockers.append(
+            "vazba na Etsy není ověřená synchronizací/API; nejdřív "
+            "spusť synchronizaci s Etsy")
+    return {"evidenced": True, "internal_listing_id": internal,
+            "product_id": product_id, "sku": sku, "state": state,
+            "files_uploaded": files_uploaded,
+            "link_verified": bool(verified_at),
+            "product_dir": str(folder) if folder else None,
+            "metadata_state": metadata_state, "blockers": blockers}
 
-    from automation.etsy_api import EtsyClient
 
-    client = EtsyClient.from_env()
-    ok = client.update_listing_state(str(etsy_listing_id), "active")
-    if not ok:
-        raise RuntimeError("Aktivace listingu selhala (podrobnosti v logu).")
-    return {"action": "activate_listing", "etsy_listing_id": etsy_listing_id,
-            "activated": True}
+@mcp_tool("etsy_activate_listing")
+def etsy_activate_listing(etsy_listing_id: int, dry_run: bool = True) -> dict:
+    """Zveřejní draft (state=active) stejnou cestou jako GUI (bod 103).
+
+    Předkontrola i živé provedení kontrolují nahrané digitální
+    soubory (files_uploaded v metadatech i DB), ověřenou vazbu
+    a publikační bránu (licence + schválení majitele); nastavení
+    MCP_REQUIRE_APPROVAL_FOR_PUBLISH bránu neobchází. Provedení jde
+    přes super_robot.activate_etsy_listing jako GUI úloha, takže po
+    aktivaci ukazují active metadata i databáze. dry_run=True
+    (výchozí) vrací blokery bez volání Etsy.
+    """
+    context = _activation_context(etsy_listing_id)
+    preview = {"action": "activate_listing",
+               "etsy_listing_id": etsy_listing_id, **context,
+               "ready": not context["blockers"]}
+    if dry_run:
+        preview["dry_run"] = True
+        return preview
+    if context["blockers"]:
+        raise PermissionError(
+            "Aktivace odmítnuta předkontrolou jako v GUI: "
+            + "; ".join(context["blockers"]))
+    if context.get("product_dir"):
+        from gui import tasks
+        ok = tasks.activate_listing(context["product_dir"])
+        if not ok:
+            raise RuntimeError(
+                "Aktivace listingu selhala (podrobnosti v logu úlohy).")
+    else:
+        from automation.etsy_api import EtsyClient
+        client = EtsyClient.from_env()
+        if not client.update_listing_state(str(etsy_listing_id), "active"):
+            raise RuntimeError("Aktivace listingu selhala (podrobnosti v logu).")
+    after = _activation_context(etsy_listing_id)
+    return {"action": "activate_listing",
+            "etsy_listing_id": etsy_listing_id, "activated": True,
+            "state": after.get("state"),
+            "metadata_state": after.get("metadata_state"),
+            "files_uploaded": after.get("files_uploaded")}
 
 
 def audit_has_publication(conn, internal_listing_id: int) -> bool:

@@ -7,13 +7,16 @@ tokenu. Etsy při obnově vrací NOVÝ refresh token, proto se po každé obnov�
 celý soubor s tokeny bezpečně přepíše.
 """
 
+import contextlib
 import logging
 import json
+import math
 import mimetypes
 import os
 import sys
 import time
 import unicodedata
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -239,6 +242,65 @@ def _gate_blocked(action: str, reason: str) -> None:
          f"⛔ {action} odmítnuto bránou řídicí vrstvy: {reason}")
 
 
+@contextlib.contextmanager
+def _token_file_lock(token_file: Path):
+    """Mezprocesový zámek obnovy tokenů (GUI+MCP+CLI, bod 98).
+
+    Zámkový soubor vedle tokenů vzniká rovnou s právy 0600; zámek drží
+    flock (POSIX) resp. msvcrt.locking (Windows) po celou dobu
+    načtení → obnovy → uložení, takže dva procesy neobnoví současně
+    a rotovaný refresh token jednoho nezneplatní druhý.
+    """
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = token_file.with_suffix(token_file.suffix + ".lock")
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        yield
+    finally:
+        try:
+            if os.name == "posix":
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            else:
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        os.close(fd)
+
+
+def _atomic_write_private(path: Path, text: str) -> None:
+    """Atomický zápis tajemství: unikátní tmp rovnou 0600 + fsync + replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}-{uuid.uuid4().hex}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(path)
+        if os.name == "posix":
+            os.chmod(path, 0o600)
+            dir_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
 class EtsyClient:
     """Klient pro komunikaci s Etsy API v3.
 
@@ -302,18 +364,12 @@ class EtsyClient:
             self._tokens = data
 
     def _save_tokens(self) -> None:
-        """Atomicky přepíše soubor s tokeny (práva 600)."""
-        tmp = self.token_file.with_suffix(self.token_file.suffix + ".tmp")
+        """Atomicky přepíše soubor s tokeny (tmp rovnou 0600, fsync, bod 98)."""
         try:
-            tmp.write_text(json.dumps(self._tokens, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            if os.name == "posix":
-                os.chmod(tmp, 0o600)
-            tmp.replace(self.token_file)
+            _atomic_write_private(
+                self.token_file,
+                json.dumps(self._tokens, ensure_ascii=False, indent=2) + "\n")
         except OSError as exc:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
             raise EtsyAuthError(f"Nelze uložit obnovené tokeny do {self.token_file}: {exc}") from exc
 
     def _token_is_fresh(self) -> bool:
@@ -322,63 +378,69 @@ class EtsyClient:
             return True  # neznámá expirace (ruční token) - zkusíme a při 401 obnovíme
         return time.time() < expires_at - REFRESH_MARGIN_SECONDS
 
-    def refresh_access_token(self) -> None:
-        """Vymění refresh token za nový access + refresh token a uloží je."""
-        # Jiný proces mohl token mezitím obnovit - zkontroluj soubor; pokud je
-        # token v souboru čerstvý (kdokoli ho obnovil), volání API není potřeba
-        self._load_tokens_from_file()
-        if self._token_is_fresh():
-            return
+    def refresh_access_token(self, force: bool = False,
+                             stale_access_token: Optional[str] = None) -> None:
+        """Vymění refresh token za nový access + refresh token a uloží je.
 
-        refresh_token = self._tokens.get("refresh_token")
-        if not refresh_token:
-            raise EtsyAuthError(
-                "Chybí refresh_token. Spusť znovu: python3 oauth/get_etsy_token.py"
+        Celá obnova běží pod mezprocesovým zámkem (bod 98): druhý
+        proces po uvolnění zámku načte čerstvé tokeny ze souboru
+        a endpoint už nevolá. ``force=True`` obnoví i zdánlivě čerstvý
+        token (po HTTP 401); ``stale_access_token`` je token, který
+        401 způsobil — když mezitím jiný proces token vyměnil, force
+        obnova se přeskočí, aby se nerotovalo zbytečně dvakrát.
+        """
+        with _token_file_lock(self.token_file):
+            self._load_tokens_from_file()
+            if stale_access_token and self.access_token \
+                    and self.access_token != stale_access_token \
+                    and self._token_is_fresh():
+                return  # jiný proces už obnovil po našem 401
+            if self._token_is_fresh() and not force:
+                return
+            refresh_token = self._tokens.get("refresh_token")
+            if not refresh_token:
+                raise EtsyAuthError(
+                    "Chybí refresh_token. Spusť znovu: python3 oauth/get_etsy_token.py"
+                )
+            try:
+                response = requests.post(
+                    TOKEN_URL,
+                    data={
+                        "grant_type": "refresh_token",
+                        "client_id": self.api_key,
+                        "refresh_token": refresh_token,
+                    },
+                    timeout=HTTP_TIMEOUT,
+                )
+            except requests.RequestException as exc:
+                raise EtsyAuthError(f"Nepodařilo se spojit s Etsy při obnově tokenu: {exc}") from exc
+            if not response.ok:
+                raise EtsyAuthError(
+                    f"Etsy odmítlo obnovu tokenu (HTTP {response.status_code}): {response.text[:300]}. "
+                    "Pokud refresh token vypršel (90 dní), spusť: python3 oauth/get_etsy_token.py"
+                )
+            try:
+                new = response.json()
+                access = new["access_token"]
+                new_refresh = new.get("refresh_token") or refresh_token
+            except (ValueError, KeyError) as exc:
+                raise EtsyAuthError("Etsy vrátilo neplatnou odpověď při obnově tokenu.") from exc
+            expires_in = new.get("expires_in")
+            try:
+                expires_at = int(time.time()) + int(expires_in)
+            except (TypeError, ValueError):
+                expires_at = None
+            self._tokens.update(
+                {
+                    "access_token": access,
+                    "refresh_token": new_refresh,
+                    "expires_in": expires_in,
+                    "expires_at_unix": expires_at,
+                    "token_type": new.get("token_type") or "Bearer",
+                }
             )
-
-        try:
-            response = requests.post(
-                TOKEN_URL,
-                data={
-                    "grant_type": "refresh_token",
-                    "client_id": self.api_key,
-                    "refresh_token": refresh_token,
-                },
-                timeout=HTTP_TIMEOUT,
-            )
-        except requests.RequestException as exc:
-            raise EtsyAuthError(f"Nepodařilo se spojit s Etsy při obnově tokenu: {exc}") from exc
-
-        if not response.ok:
-            raise EtsyAuthError(
-                f"Etsy odmítlo obnovu tokenu (HTTP {response.status_code}): {response.text[:300]}. "
-                "Pokud refresh token vypršel (90 dní), spusť: python3 oauth/get_etsy_token.py"
-            )
-
-        try:
-            new = response.json()
-            access = new["access_token"]
-            new_refresh = new.get("refresh_token") or refresh_token
-        except (ValueError, KeyError) as exc:
-            raise EtsyAuthError("Etsy vrátilo neplatnou odpověď při obnově tokenu.") from exc
-
-        expires_in = new.get("expires_in")
-        try:
-            expires_at = int(time.time()) + int(expires_in)
-        except (TypeError, ValueError):
-            expires_at = None
-
-        self._tokens.update(
-            {
-                "access_token": access,
-                "refresh_token": new_refresh,
-                "expires_in": expires_in,
-                "expires_at_unix": expires_at,
-                "token_type": new.get("token_type") or "Bearer",
-            }
-        )
-        self._save_tokens()
-        emit("etsy_api", logging.INFO, "🔑 Etsy access token byl automaticky obnoven.")
+            self._save_tokens()
+            emit("etsy_api", logging.INFO, "🔑 Etsy access token byl automaticky obnoven.")
 
     def _ensure_token(self) -> None:
         if not self._tokens.get("access_token"):
@@ -397,10 +459,17 @@ class EtsyClient:
     # ------------------------------------------------------------------
     # HTTP vrstva (timeout, retry, obnova tokenu při 401)
     # ------------------------------------------------------------------
+    # Metody, jejichž opakování nevytvoří duplicitu (bod 97). POST
+    # (create draftu, upload) se opakuje jen při 429, kdy Etsy
+    # požadavek před zpracováním odmítlo, a po 401 s obnoveným
+    # tokenem (požadavek nebyl autorizován, tedy ani zpracován).
+    _RETRY_SAFE_METHODS = frozenset({"GET", "HEAD", "PUT", "PATCH", "DELETE"})
+
     def _request(self, method: str, url: str, timeout=HTTP_TIMEOUT, **kwargs) -> requests.Response:
         self._ensure_token()
         refreshed_on_401 = False
         last_exc: Optional[Exception] = None
+        safe = str(method).upper() in self._RETRY_SAFE_METHODS
 
         for attempt in range(1, MAX_RETRIES + 1):
             try:
@@ -409,24 +478,25 @@ class EtsyClient:
                 )
             except requests.RequestException as exc:
                 last_exc = exc
-                if attempt == MAX_RETRIES:
+                if not safe or attempt == MAX_RETRIES:
                     raise
                 time.sleep(2 ** attempt)
                 continue
 
             if response.status_code == 401 and not refreshed_on_401 and self._tokens.get("refresh_token"):
                 refreshed_on_401 = True
-                # Vynutit obnovu i když lokálně token vypadá platně
-                self._tokens["expires_at_unix"] = 0
-                self.refresh_access_token()
+                # Vynutit obnovu i když lokálně token vypadá platně (bod 98).
+                self.refresh_access_token(
+                    force=True, stale_access_token=self.access_token)
                 continue
 
-            if response.status_code == 429 or response.status_code >= 500:
-                if attempt < MAX_RETRIES:
-                    retry_after = response.headers.get("Retry-After", "")
-                    delay = int(retry_after) if retry_after.isdigit() else 2 ** attempt
-                    time.sleep(min(delay, 60))
-                    continue
+            retryable = response.status_code == 429 or (
+                safe and response.status_code >= 500)
+            if retryable and attempt < MAX_RETRIES:
+                retry_after = response.headers.get("Retry-After", "")
+                delay = int(retry_after) if str(retry_after).isdigit() else 2 ** attempt
+                time.sleep(min(delay, 60))
+                continue
 
             return response
 
@@ -458,6 +528,91 @@ class EtsyClient:
         "when_made", "taxonomy_id", "type", "is_supply", "tags",
         "materials", "shop_section_id", "should_auto_renew",
     )
+
+    @staticmethod
+    def _validate_create_payload(data: Dict[str, Any]) -> Optional[str]:
+        """Validace ceny/titulku/množství před vytvořením draftu (bod 97).
+
+        Vrací český důvod odmítnutí, nebo None. Nevalidní data se na
+        Etsy vůbec neposílají (žádný poloviční draft z chyby 400).
+        """
+        title = str(data.get("title") or "").strip()
+        if not title:
+            return "chybí titulek listingu"
+        if len(title) > 140:
+            return f"titulek má {len(title)} znaků, Etsy povoluje max. 140"
+        try:
+            price = float(data.get("price"))
+        except (TypeError, ValueError):
+            return f"cena není číslo: {data.get('price')!r}"
+        if not math.isfinite(price) or price < 0.2:
+            return f"cena musí být alespoň 0.20 (zadáno {price})"
+        quantity = data.get("quantity", 999)
+        try:
+            quantity_value = int(quantity)
+        except (TypeError, ValueError):
+            return f"množství není celé číslo: {quantity!r}"
+        if quantity_value < 1:
+            return "množství musí být alespoň 1"
+        tags = data.get("tags")
+        if tags is not None:
+            tag_list = ([tag.strip() for tag in str(tags).split(",")]
+                        if isinstance(tags, str) else list(tags))
+            tag_list = [tag for tag in tag_list if str(tag).strip()]
+            if len(tag_list) > 13:
+                return f"tagů je {len(tag_list)}, Etsy povoluje max. 13"
+            if any(len(str(tag)) > 20 for tag in tag_list):
+                return "některý tag má víc než 20 znaků"
+        return None
+
+    def _find_created_draft(self, sku: str, title: str):
+        """Dohledá draft po nejistém create (bod 97) podle SKU/titulku.
+
+        Vrací listing_id právě jednoho shodného draftu, jinak None
+        (žádný, víc shod, nebo se seznam draftů nepodařilo načíst —
+        volající pak hlásí nejistý stav a create neopakuje).
+        """
+        matches = []
+        offset = 0
+        for _page in range(10):  # max. 1000 draftů, pak nejistý stav
+            listings = self.get_shop_listings(
+                state="draft", limit=100, offset=offset)
+            if listings is None:
+                return None
+            for listing in listings:
+                if not isinstance(listing, dict):
+                    continue
+                skus = listing.get("sku") or []
+                if isinstance(skus, str):
+                    skus = [skus]
+                if sku and str(sku) in [str(s) for s in skus]:
+                    matches.append(listing.get("listing_id"))
+                elif title and str(listing.get("title") or "").strip() == title:
+                    matches.append(listing.get("listing_id"))
+            if len(listings) < 100:
+                break
+            offset += 100
+        unique = {match for match in matches if match}
+        return unique.pop() if len(unique) == 1 else None
+
+    def _record_created_draft(self, sku: str, listing_id) -> None:
+        """Zapíše ověřenou vazbu právě vzniklého/dohledaného draftu do DB."""
+        try:
+            conn, _lid, product_id, _iid, _psku = _manager_lookup(sku=sku)
+            if conn is not None:
+                try:
+                    if product_id is not None and listing_id:
+                        from manager import listing_links
+                        listing_links.record_api_upload(conn, sku, listing_id)
+                        conn.commit()
+                finally:
+                    conn.close()
+        except Exception as exc:  # noqa: BLE001 - draft už existuje
+            emit("etsy_api", logging.WARNING,
+                 f"⚠️ Ověřenou vazbu draftu {listing_id} se "
+                 f"nepodařilo zapsat do databáze ({exc}); "
+                 "vazbu drží metadata a registr, synchronizace "
+                 "ji ověří dodatečně.")
 
     def create_listing(self, data: Dict[str, Any],
                        sku: Optional[str] = None) -> Optional[str]:
@@ -492,6 +647,10 @@ class EtsyClient:
                           "update_listing_state a publikační bránu)")
             return None
         data = payload
+        invalid = self._validate_create_payload(data)
+        if invalid:
+            _gate_blocked("Vytvoření draftu", invalid)
+            return None
         try:
             conn, listing_id, product_id, idea_id, _psku = _manager_lookup(sku=sku)
         except Exception as exc:  # noqa: BLE001 - fail closed
@@ -522,36 +681,53 @@ class EtsyClient:
             finally:
                 conn.close()
         url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings"
+        title = str(data.get("title") or "").strip()
         try:
             response = self._request("POST", url, data=data)
-            if response.status_code == 201:
-                listing_id = response.json().get("listing_id")
-                emit("etsy_api", logging.INFO, f"✅ Listing vytvořen! ID: {listing_id}")
-                # Draft právě vznikl přes API: vazba je ověřená
-                # (link_source='api_upload'), ne jen z metadat.
-                try:
-                    conn, _lid, product_id, _iid, _psku = _manager_lookup(sku=sku)
-                    if conn is not None:
-                        try:
-                            if product_id is not None and listing_id:
-                                from manager import listing_links
-                                listing_links.record_api_upload(
-                                    conn, sku, listing_id)
-                                conn.commit()
-                        finally:
-                            conn.close()
-                except Exception as exc:  # noqa: BLE001 - draft už existuje
-                    emit("etsy_api", logging.WARNING,
-                         f"⚠️ Ověřenou vazbu draftu {listing_id} se "
-                         f"nepodařilo zapsat do databáze ({exc}); "
-                         "vazbu drží metadata a registr, synchronizace "
-                         "ji ověří dodatečně.")
-                return listing_id
-            emit("etsy_api", logging.ERROR, f"❌ Chyba při vytváření listingu: {response.status_code} - {response.text}")
-            return None
         except (EtsyAuthError, requests.RequestException) as e:
-            emit("etsy_api", logging.ERROR, f"❌ Chyba při vytváření listingu: {e}")
+            # Síťová chyba/401 po odeslání: draft mohl vzniknout.
+            # Create se NEopakuje (duplicita, bod 97) — nejdřív se
+            # dohledá podle SKU/titulku, jinak nejistý stav.
+            found = None
+            if not isinstance(e, EtsyAuthError):
+                found = self._find_created_draft(sku, title)
+            if found:
+                emit("etsy_api", logging.WARNING,
+                     f"⚠️ Odpověď na vytvoření draftu se ztratila ({e}), "
+                     f"ale draft {found} na Etsy existuje (dohledán podle "
+                     "SKU/titulku); druhý se nevytváří.")
+                self._record_created_draft(sku, found)
+                return found
+            emit("etsy_api", logging.ERROR,
+                 f"❌ Nejistý stav vytvoření draftu pro SKU {sku}: {e}. "
+                 "Draft mohl na Etsy vzniknout, ale nepodařilo se ho "
+                 "dohledat podle SKU/titulku. NENAHRÁVEJ produkt znovu; "
+                 "zkontroluj drafty v Etsy Shop Manageru a vazbu "
+                 "případně zapiš ručně.")
             return None
+        if response.status_code == 201:
+            listing_id = response.json().get("listing_id")
+            emit("etsy_api", logging.INFO, f"✅ Listing vytvořen! ID: {listing_id}")
+            self._record_created_draft(sku, listing_id)
+            return listing_id
+        if response.status_code >= 500:
+            # 500 po zpracování mohla draft vytvořit (bod 97).
+            found = self._find_created_draft(sku, title)
+            if found:
+                emit("etsy_api", logging.WARNING,
+                     f"⚠️ Etsy vrátilo {response.status_code} při vytváření "
+                     f"draftu, ale draft {found} existuje (dohledán podle "
+                     "SKU/titulku); druhý se nevytváří.")
+                self._record_created_draft(sku, found)
+                return found
+            emit("etsy_api", logging.ERROR,
+                 f"❌ Nejistý stav vytvoření draftu pro SKU {sku}: Etsy "
+                 f"vrátilo {response.status_code} a draft se nepodařilo "
+                 "dohledat podle SKU/titulku. NENAHRÁVEJ produkt znovu; "
+                 "zkontroluj drafty v Etsy Shop Manageru.")
+            return None
+        emit("etsy_api", logging.ERROR, f"❌ Chyba při vytváření listingu: {response.status_code} - {response.text}")
+        return None
 
     def _upload_gate(self, listing_id, sku, action: str) -> bool:
         """Brána uploadu obrázků/souborů (bod 95), před jakýmkoli HTTP.
@@ -707,6 +883,14 @@ class EtsyClient:
                 # Etsy API někdy vrátí chybu, ale soubor přesto uloží - ověřit přímo na listingu
                 time.sleep(3)
                 after = self.get_listing_files(listing_id)
+                if after is None:
+                    # Nelze ověřit, zda soubor na listingu není: další
+                    # pokus by mohl vytvořit duplicitu (bod 97).
+                    emit("etsy_api", logging.ERROR,
+                         f"❌ Nejistý stav nahrání souboru {name}: Etsy "
+                         "neumožnilo ověřit soubory listingu, upload se "
+                         "neopakuje. Zkontroluj draft na Etsy ručně.")
+                    return False
                 if after is not None and (
                     any(str(f.get("filename", "")) in (name, upload_name) for f in after)
                     or (before is not None and len(after) > before)
@@ -776,7 +960,7 @@ class EtsyClient:
                     try:
                         from manager import publication
                         publication.mark_listing_published(
-                            conn, internal_listing_id)
+                            conn, internal_listing_id, final_state="active")
                     except Exception as exc:  # noqa: BLE001 - Etsy už je active
                         emit("etsy_api", logging.ERROR,
                              "⚠️ Listing je aktivní na Etsy, ale lokální "

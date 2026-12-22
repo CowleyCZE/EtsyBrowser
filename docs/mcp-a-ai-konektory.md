@@ -16,8 +16,10 @@ server (MCP-2).
 - **Nástroje** (plný katalog přes nástroj `search` nebo `etsybrowser://tools/catalog`):
   čtení (přehledy, příležitosti, analytika, monitoring, diagnostika, produkty),
   výroba a příprava (import, kalkulace, zálohy, SEO/obrázky jako úlohy),
-  zápisy s branami (draft, aktivace, změna ceny, mazání — vždy `dry_run=True`
-  jako výchozí).
+  zápisy s branami (draft, aktivace, změna ceny, mazání). Dry-run mají
+  jen živé Etsy nástroje `start_etsy_draft`, `etsy_activate_listing`
+  a `etsy_delete_draft` (výchozí `dry_run=True`; draft/aktivace vrací
+  plnou předkontrolu s blokery), ostatní zápisy zapisují rovnou.
 - **Povinné nástroje pro ChatGPT Deep Research:** `search` (prohledá katalog
   produktů, výzkumy a nástroje) a `fetch_resource` (načte produkt, výzkum,
   pravidla, katalog nástrojů).

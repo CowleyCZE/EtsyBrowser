@@ -373,7 +373,16 @@ a ukládá se vždy jen koncept (bod 94); CSV má výchozí `state=draft`.
 Brány Etsy API jsou fail-closed (bod 95): vytvoření draftu vyžaduje
 SKU a whitelist polí (bez `state`), chybějící databáze při existujícím
 skladu/registru akce blokuje a brána platí i pro upload obrázků/souborů.
-O schváleních rozhoduje jen majitel v GUI.
+O schváleních rozhoduje jen majitel v GUI. Licenční brána ověřuje
+obsah evidence (bod 96): proof soubor musí existovat, `allowed_use`
+musí být povolená hodnota pro komerční prodej a doklad musí být
+vázaný na konkrétní assety (`covered_assets`); publikaci blokují
+i nenahrané digitální soubory, neplatná cena a nesplněný readiness
+checklist. Retry ne-idempotentních POSTů nevytváří duplicitní
+drafty (bod 97) a obnova tokenů běží pod mezprocesovým zámkem
+(bod 98). GUI i MCP sdílejí cesty skladu/fronty z nastavení bez
+restartu (bod 102); MCP aktivace jde stejnou cestou jako GUI
+a dry-run draftu/aktivace je plná předkontrola s blokery (bod 103).
 POST akce GUI chrání CSRF token vedle kontroly Host/Origin.
 Co čeká na majitele, eviduje `vyvoj.md` jako manuální body (mimo jiné
 zneplatnění uniklého klíče, rotace údajů a živá ověření na Etsy).

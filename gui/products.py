@@ -14,6 +14,23 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import core
 
 KINDS = {"single": ("Single", core.SINGLES_DIR), "bundle": ("Bundle", core.BUNDLES_DIR)}
+_KINDS_SYNCED = (core.SINGLES_DIR, core.BUNDLES_DIR)
+
+
+def kinds() -> Dict[str, Tuple[str, Path]]:
+    """Aktuální cesty skladu podle core (bod 102), ne zachycené při importu.
+
+    Když se core.SINGLES_DIR/BUNDLES_DIR změnily (Nastavení/refresh),
+    KINDS se srovná; ručně nastavené KINDS (testy) zůstává, dokud se
+    core cesty nezmění.
+    """
+    global KINDS, _KINDS_SYNCED
+    current = (core.SINGLES_DIR, core.BUNDLES_DIR)
+    if current != _KINDS_SYNCED:
+        KINDS = {"single": ("Single", current[0]),
+                 "bundle": ("Bundle", current[1])}
+        _KINDS_SYNCED = current
+    return KINDS
 MEDIA_EXTS = (".jpg", ".jpeg", ".png")
 DELIVERY_EXTS = (".zip", ".pdf", ".jpg", ".jpeg", ".png")
 TITLE_MAX = 140
@@ -27,9 +44,9 @@ def _safe_name(name: str) -> bool:
 
 def product_dir(kind: str, folder: str) -> Path:
     """Bezpečně vyřeší složku produktu; vyhodí FileNotFoundError při neplatném vstupu."""
-    if kind not in KINDS or not _safe_name(folder):
+    if kind not in kinds() or not _safe_name(folder):
         raise FileNotFoundError("Produkt nenalezen.")
-    base = KINDS[kind][1].resolve()
+    base = kinds()[kind][1].resolve()
     path = (base / folder).resolve()
     if path.parent != base or not path.is_dir():
         raise FileNotFoundError("Produkt nenalezen.")
@@ -64,7 +81,7 @@ def list_products(query: str = "", status: str = "") -> List[Dict[str, Any]]:
     query = query.strip().lower()
     items = []
     links = core.db_links()
-    for kind_key, (kind_label, base) in KINDS.items():
+    for kind_key, (kind_label, base) in kinds().items():
         if not base.is_dir():
             continue
         for folder in base.iterdir():
@@ -122,7 +139,7 @@ def get_product(kind: str, folder: str) -> Dict[str, Any]:
     registry_id = registry_listing_id(str(sku))
     return {
         "kind": kind,
-        "kind_label": KINDS[kind][0],
+        "kind_label": kinds()[kind][0],
         "folder": folder,
         "sku": meta.get("sku", ""),
         "title": meta.get("title", ""),
@@ -167,6 +184,10 @@ def _publish_preview(kind: str, path: Path, meta: Dict[str, Any]) -> Dict[str, A
     price = pricing.get("amount")
     download_url = str((meta.get("delivery") or {}).get("download_url", "")).strip()
     issues: List[str] = []
+    if meta.get("incomplete"):
+        issues.append("Bundle je neúplný (méně obrazů, než bylo plánováno) — draft se nevytvoří.")
+    if not re.fullmatch(r"SP-\d{6}-\d{2}-[SB]", str(meta.get("sku") or "")):
+        issues.append("SKU nemá platný formát SP-RRMMDD-ČČ-S/B.")
     if not str(meta.get("title", "")).strip():
         issues.append("Chybí titulek.")
     if not tags:
@@ -289,7 +310,7 @@ def health_report() -> List[Dict[str, Any]]:
     """V-5: produkty, které nejsou zcela hotové (SEO, varování, chybějící soubory, odkaz bundlu)."""
     items: List[Dict[str, Any]] = []
     links = core.db_links()
-    for kind_key, (kind_label, base) in KINDS.items():
+    for kind_key, (kind_label, base) in kinds().items():
         if not base.is_dir():
             continue
         for folder in base.iterdir():

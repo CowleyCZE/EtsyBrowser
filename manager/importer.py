@@ -125,14 +125,23 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
         price = None
     currency = pricing.get("currency") or "EUR"
     imported_state = str(etsy["state"]).lower() if etsy.get("state") else None
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(listings)")}
+    files_expr = "files_uploaded" if "files_uploaded" in columns else "NULL"
     existing = conn.execute(
         "SELECT id, price, currency, state, etsy_listing_id, "
-        "link_verified_at, link_source FROM listings "
+        f"link_verified_at, link_source, {files_expr} FROM listings "
         "WHERE product_id = ? ORDER BY id LIMIT 1", (product_id,)
     ).fetchone()
+    # files_uploaded z metadat (bod 96/103): jen skutečný bool; chybějící
+    # hodnota existující evidenci nemaže, neznámá zůstává NULL (brána blokuje).
+    imported_files = etsy.get("files_uploaded")
+    files_uploaded = (1 if imported_files else 0) \
+        if isinstance(imported_files, bool) else None
     if existing:
         (listing_id, old_price, old_currency, old_state, old_etsy_id,
-         old_verified_at, old_link_source) = existing
+         old_verified_at, old_link_source, old_files_uploaded) = existing
+        if files_uploaded is None:
+            files_uploaded = old_files_uploaded
         live = old_state in ("published", "active")
         # Chybějící/odmítnutá cena existující cenu ani měnu nemaže.
         if price is None:
@@ -196,21 +205,40 @@ def _upsert_listing(conn: sqlite3.Connection, product_id: int, data: dict,
         state,
         link_verified_at,
         link_source,
+        files_uploaded,
     )
-    if existing:
+    if "files_uploaded" in columns:
+        if existing:
+            conn.execute(
+                "UPDATE listings SET etsy_listing_id = ?, url = ?, title = ?, "
+                "description = ?, tags = ?, language = ?, price = ?, "
+                "currency = ?, state = ?, link_verified_at = ?, "
+                "link_source = ?, files_uploaded = ?, "
+                "updated_at = datetime('now') WHERE id = ?",
+                (*values, existing[0]),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO listings (product_id, etsy_listing_id, url, title, "
+                "description, tags, language, price, currency, state, "
+                "link_verified_at, link_source, files_uploaded) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (product_id, *values),
+            )
+    elif existing:  # schéma před v9
         conn.execute(
             "UPDATE listings SET etsy_listing_id = ?, url = ?, title = ?, description = ?, "
             "tags = ?, language = ?, price = ?, currency = ?, state = ?, "
             "link_verified_at = ?, link_source = ?, "
             "updated_at = datetime('now') WHERE id = ?",
-            (*values, existing[0]),
+            (*values[:-1], existing[0]),
         )
     else:
         conn.execute(
             "INSERT INTO listings (product_id, etsy_listing_id, url, title, description, "
             "tags, language, price, currency, state, link_verified_at, link_source) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (product_id, *values),
+            (product_id, *values[:-1]),
         )
     return state, imported_etsy_id
 

@@ -135,8 +135,8 @@ def test_migrace_v7_z_v6_zachova_data_a_zalohuje(tmp_path):
     conn.close()
 
     result = db.migrate(path)
-    assert result["applied"] == [7, 8]
-    assert result["version_after"] == 8
+    assert result["applied"] == [7, 8, 9]
+    assert result["version_after"] == 9
     assert result["backup_path"] is not None
 
     conn = db.connect(path)
@@ -315,13 +315,17 @@ def _evidenced_listing(tmp_path, *, license_complete=True):
     product_id = conn.execute(
         "INSERT INTO products (sku) VALUES ('SP-1')").lastrowid
     listing_id = conn.execute(
-        "INSERT INTO listings (product_id, etsy_listing_id, price, currency) "
-        "VALUES (?, 999, 10.0, 'EUR')", (product_id,)).lastrowid
+        "INSERT INTO listings (product_id, etsy_listing_id, price, currency, "
+        "files_uploaded) VALUES (?, 999, 10.0, 'EUR', 1)",
+        (product_id,)).lastrowid
     if license_complete:
+        proof = tmp_path / "doklad.pdf"
+        proof.write_bytes(b"doklad")
         conn.execute(
             "INSERT INTO licenses_assets (product_id, source, license, "
-            "proof_path, allowed_use) VALUES (?, 'vlastní', 'vlastní', "
-            "'doklad.pdf', 'prodej')", (product_id,))
+            "proof_path, allowed_use, covered_assets) VALUES (?, 'vlastní', "
+            "'vlastní', ?, 'prodej na Etsy', '[\"final.jpg\"]')",
+            (product_id, str(proof)))
     conn.commit()
     return conn, product_id, listing_id
 
@@ -346,7 +350,7 @@ def test_jadro_aktivace_se_schvalenim_spotrebuje(monkeypatch, tmp_path):
     try:
         assert conn.execute(
             "SELECT state FROM listings WHERE id = ?",
-            (listing_id,)).fetchone()[0] == "published"
+            (listing_id,)).fetchone()[0] == "active"
         assert not audit.has_approval(
             conn, approval_type="publication", entity_type="listings",
             entity_id=listing_id)
@@ -371,9 +375,9 @@ def test_jadro_draft_evidovaneho_bez_schvaleni_blokuje(
     conn, _pid, _lid = _evidenced_listing(tmp_path)
     conn.close()
     client, calls = _etsy_client(monkeypatch, tmp_path)
-    assert client.create_listing({"title": "x"}, sku="SP-1") is None
+    assert client.create_listing({"title": "x", "price": 9.9}, sku="SP-1") is None
     assert calls == []
-    assert client.create_listing({"title": "x"}, sku="SP-NEEVIDOVANY") == 555
+    assert client.create_listing({"title": "x", "price": 9.9}, sku="SP-NEEVIDOVANY") == 555
 
 
 # --- Vylepšení 10: expirace tokenu v monitoringu ---

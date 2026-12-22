@@ -182,8 +182,9 @@ def _gate_setup(client, tmp_path, monkeypatch):
     # Vazba ověřená synchronizací, aby test mířil na publikační
     # bránu, ne na blokaci neověřené vazby.
     listing_id = conn.execute(
-        "INSERT INTO listings (product_id, etsy_listing_id, title, "
-        "link_verified_at, link_source) VALUES (?, 4242, 'Botanical', "
+        "INSERT INTO listings (product_id, etsy_listing_id, title, price, "
+        "currency, files_uploaded, link_verified_at, link_source) "
+        "VALUES (?, 4242, 'Botanical', 9.9, 'EUR', 1, "
         "datetime('now'), 'etsy_sync')", (product_id,)).lastrowid
     conn.commit()
     conn.close()
@@ -212,11 +213,15 @@ def test_gui_aktivace_vyzaduje_publikacni_branou(client, tmp_path, monkeypatch):
 
     # Úplná licenční evidence + schválení publikace = brána projde.
     conn = db.connect(tmp_path / "manager.db")
+    proof = _path / "doklady" / "licence.pdf"
+    proof.parent.mkdir(parents=True, exist_ok=True)
+    proof.write_bytes(b"doklad")
     conn.execute(
         "INSERT INTO licenses_assets "
-        "(product_id, source, license, proof_path, allowed_use) "
-        "VALUES (?, 'vlastní tvorba', 'vlastní', 'doklady/licence.pdf', "
-        "'prodej na Etsy')", (product_id,))
+        "(product_id, source, license, proof_path, allowed_use, "
+        "covered_assets) VALUES (?, 'vlastní tvorba', 'vlastní', "
+        "'doklady/licence.pdf', 'prodej na Etsy', '[\"final.jpg\"]')",
+        (product_id,))
     conn.commit()
     approval_id = audit.request_approval(
         conn, approval_type="publication", entity_type="listings",

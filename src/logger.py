@@ -2,9 +2,17 @@
 
 import logging
 import sys
+import time
 from logging.handlers import TimedRotatingFileHandler
 from datetime import datetime
 from pathlib import Path
+
+from src.path_safety import resolve_inside_root, sanitize_filename_component
+
+# Retence screenshotů chyb (bod 99): mohou zachytit osobní údaje,
+# proto se mažou po 14 dnech a drží se nejvýš 50 nejnovějších.
+SCREENSHOT_RETENTION_DAYS = 14
+SCREENSHOT_MAX_FILES = 50
 
 
 class CurrentStdoutHandler(logging.StreamHandler):
@@ -79,23 +87,43 @@ def emit(logger_name: str, level: int, message: str, log_dir: str | None = None)
     logger.log(level, message)
 
 
+def _prune_error_screenshots(log_path: Path) -> None:
+    """Retence screenshotů chyb: max. stáří i počet (bod 99)."""
+    try:
+        shots = sorted(
+            (f for f in log_path.glob("error_*.png") if f.is_file()),
+            key=lambda f: f.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    cutoff = time.time() - SCREENSHOT_RETENTION_DAYS * 86400
+    for index, shot in enumerate(shots):
+        try:
+            if index >= SCREENSHOT_MAX_FILES or shot.stat().st_mtime < cutoff:
+                shot.unlink()
+        except OSError:
+            pass
+
+
 def log_error_screenshot(driver, error_name: str, log_dir: str = "logs") -> str:
-    """Save error screenshot.
+    """Uloží screenshot chyby se sanitizovaným názvem a retencí (bod 99).
 
-    Args:
-        driver: Selenium WebDriver instance
-        error_name: Name for the error/screenshot
-        log_dir: Directory for screenshots
-
-    Returns:
-        Path to saved screenshot
+    error_name (často titulek produktu) se sanitizuje, takže z něj
+    nejde uniknout z log složky; cesta se navíc ověří helperem
+    „uvnitř kořene“. Screenshoty se neexportují do cloudu
+    (denylist v manager/cloud_backup.py).
     """
     log_path = Path(log_dir)
-    log_path.mkdir(exist_ok=True)
+    log_path.mkdir(parents=True, exist_ok=True)
+    _prune_error_screenshots(log_path)
 
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    screenshot_name = f"error_{error_name}_{timestamp}.png"
-    screenshot_path = log_path / screenshot_name
+    safe_name = sanitize_filename_component(error_name, fallback="chyba")
+    screenshot_name = f"error_{safe_name}_{timestamp}.png"
+    try:
+        screenshot_path = resolve_inside_root(log_path, screenshot_name)
+    except ValueError as e:
+        logging.error(f"Neplatný název screenshotu: {e}")
+        return ""
 
     try:
         driver.save_screenshot(str(screenshot_path))

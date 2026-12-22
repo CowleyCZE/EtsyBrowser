@@ -8,6 +8,7 @@ Po úspěšné autorizaci uloží tokeny do etsy_tokens.json s omezenými právy
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import html
 import json
@@ -16,6 +17,7 @@ import secrets
 import sys
 import time
 import urllib.parse
+import uuid
 import webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -273,6 +275,66 @@ def exchange_code_for_tokens(
     return tokens
 
 
+
+@contextlib.contextmanager
+def _token_file_lock(token_file: Path):
+    """Mezprocesový zámek zápisu tokenů (bod 98), stejný jako v etsy_api.
+
+    Zámkový soubor vedle tokenů vzniká rovnou s právy 0600; drží ho
+    flock (POSIX) resp. msvcrt.locking (Windows), takže autorizace
+    neběží souběžně s obnovou tokenu v GUI/MCP/CLI.
+    """
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = token_file.with_suffix(token_file.suffix + ".lock")
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        yield
+    finally:
+        try:
+            if os.name == "posix":
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            else:
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        os.close(fd)
+
+
+def _atomic_write_private(path: Path, text: str) -> None:
+    """Atomický zápis tajemství: unikátní tmp rovnou 0600 + fsync + replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}-{uuid.uuid4().hex}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(path)
+        if os.name == "posix":
+            os.chmod(path, 0o600)
+            dir_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def save_tokens(tokens: dict[str, Any], user_id: str, scopes: str) -> None:
     expires_in = tokens.get("expires_in")
     try:
@@ -295,22 +357,12 @@ def save_tokens(tokens: dict[str, Any], user_id: str, scopes: str) -> None:
         "user_id": user_id,
     }
 
-    temporary_file = TOKEN_FILE.with_suffix(TOKEN_FILE.suffix + ".tmp")
     try:
-        temporary_file.write_text(
-            json.dumps(saved_data, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        if os.name == "posix":
-            os.chmod(temporary_file, 0o600)
-        temporary_file.replace(TOKEN_FILE)
-        if os.name == "posix":
-            os.chmod(TOKEN_FILE, 0o600)
+        with _token_file_lock(TOKEN_FILE):
+            _atomic_write_private(
+                TOKEN_FILE,
+                json.dumps(saved_data, ensure_ascii=False, indent=2) + "\n")
     except OSError as exc:
-        try:
-            temporary_file.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise EtsyOAuthError(f"Nepodařilo se bezpečně uložit tokeny do {TOKEN_FILE}: {exc}") from exc
 
 

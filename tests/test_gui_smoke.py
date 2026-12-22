@@ -492,6 +492,7 @@ def test_product_publish_preview_shows_issues_and_ready(client, tmp_path, monkey
     path = _make_product(tmp_path, monkeypatch)
     meta_path = path / "03_Metadata" / "listing_data.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["sku"] = "SP-261212-01-S"
     meta["seo_tags"] = ["wall art", "digital download"]
     (path / "02_Marketing_Assets").mkdir()
     (path / "02_Marketing_Assets" / "mockup.png").write_bytes(b"img")

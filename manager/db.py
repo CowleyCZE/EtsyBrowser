@@ -1000,6 +1000,18 @@ UPDATE listings SET link_source = 'metadata_import', url = NULL
 WHERE etsy_listing_id IS NOT NULL;
 """
 
+# v9 (22. 12. 2026, body 96 a 103): licenční doklad se váže na konkrétní
+# assety produktu (covered_assets = JSON seznam cest/názvů souborů
+# z product_files nebo složky produktu; prázdné = doklad nic nekryje
+# a publikační brána ho odmítne) a listing eviduje, zda jsou digitální
+# soubory skutečně nahrané na Etsy (files_uploaded z listing_data.json;
+# NULL = neznámo, brána blokuje stejně jako 0).
+_SCHEMA_V9 = """
+ALTER TABLE licenses_assets ADD COLUMN covered_assets TEXT;
+ALTER TABLE listings ADD COLUMN files_uploaded INTEGER
+    CHECK (files_uploaded IS NULL OR files_uploaded IN (0, 1));
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
@@ -1011,6 +1023,7 @@ MIGRATIONS: list[tuple[int, str]] = [
     (6, _SCHEMA_V6),
     (7, _SCHEMA_V7),
     (8, _SCHEMA_V8),
+    (9, _SCHEMA_V9),
 ]
 
 

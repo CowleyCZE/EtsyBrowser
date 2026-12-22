@@ -124,8 +124,8 @@ def rows_from_warehouse() -> List[Dict[str, str]]:
     from . import products as warehouse
 
     rows: List[Dict[str, str]] = []
-    for kind in warehouse.KINDS:
-        base = warehouse.KINDS[kind][1]
+    for kind in warehouse.kinds():
+        base = warehouse.kinds()[kind][1]
         if not base.is_dir():
             continue
         for folder in sorted(base.iterdir()):

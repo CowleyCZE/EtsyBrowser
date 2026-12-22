@@ -9,7 +9,8 @@ balíčku nikdy nepřidávají: denylist vzorů (``*token*``,
 ``credentials*``, ``*.p12``, ``*.pem``, ``*.key``, ``id_rsa*``,
 ``.env*``, ``config.json``) platí pro každý soubor bez ohledu na
 složku, takže např. ``etsy_tokens.json`` ani ``credentials.json``
-se do exportu nedostanou.
+se do exportu nedostanou. Screenshoty chyb (``error_*.png``,
+mohou zachytit osobní údaje, bod 99) se také neexportují.
 Postup pro majitele: docs/cloudove-zalohy.md.
 """
 
@@ -36,11 +37,14 @@ FORBIDDEN_PATTERNS = (
     "id_rsa*",
     ".env*",
     "config.json",
+    "error_*.png",
 )
 
 
 def _is_forbidden(path: Path) -> bool:
     name = path.name.lower()
+    if any(part.lower() in ("logs", "screenshots") for part in path.parts):
+        return True
     return any(fnmatch.fnmatchcase(name, pattern)
                for pattern in FORBIDDEN_PATTERNS)
 

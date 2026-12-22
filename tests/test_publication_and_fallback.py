@@ -12,7 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture()
-def conn(tmp_path):
+def conn(tmp_path, monkeypatch):
+    # Bod 96: proof soubor musí existovat (relativně k CWD projektu).
+    (tmp_path / "doklady").mkdir()
+    (tmp_path / "doklady" / "licence.pdf").write_bytes(b"doklad")
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "manager.db"
     db.migrate(path)
     connection = db.connect(path)
@@ -25,7 +29,8 @@ def _listing(conn):
         "INSERT INTO products (sku, name) VALUES ('SP-261212-001-S', 'Test')"
     ).lastrowid
     listing_id = conn.execute(
-        "INSERT INTO listings (product_id, title) VALUES (?, 'Test')",
+        "INSERT INTO listings (product_id, title, price, currency, "
+        "files_uploaded) VALUES (?, 'Test', 9.9, 'EUR', 1)",
         (product_id,)).lastrowid
     conn.commit()
     return product_id, listing_id
@@ -60,7 +65,7 @@ def test_incomplete_license_record_still_blocks(conn):
     _approve(conn, listing_id)
     status = publication.license_evidence_status(conn, product_id)
     assert status["complete"] is False
-    assert set(status["missing"]) == {"proof_path", "allowed_use"}
+    assert set(status["missing"]) == {"proof_path", "allowed_use", "covered_assets"}
     with pytest.raises(PermissionError):
         publication.assert_can_publish(conn, listing_id)
 
@@ -69,7 +74,8 @@ def test_license_without_approval_still_blocks(conn):
     product_id, listing_id = _listing(conn)
     product_types.add_license_evidence(
         conn, product_id, source="vlastní tvorba", license_name="vlastní",
-        proof_path="doklady/licence.pdf", allowed_use="prodej na Etsy")
+        proof_path="doklady/licence.pdf", allowed_use="prodej na Etsy",
+        covered_assets=["final.jpg"])
     with pytest.raises(PermissionError, match="schválení publikace"):
         publication.assert_can_publish(conn, listing_id)
 
@@ -78,7 +84,8 @@ def test_complete_license_and_approval_pass_and_mark_published(conn):
     product_id, listing_id = _listing(conn)
     product_types.add_license_evidence(
         conn, product_id, source="vlastní tvorba", license_name="vlastní",
-        proof_path="doklady/licence.pdf", allowed_use="prodej na Etsy")
+        proof_path="doklady/licence.pdf", allowed_use="prodej na Etsy",
+        covered_assets=["final.jpg"])
     _approve(conn, listing_id)
     publication.assert_can_publish(conn, listing_id)
     result = publication.mark_listing_published(conn, listing_id)
@@ -92,7 +99,8 @@ def test_active_listing_is_publication_blocker(conn):
     product_id, listing_id = _listing(conn)
     product_types.add_license_evidence(
         conn, product_id, source="vlastní tvorba", license_name="vlastní",
-        proof_path="doklady/licence.pdf", allowed_use="prodej na Etsy")
+        proof_path="doklady/licence.pdf", allowed_use="prodej na Etsy",
+        covered_assets=["final.jpg"])
     _approve(conn, listing_id)
     # Stav 'active' z Etsy znamená už publikovaný listing.
     conn.execute("UPDATE listings SET state = 'active' WHERE id = ?",
@@ -108,7 +116,8 @@ def test_publication_approval_is_consumed(conn):
     product_id, listing_id = _listing(conn)
     product_types.add_license_evidence(
         conn, product_id, source="vlastní tvorba", license_name="vlastní",
-        proof_path="doklady/licence.pdf", allowed_use="prodej na Etsy")
+        proof_path="doklady/licence.pdf", allowed_use="prodej na Etsy",
+        covered_assets=["final.jpg"])
     _approve(conn, listing_id)
     publication.mark_listing_published(conn, listing_id)
     # Ani po ručním vrácení stavu na draft nelze totéž schválení použít

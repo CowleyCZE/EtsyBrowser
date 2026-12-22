@@ -16,7 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
-def conn(tmp_path):
+def conn(tmp_path, monkeypatch):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "doklad.txt").write_text("doklad", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "manager.db"
     db.migrate(path)
     connection = db.connect(path)
@@ -69,14 +72,16 @@ def test_akceptacni_tok_vyzkum_skore_schvaleni_vyroba_draft_mereni(conn):
         "VALUES ('SP-261212-001-S', 'Planner', ?, 'completed')",
         (idea_id,)).lastrowid
     listing_id = conn.execute(
-        "INSERT INTO listings (product_id, title, price, currency, state) "
-        "VALUES (?, 'Planner', 12.0, 'EUR', 'draft')", (product_id,)).lastrowid
+        "INSERT INTO listings (product_id, title, price, currency, state, "
+        "files_uploaded) VALUES (?, 'Planner', 12.0, 'EUR', 'draft', 1)",
+        (product_id,)).lastrowid
     conn.commit()
     with pytest.raises(PermissionError):
         publication.mark_listing_published(conn, listing_id)
     product_types.add_license_evidence(
         conn, product_id, source="vlastní tvorba", license_name="vlastní",
-        proof_path="docs/doklad.txt", allowed_use="prodej na Etsy")
+        proof_path="docs/doklad.txt", allowed_use="prodej na Etsy",
+        covered_assets=["planner.pdf"])
     with pytest.raises(PermissionError):  # stále chybí schválení publikace
         publication.mark_listing_published(conn, listing_id)
     pub_id = audit.request_approval(

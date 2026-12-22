@@ -21,9 +21,13 @@ REST + `/openapi.json`, `/health`). Přístup chrání Bearer token
 ## Pravidla
 
 - **Publikace, změna ceny a mazání bez schválení majitele jsou zakázané.**
-  Zápisové nástroje mají `dry_run=True` jako výchozí — vždy nejdřív dry-run,
-  živé provedení jen po schválení majitele (30 dní, jednorázové, licenční
-  evidence povinná). Schválení zadává jen majitel v GUI; přes MCP lze jen
+  Dry-run mají jen živé Etsy nástroje `start_etsy_draft`,
+  `etsy_activate_listing` a `etsy_delete_draft` (`dry_run=True` výchozí;
+  u draftu a aktivace je to plná předkontrola s blokery) — vždy nejdřív
+  dry-run, živé provedení jen po schválení majitele (30 dní, jednorázové,
+  licenční evidence povinná). Ostatní zápisové nástroje (importy, zálohy,
+  mockup save, generování, transition, price change) dry-run nemají
+  a zapisují rovnou. Schválení zadává jen majitel v GUI; přes MCP lze jen
   žádat (`manager_request_approval`).
 - Neznámá data označuj za neznámá; recenze konkurence nejsou prodeje.
 - Dlouhé operace (SEO, obrázky, nahrání draftu, sync) se spouštějí jako
