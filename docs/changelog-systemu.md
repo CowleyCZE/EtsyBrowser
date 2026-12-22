@@ -230,6 +230,38 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   přidání majitelem spolu s bodem 92. Testy 496 → 565 passed,
   ruff čistý.
 
+## v2.12 — MCP nástroje pro všechny funkce, body 113–116 (22. 12. 2026, lokálně, bez pushe)
+
+- 108 nových MCP nástrojů (celkem 160: R74/W63/X16/D7) ve čtyřech
+  modulech `mcp_server/tools_production.py` (výroba: výzkum trhu,
+  generování bundle/variants/solo/list/topics jako úlohy, fronta
+  obrázků vč. náhledů/ořezů/pořadí/archivace/mazání D, prompty
+  a témata CRUD), `tools_products.py` (úprava/smazání produktu,
+  bulk ZIP i draft přes brány, export CSV, delivery URL, odstranění
+  neověřené vazby D, archivní ZIP, media náhledy, health skladu,
+  mockup render/uložení z explicitního zdroje bez globálního stavu,
+  editor šablon CRUD), `tools_manager.py` (CRUD příležitostí/
+  klíčových slov/nik/idejí vč. skórování, experimenty/kampaně/obsah,
+  náklady/sazby/návrh ceny, import objednávek a návštěvnosti,
+  checklisty, licenční evidence založení i ověření, lokalizace,
+  verze a vazby listingů, ověření záloh, obnova DB D dvoufázově,
+  pending-sync) a `tools_etsy.py` (update listingu vč. živé ceny jen
+  přes schválení price_change a licenční evidenci, deaktivace,
+  listing files, taxonomie, test připojení, nastavení maskovaně
+  a zápis jen netajných voleb, CSV nástroje, migrace jako úloha,
+  dashboard, print sizes, fallback log, Selenium uploader X jen
+  draft). Každý zápis má dry_run + idempotency_key, D a živé Etsy
+  zápisy dvoufázové confirm_token, audit fail-closed.
+- Tabulka pokrytí `docs/mcp-pokryti-gui.md`: 76 řádků GUI rout
+  → nástroj nebo zdůvodněná výjimka (rozhodování schválení, OAuth,
+  tajné hodnoty, Selector Recorder, schválení lokalizace, statické
+  soubory). Katalog `docs/mcp-tool-catalog.json` přegenerován.
+- Rozhodnutí: neevidovaný/neověřený listing se přes MCP vůbec
+  nemění (fail-closed přísněji než backend), analytika přijímá
+  records/csv_text místo cesty, licenční evidence vyžaduje
+  existující proof v povolených kořenech už při zápisu, mockup
+  upload zdroje jen v paměti.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

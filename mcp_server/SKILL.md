@@ -21,9 +21,9 @@ REST + `/openapi.json`, `/health`). Přístup chrání Bearer token
 ## Pravidla
 
 - **Publikace, změna ceny a mazání bez schválení majitele jsou zakázané.**
-  Brány nejdou vypnout žádnou env proměnnou. Živé Etsy nástroje
-  `start_etsy_draft`, `etsy_activate_listing` a `etsy_delete_draft`
-  mají dvoufázové potvrzení: nejdřív `dry_run=True` (plná předkontrola
+  Brány nejdou vypnout žádnou env proměnnou. Živé Etsy nástroje a destruktivní akce (draft, aktivace, update/
+  deaktivace listingu, Selenium uploader, mazání produktu/fronty/
+  šablony/vazby/klíčového slova, obnova DB) mají dvoufázové potvrzení: nejdřív `dry_run=True` (plná předkontrola
   s blokery, vrátí jednorázový `confirm_token` na 5 minut), pak živé
   provedení se stejnými argumenty a `confirm_token` — a to jen po
   schválení majitele (30 dní, jednorázové, licenční evidence povinná).
@@ -39,4 +39,12 @@ REST + `/openapi.json`, `/health`). Přístup chrání Bearer token
   úlohy: `start_*` vrací `job_id`, stav a výsledek čti přes `job_result`.
 - Výstupy jsou čistý JSON bez tajemství. Citlivé údaje nikdy nepřeposílej
   do promptů třetích stran.
+- Celkem 160 nástrojů (R74/W63/X16/D7): výroba (výzkum, generování,
+  fronta, prompty/témata), produkty/mockupy (úprava, bulk, delivery
+  URL, editor šablon, render z explicitního zdroje), manager zápisy
+  (CRUD, licenční evidence, lokalizace, verze/vazby, zálohy) a živý
+  Etsy/ostatní (update/deaktivace, taxonomie, nastavení netajných
+  voleb, CSV, migrace, dashboard). Pokrytí GUI rout:
+  `docs/mcp-pokryti-gui.md`. Výjimky majitele: rozhodování schválení,
+  OAuth, tajné hodnoty, Selector Recorder, schválení lokalizace.
 - Detailní dokumentace: `docs/mcp-a-ai-konektory.md` v repozitáři.

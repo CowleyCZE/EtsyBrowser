@@ -1691,6 +1691,22 @@ TOOLS: Dict[str, Callable] = {
     "etsy_delete_draft": etsy_delete_draft,
 }
 
+# Nástroje bodů 113–116 (výroba, produkty/mockupy, manager zápisy,
+# živý Etsy a ostatní) žijí v samostatných modulech; import na konci
+# souboru, aby moduly mohly použít mcp_tool a helpery definované výše.
+# Risk třídy/confirm/open-world jsou v access.py (hlídá katalog test).
+from mcp_server import (  # noqa: E402
+    tools_etsy,
+    tools_manager,
+    tools_production,
+    tools_products,
+)
+
+TOOLS.update(tools_production.TOOLS_113)
+TOOLS.update(tools_products.TOOLS_114)
+TOOLS.update(tools_manager.TOOLS_115)
+TOOLS.update(tools_etsy.TOOLS_116)
+
 
 def call_tool(name: str, arguments: Optional[dict] = None) -> MCPToolResult:
     """Zavolá registrovaný nástroj podle jména; neznámé jméno = chyba, ne výjimka."""

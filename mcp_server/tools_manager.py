@@ -1,0 +1,2235 @@
+"""MCP nástroje manager zápisů (bod 115): příležitosti, plánování, ceny,
+analytika, checklisty, licenční evidence, lokalizace, verze a vazby
+listingů, ověření záloh a obnova databáze.
+
+Modul importuje ``service_layer`` na svém konci a registruje nástroje
+z ``TOOLS_115`` (risk třídy ``RISK_115``, dvoufázové potvrzení
+``CONFIRM_115``, síťové nástroje ``OPEN_WORLD_115`` — žádné, modul
+nikdy nevolá síť). Zápisy mají ``dry_run`` (jen validace/plán, nic se
+nezapisuje) a ``idempotency_key``; destruktivní nástroje (mazání
+klíčového slova, obnova DB) mají ``dry_run=True`` jako výchozí
+a živé provedení jen s ``confirm_token`` z dry-runu (bod 110).
+
+Rozhodnutí majitele MCP nevystavuje (stejně jako schvalovací brány):
+``approve_localization`` tu záměrně chybí — schválení lokalizace po
+lidské kontrole patří majiteli v GUI; přes MCP lze založit návrh
+a zaznamenat lidskou kontrolu (``manager_localization_human_review``),
+kterou kód nenahrazuje. Cena/měna listingu se verzováním nemění
+(brána price_change), heslo šifrované cloud zálohy se přes MCP
+neposílá (tajemství nikdy ven ani dovnitř).
+
+Cesty souborů (proof doklady, zálohy, soubor obsahu) musí být uvnitř
+povolených kořenů service_layer (bod 102). Licenční evidence přes MCP
+navíc vyžaduje existující proof soubor už při zápisu (bod 96),
+i když backend zápis před synchronizací dokladu povoluje a existenci
+vynucuje až publikační brána.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import math
+import sqlite3
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlparse
+
+from mcp_server.service_layer import (
+    _connect_existing_db,
+    _connect_readonly_db,
+    _db_path,
+    _validate_allowed_path,
+    mcp_tool,
+)
+
+# Tabulky, u kterých dry-run ověřuje existenci odkazovaného záznamu.
+_REF_TABLES = frozenset({
+    "keywords", "niches", "research_runs", "product_ideas", "products",
+    "listings", "experiments", "campaigns", "content_items",
+    "production_checklists", "listing_localizations",
+})
+
+_CSV_MAX_CHARS = 2_000_000
+_RECORDS_MAX = 5_000
+_LISTINGS_MAX = 1_000
+
+
+@contextmanager
+def _write_conn():
+    """Spojení na existující DB; commit po úspěchu, rollback při chybě.
+
+    Backend funkce si většinou commitují samy; závěrečný commit
+    pokrývá ty, které ho nechávají na volajícím (vazby listingů).
+    """
+    conn = _connect_existing_db()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+@contextmanager
+def _read_conn():
+    """Read-only spojení; chybějící DB odmítne s návodem (bod 102)."""
+    conn = _connect_readonly_db()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _plan(action: str, blockers: Optional[List[str]] = None,
+          **details: Any) -> dict:
+    """Výsledek dry-runu: plán akce, blokery a připravenost."""
+    blockers = list(blockers or [])
+    return {"dry_run": True, "action": action, "blockers": blockers,
+            "ready": not blockers, **details}
+
+
+def _ref_blockers(refs: List[tuple]) -> List[str]:
+    """Blokery pro neexistující odkazy [(tabulka, id, popis), ...].
+
+    Chybějící databáze je blocker plánu, ne výjimka — dry-run má
+    vrátit předkontrolu, ne spadnout.
+    """
+    wanted = [(table, int(ref_id), label) for table, ref_id, label in refs
+              if ref_id is not None]
+    if not wanted:
+        return []
+    path = Path(_db_path())
+    if not path.is_file() or path.stat().st_size == 0:
+        return [f"databáze řídicí vrstvy chybí ({path}); nejdřív "
+                "importuj produkty v GUI /manager"]
+    blockers = []
+    with _read_conn() as conn:
+        for table, ref_id, label in wanted:
+            if table not in _REF_TABLES:  # jen interní volání
+                raise ValueError(f"Neznámá tabulka odkazu: {table}")
+            row = conn.execute(
+                f"SELECT 1 FROM {table} WHERE id = ?", (ref_id,)).fetchone()
+            if row is None:
+                blockers.append(f"{label} {ref_id} neexistuje")
+    return blockers
+
+
+def _require_text(value: Optional[str], label: str) -> str:
+    """Povinný neprázdný text, jinak ValueError (i v dry-runu)."""
+    text = str(value or "").strip()
+    if not text:
+        raise ValueError(f"{label} nesmí být prázdné.")
+    return text
+
+
+def _validate_info_type(info_type: str) -> None:
+    from manager.db import INFO_TYPES
+
+    if info_type not in INFO_TYPES:
+        raise ValueError(
+            f"Neznámý typ informace: {info_type!r} "
+            f"(povolené: {', '.join(INFO_TYPES)}).")
+
+
+def _validate_nonnegative(value: Optional[float], label: str) -> None:
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not math.isfinite(value) or value < 0:
+        raise ValueError(
+            f"{label} musí být nezáporné konečné číslo, ne {value!r}.")
+
+
+def _validate_iso_date(value: str, label: str) -> str:
+    text = _require_text(value, label)
+    try:
+        parsed = date.fromisoformat(text)
+    except ValueError:
+        raise ValueError(
+            f"{label} musí být datum YYYY-MM-DD, ne {value!r}.") from None
+    if parsed.isoformat() != text:
+        raise ValueError(f"{label} musí být datum YYYY-MM-DD, ne {value!r}.")
+    return text
+
+
+def _validate_metrics(metrics: Optional[dict], label: str) -> dict:
+    if not isinstance(metrics, dict) or not metrics:
+        raise ValueError(f"{label} musí být neprázdný slovník metrik.")
+    return metrics
+
+
+def _allowed_file(raw: str, purpose: str) -> Path:
+    """Existující soubor uvnitř povolených kořenů, jinak ValueError."""
+    _require_text(raw, purpose)
+    path = _validate_allowed_path(raw, raw, purpose)
+    if not path.is_file():
+        raise ValueError(
+            f"{purpose} neexistuje na disku: {path}. Soubor nejdřív "
+            "ulož do skladu, datové složky projektu nebo složky "
+            "databáze (povolené kořeny, bod 102).")
+    return path
+
+
+# ---------------------------------------------------------------------------
+# Příležitosti: klíčová slova, niky, ideje, AI doporučení, konkurence
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_keyword_add")
+def manager_keyword_add(term: str, language: str = "en",
+                        country: Optional[str] = None,
+                        category: Optional[str] = None,
+                        search_volume: Optional[float] = None,
+                        competition: Optional[float] = None,
+                        source: Optional[str] = None,
+                        period: Optional[str] = None,
+                        measured_at: Optional[str] = None,
+                        info_type: str = "unknown",
+                        niche_id: Optional[int] = None,
+                        dry_run: bool = False,
+                        idempotency_key: str = "") -> dict:
+    """Přidá/aktualizuje klíčové slovo v evidenci (idempotentně).
+
+    Naměřený údaj (search_volume/competition nebo info_type=measured)
+    vyžaduje zdroj a datum měření — hledanost se nevymýšlí. Stejný
+    termín/jazyk/země/zdroj/datum existující záznam aktualizuje.
+    """
+    from manager import opportunities
+
+    _require_text(term, "Klíčové slovo")
+    _validate_info_type(info_type)
+    _validate_nonnegative(search_volume, "Hledanost")
+    _validate_nonnegative(competition, "Konkurence")
+    if (info_type == "measured" or search_volume is not None
+            or competition is not None) and not (
+                str(source or "").strip()
+                and str(measured_at or "").strip()):
+        raise ValueError(
+            "Naměřený údaj vyžaduje zdroj a datum měření; bez nich ho "
+            "lze uložit jen jako neznámý/odhad bez hodnot.")
+    if dry_run:
+        return _plan("keyword_add",
+                     _ref_blockers([("niches", niche_id, "Nika")]),
+                     term=term, language=language, info_type=info_type,
+                     mode="insert_or_update")
+    with _write_conn() as conn:
+        keyword_id = opportunities.add_keyword(
+            conn, term=term, language=language, country=country,
+            category=category, search_volume=search_volume,
+            competition=competition, source=source, period=period,
+            measured_at=measured_at, info_type=info_type,
+            niche_id=niche_id)
+    return {"keyword_id": keyword_id}
+
+
+@mcp_tool("manager_keyword_update")
+def manager_keyword_update(keyword_id: int, fields: Dict[str, Any],
+                           dry_run: bool = False,
+                           idempotency_key: str = "") -> dict:
+    """Aktualizuje pole klíčového slova (stejná validace jako vložení).
+
+    Povolená pole: niche_id, term, language, country, category,
+    search_volume, competition, source, period, measured_at,
+    info_type. Neznámé pole akci odmítne.
+    """
+    from manager import opportunities
+
+    allowed = ("niche_id", "term", "language", "country", "category",
+               "search_volume", "competition", "source", "period",
+               "measured_at", "info_type")
+    if not isinstance(fields, dict) or not fields:
+        raise ValueError("fields musí být neprázdný slovník polí.")
+    unknown = set(fields) - set(allowed)
+    if unknown:
+        raise ValueError(f"Neznámá pole klíčového slova: {sorted(unknown)}")
+    if dry_run:
+        refs = [("keywords", keyword_id, "Klíčové slovo")]
+        if fields.get("niche_id") is not None:
+            refs.append(("niches", fields["niche_id"], "Nika"))
+        return _plan("keyword_update", _ref_blockers(refs),
+                     keyword_id=int(keyword_id), fields=sorted(fields))
+    with _write_conn() as conn:
+        opportunities.update_keyword(conn, int(keyword_id), **fields)
+    return {"keyword_id": int(keyword_id), "updated_fields": sorted(fields)}
+
+
+@mcp_tool("manager_keyword_delete")
+def manager_keyword_delete(keyword_id: int, approval_id: Optional[int] = None,
+                           dry_run: bool = True, confirm_token: str = "",
+                           idempotency_key: str = "") -> dict:
+    """Smaže klíčové slovo (D, dvoufázově); jen s bránou mazání majitele.
+
+    dry_run=True (výchozí) ověří existenci a platné schválení
+    'deletion' pro toto klíčové slovo (žádost přes
+    manager_request_approval, rozhodnutí jen majitel v GUI) a vydá
+    confirm_token. Bez schválení mazání odmítne backend i živě.
+    """
+    from manager import audit, opportunities
+
+    if dry_run:
+        blockers = _ref_blockers([("keywords", keyword_id, "Klíčové slovo")])
+        term = None
+        approval_ok = False
+        if not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT term FROM keywords WHERE id = ?",
+                    (int(keyword_id),)).fetchone()
+                term = row[0] if row else None
+                available = audit.available_approval(
+                    conn, approval_type="deletion",
+                    entity_type="keywords", entity_id=int(keyword_id),
+                    approval_id=approval_id)
+                approval_ok = available is not None
+            if not approval_ok:
+                blockers.append(
+                    "chybí platné schválení mazání majitele (brána "
+                    "'deletion' pro entity_type='keywords')")
+        return _plan("keyword_delete", blockers,
+                     keyword_id=int(keyword_id), term=term,
+                     deletion_approval=approval_ok)
+    with _write_conn() as conn:
+        opportunities.delete_keyword(
+            conn, int(keyword_id), approval_id=approval_id,
+            actor="mcp_server")
+    return {"keyword_id": int(keyword_id), "deleted": True}
+
+
+@mcp_tool("manager_niche_add")
+def manager_niche_add(name: str, description: Optional[str] = None,
+                      country: Optional[str] = None, language: str = "en",
+                      category: Optional[str] = None, status: str = "active",
+                      dry_run: bool = False,
+                      idempotency_key: str = "") -> dict:
+    """Přidá/aktualizuje mikro-niku (idempotentně podle názvu/země/jazyka)."""
+    from manager import opportunities
+
+    _require_text(name, "Název niky")
+    if dry_run:
+        existing_id = None
+        if not _ref_blockers([]) and Path(_db_path()).is_file():
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT id FROM niches WHERE lower(name) = lower(?) "
+                    "AND country IS ? AND language IS ?",
+                    (name.strip(), country, language)).fetchone()
+                existing_id = row[0] if row else None
+        return _plan("niche_add", name=name, language=language,
+                     mode="update" if existing_id else "insert",
+                     existing_niche_id=existing_id)
+    with _write_conn() as conn:
+        niche_id = opportunities.add_niche(
+            conn, name=name, description=description, country=country,
+            language=language, category=category, status=status)
+    return {"niche_id": niche_id}
+
+
+@mcp_tool("manager_niche_detail")
+def manager_niche_detail(niche_id: int) -> dict:
+    """Detail niky: klíčová slova, výzkumné běhy a příležitosti (R)."""
+    from manager import opportunities
+
+    with _read_conn() as conn:
+        return opportunities.niche_detail(conn, int(niche_id))
+
+
+@mcp_tool("manager_niche_link_keyword")
+def manager_niche_link_keyword(keyword_id: int, niche_id: int,
+                               dry_run: bool = False,
+                               idempotency_key: str = "") -> dict:
+    """Naváže klíčové slovo na niku (přepíše předchozí vazbu)."""
+    from manager import opportunities
+
+    if dry_run:
+        return _plan("niche_link_keyword", _ref_blockers([
+            ("keywords", keyword_id, "Klíčové slovo"),
+            ("niches", niche_id, "Nika")]),
+            keyword_id=int(keyword_id), niche_id=int(niche_id))
+    with _write_conn() as conn:
+        opportunities.link_keyword_to_niche(
+            conn, int(keyword_id), int(niche_id))
+    return {"keyword_id": int(keyword_id), "niche_id": int(niche_id)}
+
+
+@mcp_tool("manager_niche_link_research")
+def manager_niche_link_research(research_run_id: int, niche_id: int,
+                                dry_run: bool = False,
+                                idempotency_key: str = "") -> dict:
+    """Naváže výzkumný běh (research_runs.id) na niku."""
+    from manager import opportunities
+
+    if dry_run:
+        return _plan("niche_link_research", _ref_blockers([
+            ("research_runs", research_run_id, "Výzkumný běh"),
+            ("niches", niche_id, "Nika")]),
+            research_run_id=int(research_run_id), niche_id=int(niche_id))
+    with _write_conn() as conn:
+        opportunities.link_research_run_to_niche(
+            conn, int(research_run_id), int(niche_id))
+    return {"research_run_id": int(research_run_id),
+            "niche_id": int(niche_id)}
+
+
+@mcp_tool("manager_idea_create")
+def manager_idea_create(title: str, niche_id: Optional[int] = None,
+                        customer: Optional[str] = None,
+                        problem: Optional[str] = None,
+                        solution: Optional[str] = None,
+                        package_contents: Optional[str] = None,
+                        effort_estimate: Optional[str] = None,
+                        risks: Optional[str] = None,
+                        dry_run: bool = False,
+                        idempotency_key: str = "") -> dict:
+    """Založí produktovou příležitost ve stavu idea (idempotentně dle názvu).
+
+    Stav in_production založit nelze — do výroby vede jen
+    manager_transition_idea_to_production se schválením majitele.
+    """
+    from manager import opportunities
+
+    _require_text(title, "Název příležitosti")
+    if dry_run:
+        existing_id = None
+        if Path(_db_path()).is_file():
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT id FROM product_ideas "
+                    "WHERE lower(title) = lower(?)",
+                    (title.strip(),)).fetchone()
+                existing_id = row[0] if row else None
+        return _plan("idea_create",
+                     _ref_blockers([("niches", niche_id, "Nika")]),
+                     title=title, status="idea",
+                     mode="existing" if existing_id else "insert",
+                     existing_idea_id=existing_id)
+    with _write_conn() as conn:
+        idea_id = opportunities.create_idea(
+            conn, title=title, niche_id=niche_id, customer=customer,
+            problem=problem, solution=solution,
+            package_contents=package_contents,
+            effort_estimate=effort_estimate, risks=risks)
+    return {"idea_id": idea_id, "status": "idea"}
+
+
+@mcp_tool("manager_idea_score")
+def manager_idea_score(idea_id: int, components: Dict[str, Any],
+                       dry_run: bool = False,
+                       idempotency_key: str = "") -> dict:
+    """Ohodnotí příležitost modelem 100 bodů s podklady každé složky.
+
+    Složky demand/competition/profit/trend/differentiation/effort:
+    číslo (body), dict {points, evidence, info_type}, nebo None =
+    neznámý vstup (celkové skóre pak zůstává neznámé, ne částečný
+    součet). Pře-skórování zneplatní dosud platné schválení výroby.
+    """
+    from manager import opportunities
+
+    if not isinstance(components, dict):
+        raise ValueError("components musí být slovník složek skóre.")
+    unknown_keys = set(components) - set(opportunities.SCORE_WEIGHTS)
+    if unknown_keys:
+        raise ValueError(f"Neznámé složky skóre: {sorted(unknown_keys)}")
+    points: Dict[str, Optional[float]] = {}
+    unknown: List[str] = []
+    for name, weight in opportunities.SCORE_WEIGHTS.items():
+        raw = components.get(name)
+        value = raw.get("points") if isinstance(raw, dict) else raw
+        if isinstance(raw, dict) and raw.get("info_type") is not None:
+            _validate_info_type(raw["info_type"])
+        if value is None:
+            points[name] = None
+            unknown.append(name)
+            continue
+        if isinstance(value, bool) \
+                or not isinstance(value, (int, float)) \
+                or not math.isfinite(value) or not 0 <= value <= weight:
+            raise ValueError(
+                f"Složka {name} musí být 0–{weight} bodů, ne {value!r}.")
+        points[name] = float(value)
+    total = None if unknown else round(
+        sum(v for v in points.values() if v is not None), 2)
+    if dry_run:
+        return _plan("idea_score",
+                     _ref_blockers([("product_ideas", idea_id,
+                                     "Příležitost")]),
+                     idea_id=int(idea_id), points=points,
+                     unknown=unknown, total=total,
+                     band=opportunities.score_band(total),
+                     warning="pře-skórování zneplatní platné schválení "
+                             "výroby, majitel musí rozhodnout znovu")
+    with _write_conn() as conn:
+        result = opportunities.score_idea(conn, int(idea_id), components)
+    result["warning"] = ("pře-skórování zneplatnilo případné platné "
+                         "schválení výroby")
+    return result
+
+
+@mcp_tool("manager_ai_recommendation_add")
+def manager_ai_recommendation_add(recommendation: str,
+                                  area: Optional[str] = None,
+                                  entity_type: Optional[str] = None,
+                                  entity_id: Optional[int] = None,
+                                  evidence: Optional[str] = None,
+                                  assumptions: Optional[str] = None,
+                                  confidence: Optional[float] = None,
+                                  info_type: str = "hypothesis",
+                                  dry_run: bool = False,
+                                  idempotency_key: str = "") -> dict:
+    """Zapíše AI doporučení; bez podkladů se vždy označí jako hypotéza."""
+    from manager import opportunities
+
+    _require_text(recommendation, "Doporučení")
+    _validate_info_type(info_type)
+    if confidence is not None and not 0 <= confidence <= 1:
+        raise ValueError("Míra jistoty musí být 0–1.")
+    effective_type = info_type if str(evidence or "").strip() \
+        else "hypothesis"
+    if dry_run:
+        return _plan("ai_recommendation_add", area=area,
+                     entity_type=entity_type, entity_id=entity_id,
+                     info_type=effective_type)
+    with _write_conn() as conn:
+        recommendation_id = opportunities.add_ai_recommendation(
+            conn, recommendation=recommendation, area=area,
+            entity_type=entity_type, entity_id=entity_id,
+            evidence=evidence, assumptions=assumptions,
+            confidence=confidence, info_type=info_type)
+    return {"recommendation_id": recommendation_id,
+            "info_type": effective_type}
+
+
+@mcp_tool("manager_ai_recommendations_list")
+def manager_ai_recommendations_list(entity_type: Optional[str] = None,
+                                    entity_id: Optional[int] = None,
+                                    limit: int = 50) -> dict:
+    """Seznam AI doporučení, nejnovější první (R)."""
+    from manager import opportunities
+
+    limit = max(1, min(int(limit), 200))
+    with _read_conn() as conn:
+        rows = opportunities.list_ai_recommendations(
+            conn, entity_type=entity_type, entity_id=entity_id,
+            limit=limit)
+    return {"recommendations": rows, "count": len(rows)}
+
+
+@mcp_tool("manager_competitor_import")
+def manager_competitor_import(listings: List[dict], snapshot_at: str,
+                              source: str = "market_research",
+                              niche_id: Optional[int] = None,
+                              dry_run: bool = False,
+                              idempotency_key: str = "") -> dict:
+    """Importuje snapshoty konkurenčních listingů (data z výzkumu trhu).
+
+    listings je seznam dictů ve formátu Etsy API/výzkumu (title, url
+    nebo listing_id, price, currency, shop_name/Shop, tags…).
+    Opakovaný import téhož snapshot_at nevytvoří duplicitu. Žádná
+    síť — data dodává volající, ceny se nevymýšlí.
+    """
+    from manager import opportunities
+
+    _require_text(snapshot_at, "Datum snapshotu (snapshot_at)")
+    if not isinstance(listings, list) or len(listings) > _LISTINGS_MAX:
+        raise ValueError(
+            f"listings musí být seznam nejvýše {_LISTINGS_MAX} záznamů.")
+    valid = sum(1 for item in listings if isinstance(item, dict))
+    if dry_run:
+        return _plan("competitor_import",
+                     _ref_blockers([("niches", niche_id, "Nika")]),
+                     snapshot_at=snapshot_at, source=source,
+                     listings=len(listings), valid_records=valid,
+                     invalid_records=len(listings) - valid)
+    with _write_conn() as conn:
+        report = opportunities.import_competitor_snapshots(
+            conn, listings, snapshot_at=snapshot_at, source=source,
+            niche_id=niche_id)
+    return {"snapshot_at": snapshot_at, **report}
+
+
+@mcp_tool("manager_competitor_price_history")
+def manager_competitor_price_history(url: str) -> dict:
+    """Historie pozorované ceny konkurenčního listingu podle URL (R)."""
+    from manager import opportunities
+
+    _require_text(url, "URL konkurenčního listingu")
+    with _read_conn() as conn:
+        rows = opportunities.competitor_price_history(conn, url)
+    return {"url": url, "snapshots": rows, "count": len(rows)}
+
+
+# ---------------------------------------------------------------------------
+# Plánování: experimenty, kampaně, obsah, sezónní události
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_experiment_create")
+def manager_experiment_create(hypothesis: str, change_description: str,
+                              listing_id: Optional[int] = None,
+                              metrics_before: Optional[Dict[str, Any]] = None,
+                              starts_at: Optional[str] = None,
+                              ends_at: Optional[str] = None,
+                              dry_run: bool = False,
+                              idempotency_key: str = "") -> dict:
+    """Založí experiment s hypotézou a právě jednou změnou.
+
+    listing_id je interní id z DB (listings.id), ne Etsy ID. Bez
+    výchozího stavu (metrics_before) experiment nepůjde uzavřít.
+    """
+    from manager import planning
+
+    _require_text(hypothesis, "Hypotéza experimentu")
+    _require_text(change_description, "Popis změny experimentu")
+    if metrics_before is not None:
+        _validate_metrics(metrics_before, "Výchozí stav")
+    if starts_at and ends_at and ends_at < starts_at:
+        raise ValueError("Konec experimentu nesmí být před začátkem.")
+    if dry_run:
+        return _plan("experiment_create",
+                     _ref_blockers([("listings", listing_id, "Listing")]),
+                     listing_id=listing_id,
+                     status="running" if starts_at else "planned",
+                     has_baseline=metrics_before is not None)
+    with _write_conn() as conn:
+        experiment_id = planning.create_experiment(
+            conn, hypothesis, change_description, listing_id=listing_id,
+            metrics_before=metrics_before, starts_at=starts_at,
+            ends_at=ends_at)
+    return {"experiment_id": experiment_id,
+            "status": "running" if starts_at else "planned"}
+
+
+@mcp_tool("manager_experiment_baseline")
+def manager_experiment_baseline(experiment_id: int,
+                                metrics_before: Dict[str, Any],
+                                dry_run: bool = False,
+                                idempotency_key: str = "") -> dict:
+    """Doplní výchozí stav experimentu; u uzavřeného už to nejde."""
+    from manager import planning
+
+    _validate_metrics(metrics_before, "Výchozí stav")
+    if dry_run:
+        blockers = _ref_blockers(
+            [("experiments", experiment_id, "Experiment")])
+        status = None
+        if not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT status FROM experiments WHERE id = ?",
+                    (int(experiment_id),)).fetchone()
+                status = row[0] if row else None
+            if status == "closed":
+                blockers.append("experiment už je uzavřený")
+        return _plan("experiment_baseline", blockers,
+                     experiment_id=int(experiment_id), status=status,
+                     metrics=sorted(metrics_before))
+    with _write_conn() as conn:
+        planning.set_experiment_baseline(
+            conn, int(experiment_id), metrics_before)
+    return {"experiment_id": int(experiment_id), "baseline_set": True}
+
+
+@mcp_tool("manager_experiment_close")
+def manager_experiment_close(experiment_id: int,
+                             metrics_after: Dict[str, Any], decision: str,
+                             conclusion: Optional[str] = None,
+                             ends_at: Optional[str] = None,
+                             dry_run: bool = False,
+                             idempotency_key: str = "") -> dict:
+    """Uzavře experiment rozhodnutím keep/revert/extend/inconclusive.
+
+    Bez výchozího stavu backend uzavření odmítne. Vrací metriky
+    před/po a delty číselných metrik přítomných v obou.
+    """
+    from manager import planning
+
+    _validate_metrics(metrics_after, "Metriky po změně")
+    if decision not in planning.DECISIONS:
+        raise ValueError(
+            f"Rozhodnutí musí být jedno z {planning.DECISIONS}.")
+    if dry_run:
+        blockers = _ref_blockers(
+            [("experiments", experiment_id, "Experiment")])
+        status = None
+        has_baseline = False
+        if not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT status, metrics_before FROM experiments "
+                    "WHERE id = ?", (int(experiment_id),)).fetchone()
+                status, has_baseline = row[0], bool(row[1])
+            if status == "closed":
+                blockers.append("experiment už je uzavřený")
+            if not has_baseline:
+                blockers.append(
+                    "experiment nemá výchozí stav; nejdřív "
+                    "manager_experiment_baseline")
+        return _plan("experiment_close", blockers,
+                     experiment_id=int(experiment_id), status=status,
+                     has_baseline=has_baseline, decision=decision)
+    with _write_conn() as conn:
+        return planning.close_experiment(
+            conn, int(experiment_id), metrics_after, decision,
+            conclusion=conclusion, ends_at=ends_at)
+
+
+@mcp_tool("manager_campaign_create")
+def manager_campaign_create(platform: str, name: Optional[str] = None,
+                            listing_id: Optional[int] = None,
+                            product_id: Optional[int] = None,
+                            country: Optional[str] = None,
+                            starts_at: Optional[str] = None,
+                            ends_at: Optional[str] = None,
+                            budget: Optional[float] = None,
+                            dry_run: bool = False,
+                            idempotency_key: str = "") -> dict:
+    """Založí kampaň na platformě (jen evidence, nic se nespouští ven).
+
+    listing_id/product_id jsou interní id z DB. Bez product_id se
+    produkt odvodí z listingu.
+    """
+    from manager import planning
+
+    _require_text(platform, "Platforma kampaně")
+    _validate_nonnegative(budget, "Rozpočet kampaně")
+    if dry_run:
+        return _plan("campaign_create", _ref_blockers([
+            ("listings", listing_id, "Listing"),
+            ("products", product_id, "Produkt")]),
+            platform=platform, listing_id=listing_id,
+            product_id=product_id, budget=budget)
+    with _write_conn() as conn:
+        campaign_id = planning.create_campaign(
+            conn, platform, name=name, listing_id=listing_id,
+            product_id=product_id, country=country, starts_at=starts_at,
+            ends_at=ends_at, budget=budget)
+    return {"campaign_id": campaign_id, "platform": platform}
+
+
+@mcp_tool("manager_content_plan")
+def manager_content_plan(listing_id: int, content_type: str,
+                         planned_at: Optional[str] = None,
+                         campaign_id: Optional[int] = None,
+                         channel: Optional[str] = None,
+                         text: Optional[str] = None,
+                         file_path: Optional[str] = None,
+                         dry_run: bool = False,
+                         idempotency_key: str = "") -> dict:
+    """Naplánuje obsah navázaný na konkrétní listing (interní id z DB).
+
+    Obsah nelze naplánovat na jiný listing, než na jaký je navázaná
+    kampaň. file_path musí být existující soubor v povolených
+    kořenech; ukládá se jeho absolutní cesta.
+    """
+    from manager import planning
+
+    _require_text(content_type, "Typ obsahu")
+    resolved_file = None
+    if file_path:
+        resolved_file = str(_allowed_file(file_path, "Soubor obsahu"))
+    if dry_run:
+        blockers = _ref_blockers([
+            ("listings", listing_id, "Listing"),
+            ("campaigns", campaign_id, "Kampaň")])
+        if campaign_id is not None and not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT listing_id FROM campaigns WHERE id = ?",
+                    (int(campaign_id),)).fetchone()
+            if row and row[0] is not None and row[0] != int(listing_id):
+                blockers.append(
+                    f"kampaň {campaign_id} je navázaná na listing "
+                    f"{row[0]}, ne {listing_id}")
+        return _plan("content_plan", blockers,
+                     listing_id=int(listing_id),
+                     campaign_id=campaign_id, channel=channel,
+                     content_type=content_type, file_path=resolved_file)
+    with _write_conn() as conn:
+        content_id = planning.plan_content(
+            conn, int(listing_id), content_type, planned_at=planned_at,
+            campaign_id=campaign_id, channel=channel, text=text,
+            file_path=resolved_file)
+    return {"content_id": content_id, "status": "planned"}
+
+
+@mcp_tool("manager_content_list")
+def manager_content_list(status: Optional[str] = None) -> dict:
+    """Plán obsahu včetně listingu, na který odkazuje (R)."""
+    from manager import planning
+
+    with _read_conn() as conn:
+        rows = planning.list_planned_content(conn, status=status)
+    return {"content": rows, "count": len(rows)}
+
+
+@mcp_tool("manager_content_mark_published")
+def manager_content_mark_published(content_id: int,
+                                   published_at: Optional[str] = None,
+                                   dry_run: bool = False,
+                                   idempotency_key: str = "") -> dict:
+    """Označí obsah jako publikovaný (jen evidence, nic se neodesílá)."""
+    from manager import planning
+
+    if dry_run:
+        return _plan("content_mark_published", _ref_blockers(
+            [("content_items", content_id, "Obsah")]),
+            content_id=int(content_id), published_at=published_at)
+    with _write_conn() as conn:
+        planning.mark_content_published(
+            conn, int(content_id), published_at=published_at)
+    return {"content_id": int(content_id), "status": "published"}
+
+
+@mcp_tool("manager_content_results")
+def manager_content_results(content_id: int, source: str,
+                            clicks: Optional[int] = None,
+                            visits: Optional[int] = None,
+                            favorites: Optional[int] = None,
+                            orders_count: Optional[int] = None,
+                            measured_at: Optional[str] = None,
+                            dry_run: bool = False,
+                            idempotency_key: str = "") -> dict:
+    """Zapíše naměřené výsledky obsahu; zdroj měření je povinný.
+
+    Neuvedené metriky zůstanou neznámé (původní hodnota se nemaže),
+    opakovaný zápis se s předchozím slučuje.
+    """
+    from manager import planning
+
+    _require_text(source, "Zdroj měření výsledků")
+    metrics = {"clicks": clicks, "visits": visits,
+               "favorites": favorites, "orders_count": orders_count}
+    if all(value is None for value in metrics.values()):
+        raise ValueError("Zapište aspoň jednu naměřenou metriku.")
+    for label, value in metrics.items():
+        _validate_nonnegative(value, f"Metrika {label}")
+    if dry_run:
+        return _plan("content_results", _ref_blockers(
+            [("content_items", content_id, "Obsah")]),
+            content_id=int(content_id), source=source,
+            metrics={k: v for k, v in metrics.items() if v is not None})
+    with _write_conn() as conn:
+        return planning.record_content_results(
+            conn, int(content_id), source, clicks=clicks, visits=visits,
+            favorites=favorites, orders_count=orders_count,
+            measured_at=measured_at)
+
+
+@mcp_tool("manager_channel_report")
+def manager_channel_report() -> dict:
+    """Vyhodnocení kanálů z naměřených výsledků obsahu (R).
+
+    Součty jen z naměřených hodnot; položky bez měření se vykazují
+    zvlášť, konverze jen z položek s návštěvami i objednávkami.
+    """
+    from manager import planning
+
+    with _read_conn() as conn:
+        rows = planning.channel_report(conn)
+    return {"channels": rows, "count": len(rows)}
+
+
+@mcp_tool("manager_seasonal_event_add")
+def manager_seasonal_event_add(name: str, country: str, event_date: str,
+                               category: Optional[str] = None,
+                               lead_days_production: int = 45,
+                               lead_days_publish: int = 30,
+                               source: Optional[str] = None,
+                               info_type: str = "observation",
+                               notes: Optional[str] = None,
+                               dry_run: bool = False,
+                               idempotency_key: str = "") -> dict:
+    """Přidá sezónní termín do kalendáře země (čtení: manager_seasonal_calendar).
+
+    Předstihy výroby/publikace jsou předpoklad, ne naměřená poptávka.
+    """
+    from manager import planning
+
+    _require_text(name, "Název sezónní události")
+    _require_text(country, "Země sezónní události")
+    event_date = _validate_iso_date(event_date, "Datum události")
+    _validate_info_type(info_type)
+    if lead_days_production < 0 or lead_days_publish < 0:
+        raise ValueError("Předstihy nesmí být záporné.")
+    if dry_run:
+        return _plan("seasonal_event_add", name=name, country=country,
+                     event_date=event_date, info_type=info_type)
+    with _write_conn() as conn:
+        event_id = planning.add_seasonal_event(
+            conn, name, country, event_date, category=category,
+            lead_days_production=int(lead_days_production),
+            lead_days_publish=int(lead_days_publish), source=source,
+            info_type=info_type, notes=notes)
+    return {"event_id": event_id, "country": country,
+            "event_date": event_date}
+
+
+# ---------------------------------------------------------------------------
+# Náklady, sazby poplatků a návrh ceny
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_cost_add")
+def manager_cost_add(cost_type: str, amount: float,
+                     product_id: Optional[int] = None,
+                     listing_id: Optional[int] = None,
+                     currency: str = "EUR",
+                     cost_date: Optional[str] = None,
+                     source: Optional[str] = None,
+                     is_recurring: bool = False,
+                     recurrence_period: Optional[str] = None,
+                     note: Optional[str] = None,
+                     dry_run: bool = False,
+                     idempotency_key: str = "") -> dict:
+    """Zapíše náklad produktu/listingu (licence, asset, software…).
+
+    product_id/listing_id jsou interní id z DB; aspoň jedno je
+    povinné. Čtení evidence: manager_costs.
+    """
+    from manager import pricing
+
+    if cost_type not in pricing.COST_TYPES:
+        raise ValueError(
+            f"Neznámý typ nákladu: {cost_type!r} "
+            f"(povolené: {', '.join(pricing.COST_TYPES)}).")
+    _validate_nonnegative(amount, "Náklad")
+    _require_text(currency, "Měna nákladu")
+    if cost_date is not None:
+        cost_date = _validate_iso_date(cost_date, "Datum nákladu")
+    if product_id is None and listing_id is None:
+        raise ValueError("Náklad musí patřit produktu, nebo listingu.")
+    if is_recurring and not str(recurrence_period or "").strip():
+        raise ValueError("Opakovaný náklad musí mít období (např. monthly).")
+    if dry_run:
+        return _plan("cost_add", _ref_blockers([
+            ("products", product_id, "Produkt"),
+            ("listings", listing_id, "Listing")]),
+            cost_type=cost_type, amount=amount, currency=currency,
+            product_id=product_id, listing_id=listing_id)
+    with _write_conn() as conn:
+        cost_id = pricing.add_cost(
+            conn, cost_type=cost_type, amount=amount,
+            product_id=product_id, listing_id=listing_id,
+            currency=currency, cost_date=cost_date, source=source,
+            is_recurring=is_recurring,
+            recurrence_period=recurrence_period, note=note)
+    return {"cost_id": cost_id, "cost_type": cost_type, "amount": amount,
+            "currency": currency.strip().upper()}
+
+
+@mcp_tool("manager_fee_rate_add")
+def manager_fee_rate_add(fee_type: str, country: str, valid_from: str,
+                         source: str, currency: str = "EUR",
+                         rate_percent: Optional[float] = None,
+                         fixed_amount: Optional[float] = None,
+                         valid_to: Optional[str] = None,
+                         dry_run: bool = False,
+                         idempotency_key: str = "") -> dict:
+    """Zapíše sazbu poplatku se zdrojem a datem účinnosti (bod 37).
+
+    Sazby se nevymýšlí: source musí uvádět, odkud sazba pochází
+    (potvrzení majitele/oficiální stránka), i nulová sazba se
+    zapisuje výslovně.
+    """
+    from manager import pricing
+
+    if fee_type not in pricing.FEE_TYPES:
+        raise ValueError(
+            f"Neznámý typ poplatku: {fee_type!r} "
+            f"(povolené: {', '.join(pricing.FEE_TYPES)}).")
+    _require_text(country, "Země platebního účtu")
+    _require_text(source, "Zdroj sazby")
+    _require_text(currency, "Měna sazby")
+    valid_from = _validate_iso_date(valid_from, "Datum účinnosti sazby")
+    if valid_to is not None:
+        valid_to = _validate_iso_date(valid_to, "Konec platnosti sazby")
+        if valid_to < valid_from:
+            raise ValueError(
+                "Konec platnosti sazby nesmí být před datem účinnosti.")
+    if rate_percent is None and fixed_amount is None:
+        raise ValueError(
+            "Sazba musí mít procento, pevnou částku, nebo obojí "
+            "(i nulu je třeba zapsat výslovně).")
+    if rate_percent is not None and not 0 <= rate_percent <= 100:
+        raise ValueError("Procentní sazba musí být 0–100 %.")
+    _validate_nonnegative(fixed_amount, "Pevná částka sazby")
+    if dry_run:
+        return _plan("fee_rate_add", fee_type=fee_type, country=country,
+                     currency=currency, rate_percent=rate_percent,
+                     fixed_amount=fixed_amount, valid_from=valid_from,
+                     valid_to=valid_to, source=source)
+    with _write_conn() as conn:
+        rate_id = pricing.add_fee_rate(
+            conn, fee_type=fee_type, country=country, currency=currency,
+            rate_percent=rate_percent, fixed_amount=fixed_amount,
+            valid_from=valid_from, valid_to=valid_to, source=source)
+    return {"fee_rate_id": rate_id, "fee_type": fee_type,
+            "country": country.strip().upper()}
+
+
+@mcp_tool("manager_price_simulate")
+def manager_price_simulate(price: float, country: str,
+                           currency: str = "EUR",
+                           new_price: Optional[float] = None,
+                           discount_percent: float = 0.0,
+                           shipping: float = 0.0, costs: float = 0.0,
+                           on_date: Optional[str] = None,
+                           fx_rates: Optional[Dict[str, float]] = None) -> dict:
+    """Simulace nové ceny/slevy a dopadu na čistý příspěvek (R).
+
+    Nad potvrzenými sazbami z fee_rates; bez nich odmítne. Elasticita
+    poptávky zůstává neznámá — simulace neslibuje počet prodejů.
+    """
+    from manager import pricing
+
+    with _read_conn() as conn:
+        return pricing.simulate_price_change(
+            conn, price=price, country=country, currency=currency,
+            new_price=new_price, discount_percent=discount_percent,
+            shipping=shipping, costs=costs, on_date=on_date,
+            fx_rates=fx_rates)
+
+
+@mcp_tool("manager_price_propose")
+def manager_price_propose(listing_id: int, new_price: float, country: str,
+                          discount_percent: float = 0.0,
+                          reason: Optional[str] = None,
+                          on_date: Optional[str] = None,
+                          fx_rates: Optional[Dict[str, float]] = None,
+                          dry_run: bool = False,
+                          idempotency_key: str = "") -> dict:
+    """Navrhne cenu listingu: AI doporučení + žádost o schválení majitele.
+
+    Nic se nemění: vznikne doporučení s podklady a čekající brána
+    price_change (rozhoduje majitel v GUI, provedení pak
+    manager_apply_price_change). listing_id je interní id z DB.
+    dry_run vrátí jen simulaci bez zápisu doporučení i žádosti.
+    """
+    from manager import pricing
+
+    _validate_nonnegative(new_price, "Navrhovaná cena")
+    if not 0 <= discount_percent < 100:
+        raise ValueError("Sleva musí být 0 až <100 %.")
+    if dry_run:
+        blockers = _ref_blockers([("listings", listing_id, "Listing")])
+        simulation = None
+        if not blockers:
+            try:
+                with _read_conn() as conn:
+                    listing = conn.execute(
+                        "SELECT price, currency FROM listings WHERE id = ?",
+                        (int(listing_id),)).fetchone()
+                    if listing[0] is None:
+                        blockers.append(
+                            f"listing {listing_id} nemá současnou cenu")
+                    else:
+                        costs = pricing.calculate_for_listing(
+                            conn, int(listing_id), country=country,
+                            on_date=on_date, fx_rates=fx_rates)
+                        simulation = pricing.simulate_price_change(
+                            conn, price=listing[0], country=country,
+                            currency=listing[1] or "EUR",
+                            new_price=new_price,
+                            discount_percent=discount_percent,
+                            costs=costs["costs"], on_date=on_date,
+                            fx_rates=fx_rates)
+            except ValueError as exc:
+                blockers.append(str(exc))
+        return _plan("price_propose", blockers,
+                     listing_id=int(listing_id), new_price=new_price,
+                     discount_percent=discount_percent,
+                     simulation=simulation)
+    with _write_conn() as conn:
+        return pricing.propose_price(
+            conn, listing_id=int(listing_id), new_price=new_price,
+            country=country, discount_percent=discount_percent,
+            reason=reason, on_date=on_date, fx_rates=fx_rates)
+
+
+# ---------------------------------------------------------------------------
+# Import objednávek a návštěvnosti
+#
+# Volba vstupu: records (list[dict]) NEBO csv_text. Cesta k CSV souboru
+# na serveru se nepřijímá — klient soubor nemusí mít na notebooku
+# a cesta by obcházela povolené kořeny; csv_text se parsuje v paměti
+# stejným alias mapováním sloupců jako backend CSV import, takže
+# sloupce mimo evidenci (jméno/adresa kupujícího) se zahodí a nikdy
+# se neuloží. Záznamy se navíc omezí na whitelist klíčů. Osobní údaje
+# kupujících do vstupu nepatří (audit argumentů je maskuje a zkracuje,
+# ale nejlepší je je vůbec neposílat).
+# ---------------------------------------------------------------------------
+
+_ORDER_RECORD_KEYS = frozenset({
+    "receipt_id", "etsy_receipt_id", "order_date", "currency",
+    "gross_amount", "discounts", "fees", "refunds", "net_income",
+    "items"})
+_ORDER_ITEM_KEYS = frozenset({
+    "title", "quantity", "unit_price", "discount", "etsy_listing_id",
+    "sku", "external_key"})
+_TRAFFIC_RECORD_KEYS = frozenset({
+    "period_start", "period_end", "visits", "views", "favorites",
+    "conversion_rate", "traffic_source", "etsy_listing_id", "sku"})
+
+
+def _parse_csv_text(csv_text: str, aliases: dict) -> List[dict]:
+    """CSV text → záznamy jen s mapovanými sloupci (jako _read_csv).
+
+    Oddělovač se určí z hlavičky (čárka/středník/tabulátor), velikost
+    i počet řádků jsou omezené. Nemapované sloupce se zahodí.
+    """
+    if len(csv_text) > _CSV_MAX_CHARS:
+        raise ValueError(
+            f"csv_text je příliš velké (limit {_CSV_MAX_CHARS} znaků); "
+            "import rozděl na menší části.")
+    text = csv_text.lstrip("\ufeff")
+    header = text.splitlines()[0] if text.splitlines() else ""
+    delimiter = max((",", ";", "\t"), key=header.count)
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    mapping = {}
+    for field_name in reader.fieldnames or []:
+        normalized = str(field_name).strip().lower()
+        for field, names in aliases.items():
+            if normalized == field or normalized in names:
+                mapping[field_name] = field
+    if not mapping:
+        raise ValueError(
+            "CSV hlavička neobsahuje žádný známý sloupec; očekává se "
+            "export Shop Manageru nebo sloupce podle evidence.")
+    rows = [{mapping[k]: v for k, v in row.items() if k in mapping}
+            for row in reader]
+    if len(rows) > _RECORDS_MAX:
+        raise ValueError(
+            f"CSV má příliš mnoho řádků (limit {_RECORDS_MAX}); "
+            "import rozděl na menší části.")
+    return rows
+
+
+def _import_rows(records: Optional[List[dict]], csv_text: str,
+                 aliases: dict, label: str) -> tuple:
+    """Vstup importu: právě jeden z records/csv_text; vrací (řádky, druh)."""
+    has_records = records is not None
+    has_csv = bool(str(csv_text or "").strip())
+    if has_records == has_csv:
+        raise ValueError(
+            f"{label}: zadej právě jeden vstup — records (list[dict]), "
+            "nebo csv_text, ne oba ani žádný.")
+    if has_csv:
+        return _parse_csv_text(csv_text, aliases), "csv_text"
+    if not isinstance(records, list) or len(records) > _RECORDS_MAX:
+        raise ValueError(
+            f"records musí být seznam nejvýše {_RECORDS_MAX} záznamů.")
+    if any(not isinstance(record, dict) for record in records):
+        raise ValueError("Každý záznam v records musí být dict.")
+    return records, "records"
+
+
+def _group_order_rows(rows: List[dict]) -> List[dict]:
+    """Řádky CSV (řádek = položka) seskupí na objednávky jako backend."""
+    grouped: Dict[str, dict] = {}
+    for row in rows:
+        receipt_id = row.get("receipt_id")
+        if not receipt_id:
+            continue
+        order = grouped.setdefault(str(receipt_id), {
+            "receipt_id": receipt_id, "items": []})
+        for field in ("order_date", "currency", "gross_amount",
+                      "discounts", "fees", "refunds", "net_income"):
+            if row.get(field) not in (None, "") \
+                    and order.get(field) is None:
+                order[field] = row[field]
+        order["items"].append({field: row.get(field) for field in
+                                ("title", "quantity", "unit_price",
+                                 "discount", "etsy_listing_id", "sku")})
+    return list(grouped.values())
+
+
+def _whitelist_orders(orders: List[dict]) -> List[dict]:
+    """Objednávky jen s evidovanými klíči (osobní údaje se zahodí)."""
+    cleaned = []
+    for order in orders:
+        item = {k: v for k, v in order.items()
+                if k in _ORDER_RECORD_KEYS and k != "items"}
+        items = order.get("items") or []
+        if not isinstance(items, list) \
+                or any(not isinstance(i, dict) for i in items):
+            raise ValueError("items objednávky musí být seznam dictů.")
+        item["items"] = [{k: v for k, v in entry.items()
+                          if k in _ORDER_ITEM_KEYS} for entry in items]
+        cleaned.append(item)
+    return cleaned
+
+
+@mcp_tool("manager_analytics_import_orders")
+def manager_analytics_import_orders(records: Optional[List[dict]] = None,
+                                    csv_text: str = "",
+                                    source: str = "shop_manager_export",
+                                    dry_run: bool = False,
+                                    idempotency_key: str = "") -> dict:
+    """Idempotentní import objednávek z records, nebo csv_text exportu.
+
+    Právě jeden vstup: records = [{receipt_id, order_date, currency,
+    gross_amount, discounts, fees, refunds, net_income, items:
+    [{etsy_listing_id|sku, title, quantity, unit_price, discount}]}],
+    nebo csv_text = CSV export Shop Manageru (řádek = položka).
+    Chybějící hodnoty zůstávají neznámé; osobní údaje kupujících se
+    neimportují (sloupce/klíče mimo evidenci se zahodí).
+    """
+    from manager import analytics
+
+    rows, kind = _import_rows(records, csv_text, analytics._ORDER_ALIASES,
+                              "Import objednávek")
+    orders = _group_order_rows(rows) if kind == "csv_text" else rows
+    orders = _whitelist_orders(orders)
+    if dry_run:
+        with_receipt = sum(
+            1 for order in orders
+            if str(order.get("receipt_id")
+                   or order.get("etsy_receipt_id") or "").strip())
+        return _plan("analytics_import_orders", input_kind=kind,
+                     source=source, orders=len(orders),
+                     orders_with_receipt_id=with_receipt,
+                     items=sum(len(o["items"]) for o in orders))
+    with _write_conn() as conn:
+        report = analytics.import_orders(conn, orders, source=source)
+    return {"input_kind": kind, "source": source, **report}
+
+
+@mcp_tool("manager_analytics_import_traffic")
+def manager_analytics_import_traffic(records: Optional[List[dict]] = None,
+                                     csv_text: str = "",
+                                     source: str = "",
+                                     dry_run: bool = False,
+                                     idempotency_key: str = "") -> dict:
+    """Idempotentní import návštěvnosti z records, nebo csv_text.
+
+    Zdroj dat (source) je povinný. Záznam: {period_start, period_end,
+    visits, views, favorites, conversion_rate, traffic_source,
+    etsy_listing_id|sku}; chybějící metrika zůstává neznámá.
+    """
+    from manager import analytics
+
+    _require_text(source, "Zdroj dat návštěvnosti")
+    rows, kind = _import_rows(records, csv_text,
+                              analytics._TRAFFIC_ALIASES,
+                              "Import návštěvnosti")
+    cleaned = [{k: v for k, v in row.items()
+                if k in _TRAFFIC_RECORD_KEYS} for row in rows]
+    if dry_run:
+        valid_periods = 0
+        for row in cleaned:
+            try:
+                start = date.fromisoformat(
+                    str(row.get("period_start") or "")[:10])
+                end = date.fromisoformat(
+                    str(row.get("period_end") or "")[:10])
+            except ValueError:
+                continue
+            if end >= start:
+                valid_periods += 1
+        return _plan("analytics_import_traffic", input_kind=kind,
+                     source=source, rows=len(cleaned),
+                     rows_with_valid_period=valid_periods)
+    with _write_conn() as conn:
+        report = analytics.import_traffic(conn, cleaned, source=source)
+    return {"input_kind": kind, "source": source, **report}
+
+
+# ---------------------------------------------------------------------------
+# Checklisty nových typů produktů a licenční evidence (bod 96)
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_checklist_create")
+def manager_checklist_create(product_id: int, product_type: str,
+                             dry_run: bool = False,
+                             idempotency_key: str = "") -> dict:
+    """Založí checklist typu produktu (idempotentně) a nastaví typ produktu.
+
+    product_type: pdf_planner, canva_template, nebo graphic_elements.
+    """
+    from manager import product_types
+
+    if product_type not in product_types.CHECKLISTS:
+        raise ValueError(
+            f"Neznámý typ produktu: {product_type!r} (povolené: "
+            f"{', '.join(product_types.CHECKLISTS)}).")
+    if dry_run:
+        existing_id = None
+        if Path(_db_path()).is_file():
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT id FROM production_checklists "
+                    "WHERE product_id = ? AND product_type = ?",
+                    (int(product_id), product_type)).fetchone()
+                existing_id = row[0] if row else None
+        return _plan("checklist_create",
+                     _ref_blockers([("products", product_id, "Produkt")]),
+                     product_id=int(product_id),
+                     product_type=product_type,
+                     items=[key for key, _label
+                            in product_types.CHECKLISTS[product_type]],
+                     mode="existing" if existing_id else "insert",
+                     existing_checklist_id=existing_id)
+    with _write_conn() as conn:
+        checklist_id = product_types.create_checklist(
+            conn, int(product_id), product_type)
+    return {"checklist_id": checklist_id, "product_id": int(product_id),
+            "product_type": product_type}
+
+
+@mcp_tool("manager_checklist_get")
+def manager_checklist_get(checklist_id: int) -> dict:
+    """Připravenost checklistu: položky, chybějící a blokery bran (R).
+
+    Připravenost vyžaduje splněné povinné položky, funkční přístupový
+    odkaz šablony a skutečnou licenční evidenci (bod 96).
+    """
+    from manager import product_types
+
+    with _read_conn() as conn:
+        return product_types.readiness(conn, int(checklist_id))
+
+
+@mcp_tool("manager_checklist_complete_item")
+def manager_checklist_complete_item(checklist_id: int, item_key: str,
+                                    evidence: str,
+                                    dry_run: bool = False,
+                                    idempotency_key: str = "") -> dict:
+    """Označí položku checklistu jako splněnou; evidence je povinná.
+
+    Evidence = odkaz/cesta/poznámka dokládající splnění; zapisuje se
+    checked_by='mcp_server' (splnění se nepředstírá za majitele).
+    Položka 'license' nenahrazuje licenční evidenci v licenses_assets.
+    """
+    from manager import product_types
+
+    _require_text(item_key, "Klíč položky checklistu")
+    _require_text(evidence, "Evidence splnění položky")
+    if dry_run:
+        blockers = _ref_blockers(
+            [("production_checklists", checklist_id, "Checklist")])
+        if not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT 1 FROM checklist_items "
+                    "WHERE checklist_id = ? AND item_key = ?",
+                    (int(checklist_id), item_key)).fetchone()
+            if row is None:
+                blockers.append(
+                    f"položka {item_key} v checklistu {checklist_id} není")
+        return _plan("checklist_complete_item", blockers,
+                     checklist_id=int(checklist_id), item_key=item_key)
+    with _write_conn() as conn:
+        product_types.complete_item(
+            conn, int(checklist_id), item_key, evidence=evidence,
+            checked_by="mcp_server")
+    return {"checklist_id": int(checklist_id), "item_key": item_key,
+            "done": True, "checked_by": "mcp_server"}
+
+
+@mcp_tool("manager_checklist_access_link")
+def manager_checklist_access_link(checklist_id: int, url: str, ok: bool,
+                                  checked_at: str,
+                                  note: Optional[str] = None,
+                                  dry_run: bool = False,
+                                  idempotency_key: str = "") -> dict:
+    """Zaznamená výsledek ruční kontroly přístupového odkazu šablony.
+
+    Odkaz se živě nevolá (žádná síť); ok je výsledek kontroly
+    majitelem/offline testem. Jen pro checklist canva_template;
+    nefunkční odkaz blokuje připravenost.
+    """
+    from manager import product_types
+
+    _require_text(url, "Přístupový odkaz šablony")
+    _require_text(checked_at, "Datum kontroly odkazu")
+    if urlparse(url).scheme not in ("http", "https"):
+        raise ValueError("Přístupový odkaz musí být http(s) URL.")
+    if dry_run:
+        blockers = _ref_blockers(
+            [("production_checklists", checklist_id, "Checklist")])
+        if not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT product_type FROM production_checklists "
+                    "WHERE id = ?", (int(checklist_id),)).fetchone()
+            if row and row[0] != "canva_template":
+                blockers.append(
+                    "přístupový odkaz patří jen k checklistu šablony "
+                    "(Canva)")
+        return _plan("checklist_access_link", blockers,
+                     checklist_id=int(checklist_id), url=url, ok=bool(ok),
+                     checked_at=checked_at)
+    with _write_conn() as conn:
+        product_types.record_access_link(
+            conn, int(checklist_id), url, ok=bool(ok),
+            checked_at=checked_at, note=note)
+    return {"checklist_id": int(checklist_id), "access_ok": bool(ok)}
+
+
+@mcp_tool("manager_checklist_mark_ready")
+def manager_checklist_mark_ready(checklist_id: int,
+                                 dry_run: bool = False,
+                                 idempotency_key: str = "") -> dict:
+    """Označí produkt jako připravený; nesplněné brány akci odmítnou.
+
+    Brány: povinné položky, přístupový odkaz šablony a úplná
+    licenční evidence (bod 96). dry_run vrátí blokery bez zápisu.
+    """
+    from manager import product_types
+
+    if dry_run:
+        blockers = _ref_blockers(
+            [("production_checklists", checklist_id, "Checklist")])
+        state = None
+        if not blockers:
+            with _read_conn() as conn:
+                state = product_types.readiness(conn, int(checklist_id))
+            blockers = list(state["missing_items"]) + list(state["blockers"])
+        return _plan("checklist_mark_ready", blockers,
+                     checklist_id=int(checklist_id),
+                     product_id=state["product_id"] if state else None,
+                     status=state["status"] if state else None)
+    with _write_conn() as conn:
+        state = product_types.mark_ready(
+            conn, int(checklist_id), actor="mcp_server")
+    return {"checklist_id": int(checklist_id),
+            "product_id": state["product_id"], "status": state["status"],
+            "ready": state["ready"]}
+
+
+def _validate_license_input(product_id: int, source: str,
+                            license_name: str, proof_path: str,
+                            allowed_use: str,
+                            covered_assets: Optional[List[str]]) -> tuple:
+    """Validace licenční evidence bodu 96 před zápisem přes MCP.
+
+    Vrací (absolutní proof cesta, seznam assetů). Proof soubor musí
+    existovat v povolených kořenech už při zápisu — přísněji než
+    backend, který existenci vynucuje až v publikační bráně.
+    """
+    from manager import publication
+
+    _require_text(source, "Zdroj licence")
+    _require_text(license_name, "Název licence")
+    _require_text(allowed_use, "Povolené použití (allowed_use)")
+    if not publication.allowed_use_ok(allowed_use):
+        raise ValueError(
+            "allowed_use musí být povolená hodnota komerčního prodeje "
+            f"({', '.join(publication.ALLOWED_USE_VALUES)}), "
+            f"ne {allowed_use!r}.")
+    assets = publication.parse_covered_assets(covered_assets)
+    if not assets:
+        raise ValueError(
+            "Licenční evidence musí být vázaná na konkrétní assety "
+            "(covered_assets); doklad bez vazby nekryje nic.")
+    proof = _allowed_file(proof_path, "Doklad licence (proof_path)")
+    return proof, assets
+
+
+@mcp_tool("manager_license_evidence_add")
+def manager_license_evidence_add(product_id: int, source: str,
+                                 license_name: str, proof_path: str,
+                                 allowed_use: str,
+                                 covered_assets: List[str],
+                                 author: Optional[str] = None,
+                                 restrictions: Optional[str] = None,
+                                 dry_run: bool = False,
+                                 idempotency_key: str = "") -> dict:
+    """Zapíše doklad o licenci vázaný na konkrétní assety (bod 96).
+
+    proof_path musí být existující soubor v povolených kořenech
+    (sklad/datová složka/složka DB), allowed_use jen povolená hodnota
+    komerčního prodeje a covered_assets musí krýt finální soubory
+    produktu, jinak publikační brána listing nepustí. Licence se
+    nevymýšlí — bez dokladu záznam nevznikne.
+    """
+    from manager import product_types
+
+    proof, assets = _validate_license_input(
+        product_id, source, license_name, proof_path, allowed_use,
+        covered_assets)
+    if dry_run:
+        return _plan("license_evidence_add",
+                     _ref_blockers([("products", product_id, "Produkt")]),
+                     product_id=int(product_id), source=source,
+                     license=license_name, proof_path=str(proof),
+                     allowed_use=allowed_use, covered_assets=assets)
+    with _write_conn() as conn:
+        evidence_id = product_types.add_license_evidence(
+            conn, int(product_id), source=source,
+            license_name=license_name, proof_path=str(proof),
+            allowed_use=allowed_use, author=author,
+            restrictions=restrictions, covered_assets=assets)
+    return {"evidence_id": evidence_id, "product_id": int(product_id),
+            "proof_path": str(proof), "covered_assets": assets}
+
+
+@mcp_tool("manager_license_evidence_add_pollinations")
+def manager_license_evidence_add_pollinations(
+        product_id: int, metadata: Dict[str, Any], proof_path: str,
+        dry_run: bool = False, idempotency_key: str = "") -> dict:
+    """Zapíše evidenci původu AI výstupu (Pollinations) k produktu.
+
+    metadata je doklad z generování (provider, kanonický model, seed,
+    prompt, generated_at, terms_url, model_license); alias typu
+    'flux' ani nedoložená licence modelu neprojde. proof_path je
+    sidecar <obraz>.pollinations.json v povolených kořenech.
+    """
+    from manager import product_types
+
+    if not isinstance(metadata, dict) or not metadata:
+        raise ValueError("metadata musí být doklad původu z generování.")
+    model = str(metadata.get("model") or "").strip()
+    if not model or model == "flux":
+        raise ValueError(
+            "Evidence původu musí uvádět kanonický model (např. "
+            "black-forest-labs/flux.1-schnell), ne alias.")
+    license_name = str(metadata.get("model_license") or "").strip()
+    if not license_name or license_name.startswith("neověřeno"):
+        raise ValueError(
+            f"Licence modelu {model} není doložená; před zápisem "
+            "evidence ji ověř.")
+    proof = _allowed_file(proof_path, "Doklad původu (proof_path)")
+    if dry_run:
+        return _plan("license_evidence_add_pollinations",
+                     _ref_blockers([("products", product_id, "Produkt")]),
+                     product_id=int(product_id), model=model,
+                     model_license=license_name, proof_path=str(proof))
+    with _write_conn() as conn:
+        evidence_id = product_types.add_pollinations_evidence(
+            conn, int(product_id), metadata=metadata,
+            proof_path=str(proof))
+    return {"evidence_id": evidence_id, "product_id": int(product_id),
+            "model": model, "proof_path": str(proof)}
+
+
+@mcp_tool("manager_license_evidence_verify")
+def manager_license_evidence_verify(product_id: int) -> dict:
+    """Ověří licenční evidenci produktu včetně existence proof souborů (R).
+
+    Rozšiřuje manager_license_status o detail záznamů: u každého
+    dokladu existence proof souboru na disku, zda je v povolených
+    kořenech, povolené allowed_use a vazba na assety. complete=True
+    jen když platné doklady kryjí všechny finální soubory (bod 96).
+    """
+    from manager import publication
+
+    project_root = Path(__file__).resolve().parent.parent
+    with _read_conn() as conn:
+        product = conn.execute(
+            "SELECT product_folder_path FROM products WHERE id = ?",
+            (int(product_id),)).fetchone()
+        if product is None:
+            raise ValueError(f"Produkt {product_id} neexistuje.")
+        status = publication.license_evidence_status(conn, int(product_id))
+        columns = {row[1] for row in conn.execute(
+            "PRAGMA table_info(licenses_assets)")}
+        covered_expr = "covered_assets" if "covered_assets" in columns \
+            else "NULL"
+        rows = conn.execute(
+            "SELECT id, source, author, license, proof_path, "
+            f"allowed_use, restrictions, {covered_expr} "
+            "FROM licenses_assets WHERE product_id = ? ORDER BY id",
+            (int(product_id),)).fetchall()
+    records = []
+    for row in rows:
+        proof_raw = str(row[4] or "").strip()
+        candidates = []
+        if proof_raw:
+            candidate = Path(proof_raw).expanduser()
+            if candidate.is_absolute():
+                candidates = [candidate]
+            else:
+                if product[0]:
+                    candidates.append(Path(product[0]) / candidate)
+                candidates.append(project_root / candidate)
+        proof_exists = any(path.is_file() for path in candidates)
+        try:
+            _validate_allowed_path(proof_raw, proof_raw, "proof_path")
+            in_roots = bool(proof_raw)
+        except ValueError:
+            in_roots = False
+        records.append({
+            "id": row[0], "source": row[1], "author": row[2],
+            "license": row[3], "proof_path": row[4],
+            "proof_exists": proof_exists,
+            "proof_in_allowed_roots": in_roots,
+            "allowed_use": row[5],
+            "allowed_use_ok": publication.allowed_use_ok(row[5]),
+            "restrictions": row[6],
+            "covered_assets": publication.parse_covered_assets(row[7]),
+        })
+    return {"product_id": int(product_id), **status,
+            "evidence_records": records}
+
+
+# ---------------------------------------------------------------------------
+# Lokalizace a verze listingů
+# ---------------------------------------------------------------------------
+
+def _normalize_language(language: str) -> str:
+    """Primární subtag jazyka ověřený proti whitelistu (bod 55)."""
+    from manager import product_types
+
+    primary = str(language or "").strip().lower().replace(
+        "_", "-").split("-")[0]
+    if primary not in product_types.SUPPORTED_LANGUAGES:
+        raise ValueError(
+            f"Nepodporovaný jazyk lokalizace: {language!r}. Povolené "
+            f"jazyky: {', '.join(product_types.SUPPORTED_LANGUAGES)}.")
+    return primary
+
+
+@mcp_tool("manager_localization_create")
+def manager_localization_create(listing_id: int, language: str, title: str,
+                                description: str, tags: str,
+                                demand_evidence: Optional[str] = None,
+                                dry_run: bool = False,
+                                idempotency_key: str = "") -> dict:
+    """Založí/aktualizuje návrh lokalizace listingu (interní id z DB).
+
+    Francouzština/nizozemština vyžadují podklad o ověřené poptávce
+    (bod 55). Opakované uložení návrhu vrátí lokalizaci do stavu
+    draft a zruší předchozí lidskou kontrolu. Schválení lokalizace
+    patří majiteli v GUI (approve_localization MCP nevystavuje).
+    """
+    from manager import product_types
+
+    language = _normalize_language(language)
+    _require_text(title, "Název lokalizace")
+    _require_text(description, "Popis lokalizace")
+    if not any(tag.strip() for tag in str(tags or "").split(",")):
+        raise ValueError("Tagy lokalizace nesmí být prázdné.")
+    if dry_run:
+        blockers = _ref_blockers([("listings", listing_id, "Listing")])
+        existing_id = None
+        if not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT id, demand_evidence FROM "
+                    "listing_localizations WHERE listing_id = ? "
+                    "AND language = ?",
+                    (int(listing_id), language)).fetchone()
+            existing_id = row[0] if row else None
+            if language in product_types.DEMAND_GATED_LANGUAGES \
+                    and not str(demand_evidence or "").strip() \
+                    and not (row and str(row[1] or "").strip()):
+                blockers.append(
+                    f"lokalizace do '{language}' vyžaduje podklad o "
+                    "ověřené poptávce z analytiky (bod 55)")
+        return _plan("localization_create", blockers,
+                     listing_id=int(listing_id), language=language,
+                     mode="update_draft" if existing_id else "insert",
+                     existing_localization_id=existing_id,
+                     warning="uložení návrhu ruší předchozí lidskou "
+                             "kontrolu" if existing_id else None)
+    with _write_conn() as conn:
+        localization_id = product_types.create_localization(
+            conn, int(listing_id), language, title=title,
+            description=description, tags=tags,
+            demand_evidence=demand_evidence)
+    return {"localization_id": localization_id,
+            "listing_id": int(listing_id), "language": language,
+            "status": "draft"}
+
+
+@mcp_tool("manager_localization_human_review")
+def manager_localization_human_review(localization_id: int,
+                                      reviewed_by: str,
+                                      economics_note: str,
+                                      dry_run: bool = False,
+                                      idempotency_key: str = "") -> dict:
+    """Zaznamená lidskou kontrolu překladu a spočítanou ekonomiku (bod 54).
+
+    Kontrolu provádí člověk — nástroj ji jen eviduje, nenahrazuje;
+    reviewed_by proto musí být jméno kontrolující osoby, ne AI.
+    Schválení lokalizace pak patří majiteli v GUI.
+    """
+    from manager import product_types
+
+    reviewer = _require_text(reviewed_by, "Kontrolující osoba")
+    _require_text(economics_note, "Poznámka o ekonomice lokalizace")
+    if reviewer.lower() in ("ai", "muse", "mcp_server", "mcp", "bot",
+                            "chatgpt", "claude"):
+        raise ValueError(
+            "Lidskou kontrolu překladu musí provést člověk; "
+            "reviewed_by nesmí být AI/nástroj (bod 54).")
+    if dry_run:
+        blockers = _ref_blockers([("listing_localizations",
+                                   localization_id, "Lokalizace")])
+        status = None
+        if not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT status FROM listing_localizations "
+                    "WHERE id = ?", (int(localization_id),)).fetchone()
+                status = row[0] if row else None
+        return _plan("localization_human_review", blockers,
+                     localization_id=int(localization_id),
+                     current_status=status, reviewed_by=reviewer)
+    with _write_conn() as conn:
+        product_types.record_human_review(
+            conn, int(localization_id), reviewed_by=reviewer,
+            economics_note=economics_note)
+    return {"localization_id": int(localization_id),
+            "status": "human_reviewed", "reviewed_by": reviewer}
+
+
+@mcp_tool("manager_listing_versions_list")
+def manager_listing_versions_list(listing_id: int) -> dict:
+    """Historie verzí obsahu listingu (interní id z DB) (R)."""
+    from manager import product_types
+
+    with _read_conn() as conn:
+        versions = product_types.list_listing_versions(
+            conn, int(listing_id))
+    return {"listing_id": int(listing_id), "versions": versions,
+            "count": len(versions)}
+
+
+@mcp_tool("manager_listing_version_update")
+def manager_listing_version_update(listing_id: int, reason: str,
+                                   title: Optional[str] = None,
+                                   description: Optional[str] = None,
+                                   tags: Optional[str] = None,
+                                   language: Optional[str] = None,
+                                   dry_run: bool = False,
+                                   idempotency_key: str = "") -> dict:
+    """Změní obsah listingu jako novou verzi; předchozí stav jde do historie.
+
+    Měnit lze title/description/tags/language. Cena a měna záměrně
+    chybí — mění se jen branou price_change. Jen lokální evidence,
+    na Etsy se nic neposílá.
+    """
+    from manager import product_types
+
+    _require_text(reason, "Důvod změny listingu")
+    changes: Dict[str, Any] = {}
+    if title is not None:
+        changes["title"] = _require_text(title, "Název listingu")
+    if description is not None:
+        changes["description"] = description
+    if tags is not None:
+        changes["tags"] = tags
+    if language is not None:
+        changes["language"] = _normalize_language(language)
+    if not changes:
+        raise ValueError(
+            "Zadej aspoň jedno pole změny (title/description/tags/"
+            "language).")
+    if dry_run:
+        blockers = _ref_blockers([("listings", listing_id, "Listing")])
+        current_version = None
+        if not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT version FROM listings WHERE id = ?",
+                    (int(listing_id),)).fetchone()
+                current_version = row[0] if row else None
+        return _plan("listing_version_update", blockers,
+                     listing_id=int(listing_id),
+                     current_version=current_version,
+                     new_version=(current_version + 1
+                                  if current_version else None),
+                     changed_fields=sorted(changes), reason=reason)
+    with _write_conn() as conn:
+        updated = product_types.update_listing_versioned(
+            conn, int(listing_id), reason=reason, actor="mcp_server",
+            **changes)
+    return {"listing_id": int(listing_id), "version": updated["version"],
+            "changed_fields": sorted(changes), "listing": updated}
+
+
+@mcp_tool("manager_listing_version_restore")
+def manager_listing_version_restore(listing_id: int, version: int,
+                                    dry_run: bool = False,
+                                    idempotency_key: str = "") -> dict:
+    """Vrátí obsah starší verze listingu jako novou verzi (historie zůstává).
+
+    Obnovuje se jen obsah (název, popis, tagy, jazyk); současná cena
+    a měna zůstávají (brána price_change). Jen lokální evidence.
+    """
+    from manager import product_types
+
+    if dry_run:
+        blockers = _ref_blockers([("listings", listing_id, "Listing")])
+        current_version = None
+        if not blockers:
+            with _read_conn() as conn:
+                row = conn.execute(
+                    "SELECT version FROM listings WHERE id = ?",
+                    (int(listing_id),)).fetchone()
+                current_version = row[0] if row else None
+                target = conn.execute(
+                    "SELECT 1 FROM listing_versions "
+                    "WHERE listing_id = ? AND version = ?",
+                    (int(listing_id), int(version))).fetchone()
+            if target is None:
+                blockers.append(
+                    f"verze {version} listingu {listing_id} neexistuje")
+        return _plan("listing_version_restore", blockers,
+                     listing_id=int(listing_id),
+                     restore_version=int(version),
+                     current_version=current_version,
+                     new_version=(current_version + 1
+                                  if current_version else None))
+    with _write_conn() as conn:
+        updated = product_types.restore_listing_version(
+            conn, int(listing_id), int(version), actor="mcp_server")
+    return {"listing_id": int(listing_id),
+            "restored_version": int(version),
+            "version": updated["version"], "listing": updated}
+
+
+# ---------------------------------------------------------------------------
+# Vazby listingů na Etsy (ověření synchronizací/API)
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_listing_links_list")
+def manager_listing_links_list(sku: Optional[str] = None,
+                               folder: Optional[str] = None) -> dict:
+    """Vazby produktů na Etsy listingy z databáze (R).
+
+    Bez sku/folder vrátí všechny vazby (by_sku/by_folder), s nimi
+    jen vazbu daného produktu. Neověřená vazba není důkaz existence
+    listingu na Etsy, ale dál blokuje duplicitní nahrání.
+    """
+    from manager import listing_links
+
+    if sku or folder:
+        link = listing_links.lookup_db_link(sku=sku, folder=folder)
+        return {"sku": sku, "folder": folder, "link": link,
+                "db_exists": Path(_db_path()).is_file()}
+    links = listing_links.all_db_links()
+    return {**links, "db_exists": Path(_db_path()).is_file(),
+            "count": len(links["by_sku"])}
+
+
+def _link_state(etsy_listing_id: int) -> Optional[dict]:
+    """Současný stav vazby podle Etsy ID, nebo None (jen čtení)."""
+    with _read_conn() as conn:
+        columns = {row[1] for row in conn.execute(
+            "PRAGMA table_info(listings)")}
+        verified = "link_verified_at" if "link_verified_at" in columns \
+            else "NULL"
+        source = "link_source" if "link_source" in columns else "NULL"
+        row = conn.execute(
+            f"SELECT id, state, {verified}, {source} FROM listings "
+            "WHERE etsy_listing_id = ?", (int(etsy_listing_id),)).fetchone()
+    if row is None:
+        return None
+    return {"internal_listing_id": row[0], "state": row[1],
+            "link_verified_at": row[2], "link_source": row[3],
+            "verified": bool(row[2])}
+
+
+@mcp_tool("manager_listing_link_mark_verified")
+def manager_listing_link_mark_verified(etsy_listing_id: int, source: str,
+                                       evidence: str,
+                                       dry_run: bool = False,
+                                       idempotency_key: str = "") -> dict:
+    """Označí vazbu na Etsy jako ověřenou (jen se skutečným podkladem).
+
+    Ověřená vazba znamená, že listing na Etsy našla synchronizace
+    (source='etsy_sync'), nebo vznikl přes API (source='api_upload');
+    evidence musí tento podklad popsat a zapíše se do auditu.
+    Ověření bez podkladu by obcházelo publikační bránu — běžná cesta
+    je start_etsy_sync, tohle je ruční dorovnání evidence.
+    """
+    from manager import audit, listing_links
+
+    if source not in ("etsy_sync", "api_upload"):
+        raise ValueError(
+            "Zdroj ověření vazby musí být 'etsy_sync' nebo 'api_upload', "
+            f"ne {source!r}.")
+    evidence = _require_text(evidence, "Podklad ověření vazby (evidence)")
+    if dry_run:
+        state = None
+        blockers: List[str] = []
+        if Path(_db_path()).is_file():
+            state = _link_state(int(etsy_listing_id))
+            if state is None:
+                blockers.append(
+                    f"listing s Etsy ID {etsy_listing_id} není "
+                    "evidovaný v databázi")
+        else:
+            blockers.append("databáze řídicí vrstvy chybí")
+        return _plan("listing_link_mark_verified", blockers,
+                     etsy_listing_id=int(etsy_listing_id), source=source,
+                     current=state)
+    with _write_conn() as conn:
+        found = listing_links.mark_link_verified(
+            conn, int(etsy_listing_id), source)
+        if not found:
+            raise ValueError(
+                f"Listing s Etsy ID {etsy_listing_id} není evidovaný "
+                "v databázi.")
+        row = conn.execute(
+            "SELECT id FROM listings WHERE etsy_listing_id = ?",
+            (int(etsy_listing_id),)).fetchone()
+        audit.log_change(
+            conn, actor="mcp_server", entity_type="listings",
+            entity_id=row[0], field="link_verified_at",
+            new_value=source,
+            reason=f"Vazba na Etsy označena jako ověřená přes MCP; "
+                   f"podklad: {evidence}")
+    return {"etsy_listing_id": int(etsy_listing_id), "verified": True,
+            "link_source": source}
+
+
+@mcp_tool("manager_listing_link_mark_unverified")
+def manager_listing_link_mark_unverified(etsy_listing_id: int, reason: str,
+                                         source: str = "metadata_import",
+                                         dry_run: bool = False,
+                                         idempotency_key: str = "") -> dict:
+    """Zruší ověření vazby na Etsy (ID v evidenci zůstává).
+
+    Použití: synchronizace listing na Etsy nenašla, nebo nový import
+    přinesl jen tvrzení metadat. ID dál blokuje duplicitní nahrání;
+    odstranění chybné vazby jako celku je jiná operace (GUI).
+    """
+    from manager import audit, listing_links
+
+    reason = _require_text(reason, "Důvod zrušení ověření vazby")
+    if source not in listing_links.LINK_SOURCES:
+        raise ValueError(
+            f"Neplatný zdroj vazby: {source!r} (povolené: "
+            f"{', '.join(listing_links.LINK_SOURCES)}).")
+    if dry_run:
+        state = None
+        blockers: List[str] = []
+        if Path(_db_path()).is_file():
+            state = _link_state(int(etsy_listing_id))
+            if state is None:
+                blockers.append(
+                    f"listing s Etsy ID {etsy_listing_id} není "
+                    "evidovaný v databázi")
+        else:
+            blockers.append("databáze řídicí vrstvy chybí")
+        return _plan("listing_link_mark_unverified", blockers,
+                     etsy_listing_id=int(etsy_listing_id), source=source,
+                     current=state)
+    with _write_conn() as conn:
+        found = listing_links.mark_link_unverified(
+            conn, int(etsy_listing_id), source)
+        if not found:
+            raise ValueError(
+                f"Listing s Etsy ID {etsy_listing_id} není evidovaný "
+                "v databázi.")
+        row = conn.execute(
+            "SELECT id FROM listings WHERE etsy_listing_id = ?",
+            (int(etsy_listing_id),)).fetchone()
+        audit.log_change(
+            conn, actor="mcp_server", entity_type="listings",
+            entity_id=row[0], field="link_verified_at", new_value=None,
+            reason=f"Ověření vazby na Etsy zrušeno přes MCP: {reason}")
+    return {"etsy_listing_id": int(etsy_listing_id), "verified": False,
+            "link_source": source}
+
+
+# ---------------------------------------------------------------------------
+# Ověření záloh a obnova databáze (D, dvoufázově, bod 107)
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_backup_verify")
+def manager_backup_verify(backup_path: str) -> dict:
+    """Ověří integritu zálohy databáze a vrátí verzi schématu a počty (R).
+
+    Cesta musí být uvnitř povolených kořenů; ověření zálohu nemění
+    (čtení mode=ro). Vytvoření zálohy: manager_backup_database.
+    """
+    from manager import backup
+
+    path = _allowed_file(backup_path, "Záloha databáze")
+    try:
+        result = backup.verify_database(path)
+    except sqlite3.Error as exc:
+        raise ValueError(
+            f"Soubor {path} není čitelná SQLite databáze: {exc}") from exc
+    return {"backup_path": str(path),
+            "ok": result["integrity"] == "ok", **result}
+
+
+@mcp_tool("manager_cloud_backup_verify")
+def manager_cloud_backup_verify(bundle_path: str) -> dict:
+    """Ověří cloud export balíček: otisky, manifest a integritu DB (R).
+
+    Cesta musí být uvnitř povolených kořenů. Šifrovaný balíček
+    (.zip.enc) přes MCP ověřit nelze — heslo se přes MCP neposílá,
+    ověř ho lokálně v GUI/CLI. Vytvoření balíčku: manager_cloud_backup.
+    """
+    from manager import cloud_backup
+
+    path = _allowed_file(bundle_path, "Cloud záloha (balíček)")
+    try:
+        result = cloud_backup.verify_export_bundle(path)
+    except Exception as exc:  # BadZipFile/JSON/chybějící manifest apod.
+        if isinstance(exc, ValueError) and "šifrovan" in str(exc):
+            raise ValueError(
+                f"{exc} Heslo přes MCP neposílej; balíček ověř "
+                "lokálně v GUI/CLI na notebooku.") from exc
+        raise ValueError(
+            f"Balíček {path} nelze ověřit: "
+            f"{type(exc).__name__}: {exc}") from exc
+    return {"bundle_path": str(path), **result}
+
+
+def _db_locked(target: Path) -> bool:
+    """Drží cílovou DB jiné spojení? (zkouška exkluzivního zámku).
+
+    Bez zápisu: BEGIN EXCLUSIVE + ROLLBACK. WAL checkpoint se tu
+    nedělá (měnil by soubory); plnou kontrolu při živé obnově dělá
+    manager.backup.restore_database (bod 107).
+    """
+    if not target.is_file():
+        return False
+    conn = sqlite3.connect(target, timeout=0)
+    try:
+        conn.execute("PRAGMA busy_timeout = 0")
+        try:
+            conn.execute("BEGIN EXCLUSIVE")
+            conn.execute("ROLLBACK")
+        except sqlite3.OperationalError:
+            return True
+        return False
+    finally:
+        conn.close()
+
+
+@mcp_tool("manager_db_restore")
+def manager_db_restore(backup_path: str, dry_run: bool = True,
+                       confirm_token: str = "",
+                       idempotency_key: str = "") -> dict:
+    """Obnoví databázi řídicí vrstvy ze zálohy (D, dvoufázově, bod 107).
+
+    dry_run=True (výchozí) ověří zálohu (integrita, verze schématu,
+    počty), cíl a zámek databáze a vydá confirm_token. Živá obnova
+    jen s confirm_tokenem a jen při zastavené aplikaci: zamčenou DB
+    (běžící GUI) odmítne s návodem. Před přepsáním vznikne
+    bezpečnostní záloha současné DB. Cíl je vždy databáze řídicí
+    vrstvy (MANAGER_DB_PATH), záloha musí být v povolených kořenech.
+    """
+    from manager import backup
+
+    path = _allowed_file(backup_path, "Záloha databáze pro obnovu")
+    target = Path(_db_path())
+    if dry_run:
+        blockers: List[str] = []
+        try:
+            check = backup.verify_database(path)
+        except sqlite3.Error as exc:
+            check = {"integrity": f"nečitelná databáze: {exc}",
+                     "version": None, "counts": {}}
+        if check["integrity"] != "ok":
+            blockers.append(
+                f"záloha neprošla kontrolou integrity: "
+                f"{check['integrity']}")
+        if target.exists() and path.resolve() == target.resolve():
+            blockers.append(
+                "záloha a cílová databáze jsou tentýž soubor")
+        locked = _db_locked(target)
+        if locked:
+            blockers.append(
+                "databázi drží jiné spojení (běžící GUI); obnovu lze "
+                "provést jen při zastavené aplikaci — zavři GUI "
+                "a dry-run zopakuj")
+        return _plan("db_restore", blockers, backup_path=str(path),
+                     target_db=str(target),
+                     target_exists=target.is_file(),
+                     target_locked=locked, backup_check=check,
+                     safety_backup="před obnovou vznikne bezpečnostní "
+                                   "záloha současné databáze")
+    if target.exists() and path.resolve() == target.resolve():
+        raise ValueError(
+            "Záloha a cílová databáze jsou tentýž soubor; obnova se "
+            "neprovádí.")
+    try:
+        check = backup.verify_database(path)
+    except sqlite3.Error as exc:
+        raise ValueError(
+            f"Záloha {path} není čitelná SQLite databáze: {exc}") from exc
+    if check["integrity"] != "ok":
+        raise ValueError(
+            f"Záloha {path} neprošla kontrolou integrity: "
+            f"{check['integrity']}; obnova se neprovádí.")
+    if _db_locked(target):
+        raise PermissionError(
+            f"Databáze {target} je zamčená jiným spojením; obnovu lze "
+            "provést jen při zastavené aplikaci (zavři GUI, MCP server "
+            "sám databázi mezi voláními nedrží) a zopakovat včetně "
+            "nového dry-runu.")
+    result = backup.restore_database(path)
+    return {"backup_path": str(path), "target_db": str(target),
+            "restored": True, **result}
+
+
+@mcp_tool("manager_pending_sync_list")
+def manager_pending_sync_list(include_resolved: bool = False) -> dict:
+    """Reconciliační záznamy pending-sync (bod 107/115).
+
+    Záznamy vznikají, když evidence po API akci selže; seznam je
+    podklad pro ruční reconciliaci, nic se samo neopravuje.
+    """
+    from manager import pending_sync
+
+    records = pending_sync.list_pending_sync(
+        _db_path(), include_resolved=include_resolved)
+    return {"records": records, "count": len(records)}
+
+
+@mcp_tool("manager_pending_sync_resolve")
+def manager_pending_sync_resolve(entry_id: str, resolution: str = "",
+                                 dry_run: bool = False,
+                                 idempotency_key: str = "") -> dict:
+    """Uzavře pending-sync záznam po ruční reconciliaci (bod 115).
+
+    Uzavření jen eviduje, že nesoulad byl vyřešen; samo nic
+    neopravuje. ``resolution`` popisuje, jak byl nesoulad srovnán.
+    """
+    from manager import pending_sync
+
+    if not str(entry_id or "").strip():
+        raise ValueError("entry_id je povinné.")
+    records = pending_sync.list_pending_sync(
+        _db_path(), include_resolved=True)
+    entry = next((r for r in records
+                  if str(r.get("id")) == str(entry_id)), None)
+    if entry is None:
+        raise ValueError(f"Pending-sync záznam {entry_id} neexistuje.")
+    if dry_run:
+        return {"dry_run": True, "action": "manager_pending_sync_resolve",
+                "entry": entry, "ready": not entry.get("resolved_at")}
+    if entry.get("resolved_at"):
+        return {"resolved": False, "entry": entry,
+                "note": "Záznam už je uzavřený."}
+    ok = pending_sync.resolve_pending_sync(
+        str(entry_id), _db_path(), resolution=resolution)
+    return {"resolved": bool(ok), "entry_id": str(entry_id)}
+
+
+# ---------------------------------------------------------------------------
+# Registr nástrojů bodu 115 (integrace v service_layer/access)
+# ---------------------------------------------------------------------------
+
+TOOLS_115: Dict[str, Callable] = {
+    "manager_keyword_add": manager_keyword_add,
+    "manager_keyword_update": manager_keyword_update,
+    "manager_keyword_delete": manager_keyword_delete,
+    "manager_niche_add": manager_niche_add,
+    "manager_niche_detail": manager_niche_detail,
+    "manager_niche_link_keyword": manager_niche_link_keyword,
+    "manager_niche_link_research": manager_niche_link_research,
+    "manager_idea_create": manager_idea_create,
+    "manager_idea_score": manager_idea_score,
+    "manager_ai_recommendation_add": manager_ai_recommendation_add,
+    "manager_ai_recommendations_list": manager_ai_recommendations_list,
+    "manager_competitor_import": manager_competitor_import,
+    "manager_competitor_price_history": manager_competitor_price_history,
+    "manager_experiment_create": manager_experiment_create,
+    "manager_experiment_baseline": manager_experiment_baseline,
+    "manager_experiment_close": manager_experiment_close,
+    "manager_campaign_create": manager_campaign_create,
+    "manager_content_plan": manager_content_plan,
+    "manager_content_list": manager_content_list,
+    "manager_content_mark_published": manager_content_mark_published,
+    "manager_content_results": manager_content_results,
+    "manager_channel_report": manager_channel_report,
+    "manager_seasonal_event_add": manager_seasonal_event_add,
+    "manager_cost_add": manager_cost_add,
+    "manager_fee_rate_add": manager_fee_rate_add,
+    "manager_price_simulate": manager_price_simulate,
+    "manager_price_propose": manager_price_propose,
+    "manager_analytics_import_orders": manager_analytics_import_orders,
+    "manager_analytics_import_traffic": manager_analytics_import_traffic,
+    "manager_checklist_create": manager_checklist_create,
+    "manager_checklist_get": manager_checklist_get,
+    "manager_checklist_complete_item": manager_checklist_complete_item,
+    "manager_checklist_access_link": manager_checklist_access_link,
+    "manager_checklist_mark_ready": manager_checklist_mark_ready,
+    "manager_license_evidence_add": manager_license_evidence_add,
+    "manager_license_evidence_add_pollinations":
+        manager_license_evidence_add_pollinations,
+    "manager_license_evidence_verify": manager_license_evidence_verify,
+    "manager_localization_create": manager_localization_create,
+    "manager_localization_human_review": manager_localization_human_review,
+    "manager_listing_versions_list": manager_listing_versions_list,
+    "manager_listing_version_update": manager_listing_version_update,
+    "manager_listing_version_restore": manager_listing_version_restore,
+    "manager_listing_links_list": manager_listing_links_list,
+    "manager_listing_link_mark_verified":
+        manager_listing_link_mark_verified,
+    "manager_listing_link_mark_unverified":
+        manager_listing_link_mark_unverified,
+    "manager_backup_verify": manager_backup_verify,
+    "manager_cloud_backup_verify": manager_cloud_backup_verify,
+    "manager_db_restore": manager_db_restore,
+    "manager_pending_sync_list": manager_pending_sync_list,
+    "manager_pending_sync_resolve": manager_pending_sync_resolve,
+}
+
+RISK_115: Dict[str, str] = {
+    # R — čtení
+    "manager_niche_detail": "R",
+    "manager_ai_recommendations_list": "R",
+    "manager_competitor_price_history": "R",
+    "manager_content_list": "R",
+    "manager_channel_report": "R",
+    "manager_price_simulate": "R",
+    "manager_checklist_get": "R",
+    "manager_license_evidence_verify": "R",
+    "manager_listing_versions_list": "R",
+    "manager_listing_links_list": "R",
+    "manager_backup_verify": "R",
+    "manager_cloud_backup_verify": "R",
+    "manager_pending_sync_list": "R",
+    # W — lokální zápis
+    "manager_keyword_add": "W",
+    "manager_keyword_update": "W",
+    "manager_niche_add": "W",
+    "manager_niche_link_keyword": "W",
+    "manager_niche_link_research": "W",
+    "manager_idea_create": "W",
+    "manager_idea_score": "W",
+    "manager_ai_recommendation_add": "W",
+    "manager_competitor_import": "W",
+    "manager_experiment_create": "W",
+    "manager_experiment_baseline": "W",
+    "manager_experiment_close": "W",
+    "manager_campaign_create": "W",
+    "manager_content_plan": "W",
+    "manager_content_mark_published": "W",
+    "manager_content_results": "W",
+    "manager_seasonal_event_add": "W",
+    "manager_cost_add": "W",
+    "manager_fee_rate_add": "W",
+    "manager_price_propose": "W",
+    "manager_analytics_import_orders": "W",
+    "manager_analytics_import_traffic": "W",
+    "manager_checklist_create": "W",
+    "manager_checklist_complete_item": "W",
+    "manager_checklist_access_link": "W",
+    "manager_checklist_mark_ready": "W",
+    "manager_license_evidence_add": "W",
+    "manager_license_evidence_add_pollinations": "W",
+    "manager_localization_create": "W",
+    "manager_localization_human_review": "W",
+    "manager_listing_version_update": "W",
+    "manager_listing_version_restore": "W",
+    "manager_listing_link_mark_verified": "W",
+    "manager_listing_link_mark_unverified": "W",
+    "manager_pending_sync_resolve": "W",
+    # D — destruktivní (dvoufázově s confirm_tokenem)
+    "manager_keyword_delete": "D",
+    "manager_db_restore": "D",
+}
+
+# D nástroje vyžadující dvoufázové potvrzení (bod 110).
+CONFIRM_115 = frozenset({
+    "manager_keyword_delete",
+    "manager_db_restore",
+})
+
+# Žádný nástroj bodu 115 nevolá síť (importy berou data od volajícího,
+# přístupový odkaz se jen eviduje, nevolá).
+OPEN_WORLD_115 = frozenset()

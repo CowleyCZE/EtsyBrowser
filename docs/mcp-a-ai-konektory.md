@@ -16,11 +16,20 @@ server (MCP-2).
 - **Nástroje** (plný katalog přes nástroj `search` nebo `etsybrowser://tools/catalog`):
   čtení (přehledy, příležitosti, analytika, monitoring, diagnostika, produkty),
   výroba a příprava (import, kalkulace, zálohy, SEO/obrázky jako úlohy),
-  zápisy s branami (draft, aktivace, změna ceny, mazání). Živé Etsy
-  nástroje `start_etsy_draft`, `etsy_activate_listing`
-  a `etsy_delete_draft` mají dvoufázové potvrzení (dry-run s blokery
+  zápisy s branami (draft, aktivace, změna ceny, mazání). Body 113–116
+  přidaly nástroje výroby (výzkum, generování, fronta, prompty/témata),
+  produktů a mockupů (úprava, bulk, delivery URL, editor šablon, render
+  z explicitního zdroje), manager zápisů (CRUD příležitostí/idejí/
+  experimentů/kampaní/obsahu, náklady, analytika, checklisty, licenční
+  evidence, lokalizace, verze a vazby listingů, ověření záloh, obnova
+  DB) a živého Etsy/ostatních (update/deaktivace listingu, taxonomie,
+  nastavení netajných voleb, CSV, migrace, dashboard, Selenium uploader
+  jen draft). Tabulka pokrytí GUI rout je v `docs/mcp-pokryti-gui.md`;
+  výjimky majitele: rozhodování schválení, OAuth, tajné hodnoty,
+  Selector Recorder (interaktivní), schválení lokalizace. Živé Etsy
+  nástroje a destruktivní akce mají dvoufázové potvrzení (dry-run s blokery
   vydá jednorázový `confirm_token`); ostatní zápisy mají volitelný
-  `dry_run` a `idempotency_key`. Katalog všech 52 nástrojů s risk
+  `dry_run` a `idempotency_key`. Katalog všech 160 nástrojů s risk
   třídami R/W/X/D je v `docs/mcp-tool-catalog.json`.
 - **Povinné nástroje pro ChatGPT Deep Research:** `search` (prohledá katalog
   produktů, výzkumy a nástroje) a `fetch_resource` (načte produkt, výzkum,

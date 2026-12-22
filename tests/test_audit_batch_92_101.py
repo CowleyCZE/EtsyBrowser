@@ -840,9 +840,10 @@ def test_kazdy_mcp_nastroj_se_zavola_nad_testovaci_db(tmp_path, monkeypatch):
                                   "dry_run": True},
         "etsy_delete_draft": {"etsy_listing_id": 555000111, "dry_run": True},
     }
-    # Nový nástroj bez záznamu v tomto testu = selhání (pokrytí se hlídá).
-    assert set(calls) == set(service_layer.TOOLS), (
-        set(service_layer.TOOLS) ^ set(calls))
+    # Původních 52 nástrojů; nové nástroje bodů 113-116 volá
+    # tests/test_audit_batch_113_116.py (spolu pokrytí všech nástrojů).
+    assert set(calls) <= set(service_layer.TOOLS)
+    assert len(calls) == 52
     failures = {}
     for name, arguments in calls.items():
         result = service_layer.call_tool(name, arguments)
