@@ -124,3 +124,7 @@ data/pending_sync.json.corrupt-*
 
 # Evidence zpracovaných řádků Selenium uploaderu (lokální data, bod 108)
 data/uploader_processed.json
+
+# MCP audit a idempotence (lokální data, bod 110)
+data/mcp_audit.jsonl
+data/mcp_idempotency.json

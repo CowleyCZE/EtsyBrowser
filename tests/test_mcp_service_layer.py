@@ -105,9 +105,10 @@ def test_citlive_argumenty_se_maskuji_v_auditu(manager_db):
 def test_audit_nepada_kdyz_databaze_neexistuje(tmp_path, monkeypatch):
     monkeypatch.setenv("MANAGER_DB_PATH", str(tmp_path / "chybi" / "manager.db"))
     result = service_layer.call_tool("manager_overview")
-    # Nástroj se provede (queries snese chybějící DB), audit se jen nezaznamená.
+    # Nástroj se provede; strukturovaný audit (bod 110) se zapíše
+    # do JSONL i bez databáze řídicí vrstvy.
     assert result.ok, result.error
-    assert result.audited is False
+    assert result.audited is True
 
 
 def test_kontrola_seznamu_nastroju():
@@ -433,17 +434,27 @@ def test_aktivace_draftu_bez_schvaleni_odmitne(manager_db):
 
     _seed_listing(manager_db, 1234567890)
 
-    result = service_layer.call_tool("etsy_activate_listing",
-                                     {"etsy_listing_id": 1234567890,
-                                      "dry_run": False})
+    preview = service_layer.call_tool("etsy_activate_listing",
+                                      {"etsy_listing_id": 1234567890,
+                                       "dry_run": True})
+    assert preview.ok, preview.error
+    result = service_layer.call_tool(
+        "etsy_activate_listing",
+        {"etsy_listing_id": 1234567890, "dry_run": False,
+         "confirm_token": preview.data["confirm_token"]})
     assert result.ok is False
     assert "brána" in result.error or "schválen" in result.error.lower()
 
 
 def test_aktivace_neevidovaneho_listingu_odmitne(manager_db):
-    result = service_layer.call_tool("etsy_activate_listing",
-                                     {"etsy_listing_id": 9999999999,
-                                      "dry_run": False})
+    preview = service_layer.call_tool("etsy_activate_listing",
+                                      {"etsy_listing_id": 9999999999,
+                                       "dry_run": True})
+    assert preview.ok, preview.error
+    result = service_layer.call_tool(
+        "etsy_activate_listing",
+        {"etsy_listing_id": 9999999999, "dry_run": False,
+         "confirm_token": preview.data["confirm_token"]})
     assert result.ok is False
     assert "evidovan" in result.error.lower()
 
@@ -453,9 +464,14 @@ def test_mazani_draftu_bez_schvaleni_odmitne(manager_db):
 
     _seed_listing(manager_db, 1234567890)
 
-    result = service_layer.call_tool("etsy_delete_draft",
-                                     {"etsy_listing_id": 1234567890,
-                                      "dry_run": False})
+    preview = service_layer.call_tool("etsy_delete_draft",
+                                      {"etsy_listing_id": 1234567890,
+                                       "dry_run": True})
+    assert preview.ok, preview.error
+    result = service_layer.call_tool(
+        "etsy_delete_draft",
+        {"etsy_listing_id": 1234567890, "dry_run": False,
+         "confirm_token": preview.data["confirm_token"]})
     assert result.ok is False
     assert "mazání" in result.error.lower() or "schválen" in result.error.lower()
 

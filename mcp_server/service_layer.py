@@ -22,6 +22,8 @@ from src.logger import setup_logger
 
 logger = setup_logger("mcp_server")
 
+_PROCESS_START = time.monotonic()
+
 SENSITIVE_ARG_MARKS = ("token", "secret", "password", "key", "credential")
 _ARGS_SUMMARY_LIMIT = 500
 
@@ -31,7 +33,13 @@ class MCPSettings(BaseModel):
 
     host: str = "127.0.0.1"
     port: int = 8765
+    # Legacy MCP_API_TOKEN se migruje jako write klíč (bod 110).
     api_token: str = ""
+    read_key: str = ""
+    write_key: str = ""
+    admin_key: str = ""
+    allowed_hosts: str = ""
+    allow_unauthenticated_local: bool = False
     require_approval_for_publish: bool = True
 
 
@@ -51,12 +59,30 @@ def load_settings() -> MCPSettings:
         logger.warning("MCP server: neplatné MCP_SERVER_PORT=%r, používám 8765", port_raw)
         port = 8765
     require = os.environ.get("MCP_REQUIRE_APPROVAL_FOR_PUBLISH", "true").strip().lower()
-    return MCPSettings(
+    allow_local = os.environ.get(
+        "MCP_ALLOW_UNAUTHENTICATED_LOCAL", "").strip().lower()
+    settings = MCPSettings(
         host=os.environ.get("MCP_SERVER_HOST", "127.0.0.1").strip() or "127.0.0.1",
         port=port,
         api_token=os.environ.get("MCP_API_TOKEN", "").strip(),
+        read_key=os.environ.get("MCP_READ_KEY", "").strip(),
+        write_key=os.environ.get("MCP_WRITE_KEY", "").strip(),
+        admin_key=os.environ.get("MCP_ADMIN_KEY", "").strip(),
+        allowed_hosts=os.environ.get("MCP_ALLOWED_HOSTS", "").strip(),
+        allow_unauthenticated_local=allow_local in ("1", "true", "yes"),
         require_approval_for_publish=require not in ("0", "false", "no"),
     )
+    if settings.api_token and not (settings.read_key or settings.write_key
+                                   or settings.admin_key):
+        logger.warning(
+            "MCP_API_TOKEN je legacy klíč a funguje jako write scope "
+            "(R+W+X, nikdy D); přejdi na MCP_READ_KEY/WRITE_KEY/"
+            "ADMIN_KEY přes deploy/muse-setup.sh a legacy token smaž.")
+    if not settings.require_approval_for_publish:
+        logger.warning(
+            "MCP_REQUIRE_APPROVAL_FOR_PUBLISH=false už brány publikace/"
+            "mazání nevypíná (bod 110); proměnnou můžeš z .env smazat.")
+    return settings
 
 
 class MCPToolResult(BaseModel):
@@ -191,17 +217,84 @@ def _audit_call(tool: str, summary: str, ok: bool, error: str) -> bool:
 
 
 def mcp_tool(name: str) -> Callable:
-    """Dekorátor: audituje volání, chytá výjimky a vrací MCPToolResult."""
+    """Dekorátor: scope, confirm/idempotence, audit, obálka výsledku.
+
+    Pořadí pojistek (bod 110): scope volajícího → idempotentní
+    replay → confirm_token u D/živých Etsy akcí → fail-closed audit
+    „started“ u W/X/D → provedení → audit výsledku. Dry-run
+    confirm nástrojů vydá confirm_token do výsledku.
+    """
 
     def decorator(fn: Callable) -> Callable:
         signature = inspect.signature(fn)
 
         @functools.wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> MCPToolResult:
+            from mcp_server import access
+
             start = time.monotonic()
             bound = signature.bind(*args, **kwargs)
             bound.apply_defaults()
+            arguments = dict(bound.arguments)
             summary = _args_summary(bound)
+            scope = access.current_scope.get()
+            risk = access.TOOL_RISK.get(name, "W")
+            dry_run = bool(arguments.get("dry_run", False))
+            idem_key = str(arguments.get("idempotency_key") or "")
+
+            def finish(ok: bool, data: Any, error: str,
+                       audited: bool) -> MCPToolResult:
+                return MCPToolResult(
+                    ok=ok, tool=name, data=data, error=error,
+                    audited=audited,
+                    duration_ms=int((time.monotonic() - start) * 1000))
+
+            def refuse(error: str) -> MCPToolResult:
+                audited = access.audit_record(
+                    tool=name, scope=scope, phase="refused",
+                    arguments=arguments, ok=False, error=error,
+                    idempotency_key=idem_key)
+                _audit_call(name, summary, False, error)
+                return finish(False, None, error, audited)
+
+            if not access.scope_allows(scope, name):
+                return refuse(
+                    f"Scope {scope} nemá oprávnění pro nástroj {name} "
+                    f"(risk třída {risk}); destruktivní nástroje "
+                    "vyžadují admin klíč.")
+            if idem_key and not dry_run:
+                try:
+                    replay = access.idempotency_lookup(
+                        idem_key, name, arguments)
+                except ValueError as exc:
+                    return refuse(str(exc))
+                if replay is not None:
+                    data = dict(replay) if isinstance(replay, dict) \
+                        else replay
+                    if isinstance(data, dict):
+                        data["idempotent_replay"] = True
+                    audited = access.audit_record(
+                        tool=name, scope=scope, phase="replay",
+                        arguments=arguments, ok=True,
+                        idempotency_key=idem_key)
+                    return finish(True, data, "", audited)
+            if name in access.CONFIRM_TOOLS and not dry_run:
+                problem = access.consume_confirm_token(
+                    str(arguments.get("confirm_token") or ""), name,
+                    arguments, scope)
+                if problem:
+                    return refuse(problem)
+            if risk in ("W", "X", "D") and not dry_run:
+                # Audit fail-closed: bez záznamu se akce neprovede.
+                if not access.audit_record(
+                        tool=name, scope=scope, phase="started",
+                        arguments=arguments,
+                        idempotency_key=idem_key):
+                    return finish(
+                        False, None,
+                        "Audit MCP volání nelze zapsat; akce se "
+                        "neprovádí (fail-closed, bod 110). Zkontroluj "
+                        "zápis do data/mcp_audit.jsonl.", False)
             ok, data, error = True, None, ""
             try:
                 _refresh_paths()
@@ -210,15 +303,20 @@ def mcp_tool(name: str) -> Callable:
                 ok = False
                 error = f"{type(exc).__name__}: {exc}"
                 logger.exception("MCP nástroj %s selhal", name)
-            audited = _audit_call(name, summary, ok, error)
-            return MCPToolResult(
-                ok=ok,
-                tool=name,
-                data=data,
-                error=error,
-                audited=audited,
-                duration_ms=int((time.monotonic() - start) * 1000),
-            )
+            if ok and dry_run and name in access.CONFIRM_TOOLS \
+                    and isinstance(data, dict):
+                data = {**data, **access.issue_confirm_token(
+                    name, arguments, scope)}
+            duration = int((time.monotonic() - start) * 1000)
+            audited = access.audit_record(
+                tool=name, scope=scope,
+                phase="dry_run" if dry_run else "completed",
+                arguments=arguments, ok=ok, error=error,
+                duration_ms=duration, idempotency_key=idem_key)
+            _audit_call(name, summary, ok, error)
+            if ok and idem_key and not dry_run and isinstance(data, dict):
+                access.idempotency_store(idem_key, name, arguments, data)
+            return finish(ok, data, error, audited)
 
         return wrapper
 
@@ -282,9 +380,18 @@ def manager_monitoring() -> dict:
 
 
 @mcp_tool("manager_backup_database")
-def manager_backup_database() -> dict:
-    """Vytvoří lokální zálohu databáze řídicí vrstvy a vrátí její cestu."""
+def manager_backup_database(dry_run: bool = False,
+                            idempotency_key: str = "") -> dict:
+    """Vytvoří lokální zálohu databáze řídicí vrstvy a vrátí její cestu.
+
+    dry_run=True jen ověří existenci databáze, zálohu nevytvoří.
+    """
     from manager import backup
+
+    if dry_run:
+        path = _db_path()
+        return {"dry_run": True, "action": "backup_database",
+                "db_exists": path.is_file(), "db_path": str(path)}
 
     target = backup.backup_database()
     return {"backup_path": str(target)}
@@ -529,8 +636,12 @@ def search(query: str, limit: int = 10) -> List[dict]:
     except Exception:  # noqa: BLE001
         logger.exception("MCP search: výzkumy nelze přečíst")
 
-    # Dostupné nástroje (podle jména a popisu)
+    # Dostupné nástroje (podle jména a popisu, jen v rozsahu scope)
+    from mcp_server import access
+    scope = access.current_scope.get()
     for name, fn in TOOLS.items():
+        if not access.scope_allows(scope, name):
+            continue
         if matches(name) or matches((fn.__doc__ or "").splitlines()[0]
                                     if fn.__doc__ else ""):
             results.append({
@@ -572,11 +683,15 @@ def fetch_resource(uri: str) -> dict:
         text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
         return {"uri": clean, "type": "rules", "content": text}
     if clean == "etsybrowser://tools/catalog":
+        from mcp_server import access
+        scope = access.current_scope.get()
         return {"uri": clean, "type": "tools",
                 "content": [{"name": name,
+                             "risk": access.TOOL_RISK.get(name),
                              "description": (fn.__doc__ or "").strip().splitlines()[0]
                              if fn.__doc__ else ""}
-                            for name, fn in TOOLS.items()]}
+                            for name, fn in TOOLS.items()
+                            if access.scope_allows(scope, name)]}
     raise ValueError(f"Neznámé URI zdroje: {uri}")
 
 
@@ -644,7 +759,8 @@ def _import_conn():
 
 
 @mcp_tool("manager_import_products")
-def manager_import_products(warehouse_root: str = "") -> dict:
+def manager_import_products(warehouse_root: str = "", dry_run: bool = False,
+                            idempotency_key: str = "") -> dict:
     """Import produktových složek do databáze (idempotentní, jako GUI).
 
     Bez warehouse_root použije sklad z nastavení GUI; zadaná cesta
@@ -656,6 +772,9 @@ def manager_import_products(warehouse_root: str = "") -> dict:
 
     root = _validate_allowed_path(warehouse_root, core.WAREHOUSE_DIR,
                                   "Sklad pro import")
+    if dry_run:
+        return {"dry_run": True, "action": "manager_import_products", "root": str(root),
+                "root_exists": root.is_dir()}
     conn = _import_conn()
     try:
         return importer.import_products(conn, root)
@@ -664,13 +783,17 @@ def manager_import_products(warehouse_root: str = "") -> dict:
 
 
 @mcp_tool("manager_import_product_files")
-def manager_import_product_files(warehouse_root: str = "") -> dict:
+def manager_import_product_files(warehouse_root: str = "", dry_run: bool = False,
+                                 idempotency_key: str = "") -> dict:
     """Import souborů produktů do Product_Files (idempotentní, jako GUI)."""
     from gui import core
     from manager import importer
 
     root = _validate_allowed_path(warehouse_root, core.WAREHOUSE_DIR,
                                   "Sklad pro import souborů")
+    if dry_run:
+        return {"dry_run": True, "action": "manager_import_product_files", "root": str(root),
+                "root_exists": root.is_dir()}
     conn = _import_conn()
     try:
         return importer.import_product_files(conn, root)
@@ -679,13 +802,17 @@ def manager_import_product_files(warehouse_root: str = "") -> dict:
 
 
 @mcp_tool("manager_import_research_runs")
-def manager_import_research_runs(directory: str = "") -> dict:
+def manager_import_research_runs(directory: str = "", dry_run: bool = False,
+                                 idempotency_key: str = "") -> dict:
     """Import uložených výzkumů do Research_Runs (idempotentní, jako GUI)."""
     from gui import tasks
     from manager import importer
 
     root = _validate_allowed_path(directory, tasks.RESEARCH_DIR,
                                   "Složka výzkumů pro import")
+    if dry_run:
+        return {"dry_run": True, "action": "manager_import_research_runs", "root": str(root),
+                "root_exists": root.is_dir()}
     conn = _import_conn()
     try:
         return importer.import_research_runs(conn, root)
@@ -712,12 +839,20 @@ def manager_price_calculate(price: float, country: str = "CZ",
 
 
 @mcp_tool("manager_cloud_backup")
-def manager_cloud_backup(export_dir: str = "data/cloud-export") -> dict:
-    """Vytvoří ověřitelný ZIP balíček zálohy (DB + sklad) do exportní složky."""
+def manager_cloud_backup(export_dir: str = "data/cloud-export",
+                         dry_run: bool = False,
+                         idempotency_key: str = "") -> dict:
+    """Vytvoří ověřitelný ZIP balíček zálohy (DB + sklad) do exportní složky.
+
+    dry_run=True jen ověří exportní cestu, balíček nevytvoří.
+    """
     from manager import cloud_backup
 
     target = _validate_allowed_path(export_dir, "data/cloud-export",
                                     "Exportní složka zálohy")
+    if dry_run:
+        return {"dry_run": True, "action": "cloud_backup",
+                "export_dir": str(target)}
     bundle = cloud_backup.create_export_bundle(export_dir=target)
     return {"bundle_path": str(bundle)}
 
@@ -735,9 +870,22 @@ def mockup_render_preview(template: str, full: bool = False) -> dict:
 
 
 @mcp_tool("mockup_save_to_product")
-def mockup_save_to_product(kind: str, folder: str, template: str) -> dict:
-    """Uloží vykreslený mockup do 02_Marketing_Assets produktu (lokální zápis)."""
+def mockup_save_to_product(kind: str, folder: str, template: str,
+                           dry_run: bool = False,
+                           idempotency_key: str = "") -> dict:
+    """Uloží vykreslený mockup do 02_Marketing_Assets produktu (lokální zápis).
+
+    dry_run=True jen ověří produkt a šablonu, nic neukládá.
+    """
     from gui import mockups
+
+    if dry_run:
+        from gui import products as gui_products
+        product = gui_products.get_product(kind, folder)
+        templates = {item.get("name") for item in mockups.list_templates()}
+        return {"dry_run": True, "action": "mockup_save_to_product",
+                "sku": product.get("sku"), "template": template,
+                "template_exists": template in templates}
 
     path = mockups.save_to_product(kind, folder, template)
     return {"saved_path": str(path)}
@@ -755,12 +903,19 @@ def _seo_prompt(theme: str, visual_style: str) -> str:
 
 
 @mcp_tool("start_seo_generation")
-def start_seo_generation(theme: str, visual_style: str = "") -> dict:
+def start_seo_generation(theme: str, visual_style: str = "",
+                         dry_run: bool = False,
+                         idempotency_key: str = "") -> dict:
     """Spustí generování SEO textů (Groq) jako úlohu; vrací job_id.
 
     Výsledek úlohy je {"title", "description", "tags"}; nic se nezapisuje
     do skladu ani na Etsy (publikace až přes schvalovací brány, MCP-5).
     """
+    if dry_run:
+        return {"dry_run": True, "action": "seo_generation",
+                "theme": theme, "provider": "groq",
+                "groq_key_configured": bool(
+                    os.environ.get("GROQ_API_KEY", "").strip())}
     from src import jobs
 
     def run() -> dict:
@@ -781,7 +936,9 @@ def start_seo_generation(theme: str, visual_style: str = "") -> dict:
 
 @mcp_tool("start_image_generation")
 def start_image_generation(prompt: str, width: int = 0, height: int = 0,
-                           model: str = "", seed: int = 0) -> dict:
+                           model: str = "", seed: int = 0,
+                           dry_run: bool = False,
+                           idempotency_key: str = "") -> dict:
     """Spustí generování obrázku (Pollinations) jako úlohu; vrací job_id.
 
     Model je kanonické ID (prázdné = POLLINATIONS_MODEL / výchozí
@@ -789,6 +946,12 @@ def start_image_generation(prompt: str, width: int = 0, height: int = 0,
     {"image_path", "evidence_path", "metadata"}; obrázek jde do vstupní
     fronty _To_Edit a vedle něj doklad původu .pollinations.json.
     """
+    if dry_run:
+        return {"dry_run": True, "action": "image_generation",
+                "provider": "pollinations", "width": width,
+                "height": height, "model": model or "(výchozí)",
+                "pollinations_key_configured": bool(
+                    os.environ.get("POLLINATIONS_API_KEY", "").strip())}
     from src import jobs
 
     def run() -> str:
@@ -864,9 +1027,19 @@ def jobs_get(job_id: str) -> dict:
 
 
 @mcp_tool("jobs_cancel")
-def jobs_cancel(job_id: str) -> dict:
-    """Zruší úlohu ve sdílené frontě (i spuštěnou z GUI) přes DB příznak."""
+def jobs_cancel(job_id: str, dry_run: bool = False,
+                idempotency_key: str = "") -> dict:
+    """Zruší úlohu ve sdílené frontě (i spuštěnou z GUI) přes DB příznak.
+
+    dry_run=True jen vrátí stav úlohy, neruší ji.
+    """
     from src.jobs import get_manager
+
+    if dry_run:
+        job = get_manager().get(job_id)
+        return {"dry_run": True, "job_id": job_id,
+                "status": job.status if job is not None else None,
+                "exists": job is not None}
 
     cancelled = get_manager().cancel(job_id)
     job = get_manager().get(job_id)
@@ -911,7 +1084,9 @@ def _internal_listing_id(conn, etsy_listing_id: int) -> Optional[int]:
 
 @mcp_tool("manager_request_approval")
 def manager_request_approval(approval_type: str, entity_type: str, entity_id: int,
-                             note: Optional[str] = None) -> dict:
+                             note: Optional[str] = None,
+                             dry_run: bool = False,
+                             idempotency_key: str = "") -> dict:
     """Založí žádost o schválení majitele (výroba/publikace/cena/mazání).
 
     Rozhodnutí smí jen majitel (GUI /manager → Schválení); toto jen
@@ -919,6 +1094,10 @@ def manager_request_approval(approval_type: str, entity_type: str, entity_id: in
     """
     from manager import audit, db
 
+    if dry_run:
+        return {"dry_run": True, "action": "request_approval",
+                "approval_type": approval_type,
+                "entity_type": entity_type, "entity_id": int(entity_id)}
     conn = _connect_existing_db()
     try:
         approval_id = audit.request_approval(
@@ -930,9 +1109,29 @@ def manager_request_approval(approval_type: str, entity_type: str, entity_id: in
 
 
 @mcp_tool("manager_transition_idea_to_production")
-def manager_transition_idea_to_production(idea_id: int, actor: str = "mcp_server") -> dict:
-    """Převede příležitost do výroby; bez schválené brány výroby odmítne."""
-    from manager import db, opportunities
+def manager_transition_idea_to_production(idea_id: int, actor: str = "mcp_server",
+                                          dry_run: bool = False,
+                                          idempotency_key: str = "") -> dict:
+    """Převede příležitost do výroby; bez schválené brány výroby odmítne.
+
+    dry_run=True jen ověří existenci příležitosti a bránu výroby.
+    """
+    from manager import audit, db, opportunities
+
+    if dry_run:
+        conn = _connect_readonly_db()
+        try:
+            row = conn.execute("SELECT id FROM product_ideas WHERE id = ?",
+                               (int(idea_id),)).fetchone()
+            approved = audit.has_approval(
+                conn, approval_type="production",
+                entity_type="product_ideas", entity_id=int(idea_id))
+        finally:
+            conn.close()
+        return {"dry_run": True, "idea_id": int(idea_id),
+                "exists": row is not None,
+                "production_approval": approved,
+                "ready": row is not None and approved}
 
     conn = _connect_existing_db()
     try:
@@ -943,7 +1142,9 @@ def manager_transition_idea_to_production(idea_id: int, actor: str = "mcp_server
 
 
 @mcp_tool("manager_apply_price_change")
-def manager_apply_price_change(listing_id: int, approval_id: int) -> dict:
+def manager_apply_price_change(listing_id: int, approval_id: int,
+                               dry_run: bool = False,
+                               idempotency_key: str = "") -> dict:
     """Provede schválenou změnu ceny v lokální evidenci (brána ceny, bod 41).
 
     Bez schválené brány majitele pro přesně tuto cenu odmítne a nic
@@ -951,6 +1152,19 @@ def manager_apply_price_change(listing_id: int, approval_id: int) -> dict:
     """
     from manager import db, pricing
 
+    if dry_run:
+        conn = _connect_readonly_db()
+        try:
+            row = conn.execute(
+                "SELECT id, approval_type, decision FROM approvals "
+                "WHERE id = ?", (int(approval_id),)).fetchone()
+        finally:
+            conn.close()
+        return {"dry_run": True, "listing_id": int(listing_id),
+                "approval_id": int(approval_id),
+                "approval_exists": row is not None,
+                "approval_type": row[1] if row else None,
+                "decision": row[2] if row else None}
     conn = _connect_existing_db()
     try:
         result = pricing.apply_price_change(conn, listing_id=int(listing_id),
@@ -1027,7 +1241,9 @@ def _draft_blockers(kind: str, folder: str, product: dict) -> list:
 
 
 @mcp_tool("start_etsy_draft")
-def start_etsy_draft(kind: str, folder: str, dry_run: bool = True) -> dict:
+def start_etsy_draft(kind: str, folder: str, dry_run: bool = True,
+                     confirm_token: str = "",
+                     idempotency_key: str = "") -> dict:
     """Nahraje produkt na Etsy jako draft (API, bez zveřejnění); vrací job_id.
 
     dry_run=True (výchozí) je plná předkontrola (bod 103): existující
@@ -1068,8 +1284,16 @@ def _draft_job(product_dir: str) -> str:
 
 
 @mcp_tool("start_etsy_sync")
-def start_etsy_sync() -> dict:
-    """Stáhne listingy z Etsy a aktualizuje lokální evidenci; vrací job_id."""
+def start_etsy_sync(dry_run: bool = False,
+                    idempotency_key: str = "") -> dict:
+    """Stáhne listingy z Etsy a aktualizuje lokální evidenci; vrací job_id.
+
+    dry_run=True jen ověří přítomnost Etsy tokenu, úlohu nespustí.
+    """
+    if dry_run:
+        from gui import core
+        return {"dry_run": True, "action": "etsy_sync",
+                "token": core.token_status()}
     from src import jobs
 
     from gui import tasks
@@ -1157,7 +1381,9 @@ def _activation_context(etsy_listing_id: int) -> dict:
 
 
 @mcp_tool("etsy_activate_listing")
-def etsy_activate_listing(etsy_listing_id: int, dry_run: bool = True) -> dict:
+def etsy_activate_listing(etsy_listing_id: int, dry_run: bool = True,
+                          confirm_token: str = "",
+                          idempotency_key: str = "") -> dict:
     """Zveřejní draft (state=active) stejnou cestou jako GUI (bod 103).
 
     Předkontrola i živé provedení kontrolují nahrané digitální
@@ -1208,7 +1434,9 @@ def audit_has_publication(conn, internal_listing_id: int) -> bool:
 
 
 @mcp_tool("etsy_delete_draft")
-def etsy_delete_draft(etsy_listing_id: int, dry_run: bool = True) -> dict:
+def etsy_delete_draft(etsy_listing_id: int, dry_run: bool = True,
+                      confirm_token: str = "",
+                      idempotency_key: str = "") -> dict:
     """Smaže draft z Etsy; jen se schválenou bránou mazání majitele.
 
     dry_run=True (výchozí) vrátí stav bran bez volání Etsy. Mazání
@@ -1222,14 +1450,14 @@ def etsy_delete_draft(etsy_listing_id: int, dry_run: bool = True) -> dict:
         internal = _internal_listing_id(conn, etsy_listing_id)
         preview = {"action": "delete_draft", "etsy_listing_id": etsy_listing_id,
                    "evidenced": internal is not None}
-        settings = _require_settings()
         approval_ok = internal is not None and audit.has_approval(
             conn, approval_type="deletion", entity_type="listings",
             entity_id=internal)
         preview["deletion_approval"] = approval_ok
         if dry_run:
             return preview
-        if settings.require_approval_for_publish and not approval_ok:
+        # Brána mazání nejde vypnout env proměnnou (bod 110).
+        if not approval_ok:
             raise PermissionError(
                 "Mazání draftu bez schválené brány mazání majitele je zakázané.")
     finally:
@@ -1279,7 +1507,138 @@ def etsy_shop_listings(state: str = "active", limit: int = 50, offset: int = 0) 
     return {"state": state, "count": len(listings), "listings": listings}
 
 
+
+# ---------------------------------------------------------------------------
+# Health a audit (body 110/111)
+# ---------------------------------------------------------------------------
+
+@mcp_tool("etsybrowser_health")
+def etsybrowser_health() -> dict:
+    """Stav serveru a projektu bez tajemství (bod 111).
+
+    Commit, uptime, DB schéma/integrita, GUI dostupnost, Etsy token
+    ano/ne, volné místo na disku, úlohy, scope volajícího a stav
+    bran. Žádné hodnoty klíčů ani tokenů.
+    """
+    import shutil
+    import socket
+    import sqlite3
+    from pathlib import Path
+
+    from gui import core
+    from mcp_server import access
+
+    settings = load_settings()
+    root = Path(core.PROJECT_ROOT)
+    commit = ""
+    try:
+        head = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"):
+            ref = root / ".git" / head[4:].strip()
+            commit = ref.read_text(encoding="utf-8").strip()[:12] \
+                if ref.is_file() else ""
+        else:
+            commit = head[:12]
+    except OSError:
+        commit = ""
+    db_info: dict = {"exists": False, "schema_version": None,
+                     "integrity": None}
+    db_path = Path(_db_path())
+    if db_path.is_file() and db_path.stat().st_size > 0:
+        db_info["exists"] = True
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                row = conn.execute(
+                    "SELECT COALESCE(MAX(version), 0) "
+                    "FROM schema_migrations").fetchone()
+                db_info["schema_version"] = row[0] if row else None
+                check = conn.execute(
+                    "PRAGMA quick_check").fetchone()
+                db_info["integrity"] = check[0] if check else None
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            db_info["integrity"] = f"chyba: {exc}"
+    gui_port_raw = os.environ.get("GUI_PORT", "").strip()
+    gui_port = int(gui_port_raw) if gui_port_raw.isdigit() else 8080
+    gui_reachable = False
+    try:
+        with socket.create_connection(("127.0.0.1", gui_port),
+                                      timeout=0.3):
+            gui_reachable = True
+    except OSError:
+        gui_reachable = False
+    try:
+        usage = shutil.disk_usage(root)
+        disk = {"free_bytes": usage.free, "total_bytes": usage.total}
+    except OSError:
+        disk = {"free_bytes": None, "total_bytes": None}
+    jobs_info: dict = {"running": 0, "queued": 0, "stuck": 0}
+    try:
+        from src.jobs import get_manager
+        for job in get_manager().list(limit=100):
+            status = job.get("status")
+            if status in jobs_info:
+                jobs_info[status] += 1
+    except Exception:  # noqa: BLE001 - health nesmí spadnout na úlohách
+        logger.exception("health: úlohy nelze přečíst")
+    pending = None
+    if db_info["exists"]:
+        try:
+            conn = _connect_readonly_db()
+            try:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM approvals "
+                    "WHERE decision = 'pending'").fetchone()
+                pending = row[0] if row else None
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001
+            pending = None
+    token = core.token_status()
+    return {
+        "ok": True,
+        "service": "etsybrowser-mcp",
+        "commit": commit or None,
+        "uptime_seconds": int(time.monotonic() - _PROCESS_START),
+        "scope": access.current_scope.get() or "local",
+        "tools_visible": len(access.tools_for_scope(
+            access.current_scope.get())),
+        "db": db_info,
+        "gui": {"port": gui_port, "reachable": gui_reachable},
+        "etsy_token_configured": token.get("state") != "missing",
+        "disk": disk,
+        "jobs": jobs_info,
+        "gates": {
+            "approval_gates_enforced": True,
+            "env_bypass_possible": False,
+            "pending_approvals": pending,
+        },
+        "keys_configured": {
+            "read": bool(settings.read_key),
+            "write": bool(settings.write_key),
+            "admin": bool(settings.admin_key),
+            "legacy_token": bool(settings.api_token),
+        },
+    }
+
+
+@mcp_tool("etsybrowser_audit_list")
+def etsybrowser_audit_list(cursor: int = 0, limit: int = 50) -> dict:
+    """Strukturovaný audit MCP volání od kurzoru (bod 110).
+
+    Záznamy: čas, nástroj, risk třída, scope, fáze, maskované
+    argumenty, výsledek a doba. Kurzor = číslo řádku JSONL auditu.
+    """
+    from mcp_server import access
+
+    return access.read_audit(cursor=cursor, limit=limit)
+
+
 TOOLS: Dict[str, Callable] = {
+    "etsybrowser_health": etsybrowser_health,
+    "etsybrowser_audit_list": etsybrowser_audit_list,
     "manager_overview": manager_overview,
     "manager_opportunity_queue": manager_opportunity_queue,
     "manager_pending_approvals": manager_pending_approvals,

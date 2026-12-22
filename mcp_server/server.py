@@ -1,76 +1,145 @@
-"""Hybridní MCP + OpenAPI server na portu 8765 (MCP-2).
+"""Hybridní MCP + OpenAPI server na portu 8765 (MCP-2, bod 110/111).
 
 Vystavuje servisní vrstvu (`mcp_server/service_layer.py`) dvěma cestami:
-- MCP Streamable HTTP na `/mcp` (stateless, pro AI klienty — ChatGPT, Le Chat…),
+- MCP Streamable HTTP na `/mcp` (stateless, pro AI klienty),
 - paralelní REST endpointy `/api/v1/<nástroj>` s `/openapi.json`.
 
-Společná `/health` bez autentizace pro watchdog. Zápis i volání nástrojů
-jsou chráněny Bearer tokenem z `MCP_API_TOKEN` (prázdný token = jen lokální
-použití; server ho v tom případě zapíše do logu). Spuštění HTTP:
-`python -m mcp_server.server`; stdio pro lokální CLI klienty: `python -m mcp_server`.
+Bezpečnost (bod 110): scopes R/W/X/D podle klíčů MCP_READ_KEY /
+MCP_WRITE_KEY / MCP_ADMIN_KEY (legacy MCP_API_TOKEN = write),
+fail-closed autentizace (bez klíče 503; neautentizovaný režim jen
+výslovně MCP_ALLOW_UNAUTHENTICATED_LOCAL=1 + loopback), Host/Origin
+allowlist (loopback + MCP_ALLOWED_HOSTS, např. MagicDNS host),
+rate limit a limit těla, /docs a /openapi.json jen pro admin klíč.
+Přes Tailscale Serve se vystavuje jen cesta /mcp (bod 111).
+`/health` je minimální a bez autentizace pro watchdog.
+Spuštění HTTP: `python -m mcp_server.server`; stdio pro lokální
+CLI klienty: `python -m mcp_server`.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict
+import time
+from collections import defaultdict, deque
+from typing import Any, Dict, Optional
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from mcp_server import service_layer
+from mcp_server import access, service_layer
 from mcp_server.service_layer import MCPSettings, load_settings
 
-# Nástroje, které něco zapisují (lokální soubory, zálohy, fronta úloh
-# nebo živé Etsy) — nejsou read-only.
-WRITE_TOOLS = frozenset({
-    "manager_backup_database",
-    "manager_cloud_backup",
-    "manager_import_products",
-    "manager_import_product_files",
-    "manager_import_research_runs",
-    "mockup_save_to_product",
-    "start_seo_generation",
-    "start_image_generation",
-    "manager_request_approval",
-    "manager_transition_idea_to_production",
-    "manager_apply_price_change",
-    "start_etsy_draft",
-    "start_etsy_sync",
-    "jobs_cancel",
-    "etsy_activate_listing",
-    "etsy_delete_draft",
-})
+# Kompatibilita: zápisové nástroje a nástroje sahající na síť.
+WRITE_TOOLS = frozenset(
+    name for name, risk in access.TOOL_RISK.items() if risk != "R")
+OPEN_WORLD_TOOLS = access.OPEN_WORLD_TOOLS
 
-# Čtecí nástroje, které na výslovné vyžádání sahají na síť (bod 104):
-# gui_diagnostics je výchozí offline a ani se sítí nic nezapisuje ani
-# negeneruje, proto zůstává readOnlyHint=True, ale openWorldHint=True.
-OPEN_WORLD_TOOLS = frozenset({
-    "gui_diagnostics",
-})
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+MAX_BODY_BYTES = 1_048_576
+RATE_LIMIT_PER_MINUTE = 120
+
+_rate_buckets: Dict[str, deque] = defaultdict(deque)
+
+
+def _hostname(raw: str) -> str:
+    """Hostname z hlavičky Host/Origin bez portu, malými písmeny."""
+    value = (raw or "").strip().lower()
+    if "://" in value:
+        value = urlparse(value).hostname or ""
+        return value
+    if value.startswith("["):
+        return value[1:].split("]")[0]
+    return value.split(":")[0]
+
+
+def _allowed_hosts(settings: MCPSettings) -> frozenset:
+    extra = {_hostname(part) for part in
+             settings.allowed_hosts.replace(";", ",").split(",")
+             if part.strip()}
+    return LOOPBACK_HOSTS | extra
+
+
+def _is_loopback_client(request: Request) -> bool:
+    host = request.client.host if request.client else ""
+    return host in LOOPBACK_HOSTS or host == "testclient"
+
+
+def _rate_limited(key: str) -> bool:
+    now = time.monotonic()
+    bucket = _rate_buckets[key]
+    while bucket and bucket[0] < now - 60:
+        bucket.popleft()
+    if len(bucket) >= RATE_LIMIT_PER_MINUTE:
+        return True
+    bucket.append(now)
+    return False
 
 
 def build_mcp(settings: MCPSettings | None = None):
-    """Postaví FastMCP instanci s nástroji a resources (MCP-2 a MCP-3)."""
+    """Postaví FastMCP instanci s nástroji, resources a scope filtrem."""
     from fastmcp import FastMCP
+    from fastmcp.exceptions import ToolError
+    from fastmcp.server.middleware import Middleware
 
+    settings = settings or load_settings()
     mcp = FastMCP(
         name="EtsyBrowser",
         instructions=(
             "EtsyBrowser — řídicí vrstva pro výrobu a prodej digitálních produktů "
-            "na Etsy. Čtecí nástroje jsou jen pro čtení; publikace, změny cen a "
-            "mazání vyžadují schválení majitele (schvalovací brány manager/). "
-            "Nástroje `search` a `fetch_resource` slouží k průzkumu dostupných dat."
+            "na Etsy. Nástroje mají risk třídy R (čtení), W (lokální zápis), "
+            "X (externí/živé Etsy) a D (destruktivní, jen admin klíč). "
+            "Publikace, změny cen a mazání vyžadují schválení majitele "
+            "(schvalovací brány manager/, rozhoduje jen majitel v GUI); "
+            "živé Etsy akce a mazání navíc dvoufázové potvrzení: nejdřív "
+            "dry_run=True, pak stejné argumenty s confirm_token z dry-runu. "
+            "Na začátku sezení zavolej etsybrowser_health."
         ),
     )
     for name, fn in service_layer.TOOLS.items():
-        mcp.tool(
-            fn,
-            name=name,
-            annotations={"readOnlyHint": name not in WRITE_TOOLS,
-                         "openWorldHint": name in OPEN_WORLD_TOOLS},
-        )
+        mcp.tool(fn, name=name, annotations=access.annotations_for(name))
 
+    def _scope_from_headers() -> Optional[str]:
+        """Scope z Authorization hlavičky aktuálního HTTP requestu."""
+        try:
+            from fastmcp.server.dependencies import get_http_headers
+            headers = get_http_headers() or {}
+        except Exception:  # noqa: BLE001 - mimo HTTP (stdio) = lokální
+            return access.current_scope.get()
+        auth = headers.get("authorization", "")
+        presented = auth[7:].strip() if auth.lower().startswith("bearer ") \
+            else ""
+        scope = access.resolve_scope(settings, presented)
+        if scope is not None:
+            return scope
+        # Neautentizovaný lokální režim řeší HTTP middleware contextvar.
+        return access.current_scope.get()
+
+    class ScopeMiddleware(Middleware):
+        """tools/list filtruje podle scope, tools/call scope vynutí."""
+
+        async def on_list_tools(self, context, call_next):
+            tools = await call_next(context)
+            scope = _scope_from_headers()
+            if scope is None:
+                return tools
+            return [tool for tool in tools
+                    if access.scope_allows(scope, tool.name)]
+
+        async def on_call_tool(self, context, call_next):
+            scope = _scope_from_headers()
+            name = getattr(context.message, "name", "")
+            if scope is not None and not access.scope_allows(scope, name):
+                raise ToolError(
+                    f"Scope {scope} nemá oprávnění pro nástroj {name} "
+                    f"(risk třída {access.TOOL_RISK.get(name, '?')}).")
+            token = access.current_scope.set(scope)
+            try:
+                return await call_next(context)
+            finally:
+                access.current_scope.reset(token)
+
+    mcp.add_middleware(ScopeMiddleware())
     _register_resources(mcp)
     return mcp
 
@@ -131,29 +200,90 @@ def create_app() -> FastAPI:
         lifespan=mcp_app.lifespan,
     )
     app.state.mcp_settings = settings
-    token = settings.api_token
-    if not token:
+    if not access.any_key_configured(settings):
         service_layer.logger.warning(
-            "MCP server běží BEZ Bearer tokenu (MCP_API_TOKEN prázdné) — "
-            "používej ho jen lokálně, před vystavením ven token nastav.")
+            "MCP server nemá žádný klíč (MCP_READ_KEY/WRITE_KEY/"
+            "ADMIN_KEY); chráněné cesty vrací 503 (fail-closed). "
+            "Klíče vygeneruje deploy/muse-setup.sh.")
 
     @app.middleware("http")
-    async def bearer_guard(request: Request, call_next):
+    async def security_guard(request: Request, call_next):
         path = request.url.path
-        protected = path.startswith("/mcp") or path.startswith("/api/v1")
-        if token and protected:
-            header = request.headers.get("authorization", "")
-            if header != f"Bearer {token}":
-                return JSONResponse({"detail": "Chybí nebo nesedí Bearer token."},
-                                    status_code=401)
-        return await call_next(request)
+        allowed = _allowed_hosts(settings)
+        host = _hostname(request.headers.get("host", ""))
+        if host and host not in allowed:
+            return JSONResponse(
+                {"detail": f"Host {host} není na allowlistu "
+                           "(MCP_ALLOWED_HOSTS)."}, status_code=403)
+        origin = request.headers.get("origin", "")
+        if origin and _hostname(origin) not in allowed:
+            return JSONResponse(
+                {"detail": "Origin není na allowlistu."}, status_code=403)
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > MAX_BODY_BYTES:
+            return JSONResponse(
+                {"detail": "Tělo požadavku je příliš velké."},
+                status_code=413)
+        client = request.client.host if request.client else "?"
+        if _rate_limited(f"{client}:{path.split('/')[1] if '/' in path[1:] else ''}"):
+            return JSONResponse(
+                {"detail": "Příliš mnoho požadavků, zpomal."},
+                status_code=429)
+
+        protected = (path.startswith("/mcp")
+                     or path.startswith("/api/v1")
+                     or path in ("/docs", "/redoc", "/openapi.json"))
+        if not protected:
+            return await call_next(request)
+
+        if not access.any_key_configured(settings):
+            local_ok = (settings.allow_unauthenticated_local
+                        and settings.host in LOOPBACK_HOSTS
+                        and _is_loopback_client(request))
+            if not local_ok:
+                return JSONResponse(
+                    {"detail": "MCP server nemá nakonfigurovaný žádný "
+                               "klíč; spusť deploy/muse-setup.sh "
+                               "(fail-closed, bod 110)."},
+                    status_code=503)
+            scope: Optional[str] = "admin"
+        else:
+            auth = request.headers.get("authorization", "")
+            presented = auth[7:].strip() \
+                if auth.lower().startswith("bearer ") else ""
+            scope = access.resolve_scope(settings, presented)
+            if scope is None:
+                return JSONResponse(
+                    {"detail": "Chybí nebo nesedí Bearer klíč."},
+                    status_code=401)
+        if path in ("/docs", "/redoc", "/openapi.json") \
+                and scope != "admin":
+            return JSONResponse(
+                {"detail": "Dokumentace API vyžaduje admin klíč."},
+                status_code=403)
+        if path.startswith("/api/v1/"):
+            tool_name = path[len("/api/v1/"):].split("/")[0]
+            if tool_name in service_layer.TOOLS and \
+                    not access.scope_allows(scope, tool_name):
+                return JSONResponse(
+                    {"detail": f"Scope {scope} nemá oprávnění pro "
+                               f"nástroj {tool_name} (risk třída "
+                               f"{access.TOOL_RISK.get(tool_name)})."},
+                    status_code=403)
+        token = access.current_scope.set(scope)
+        try:
+            return await call_next(request)
+        finally:
+            access.current_scope.reset(token)
 
     @app.get("/health")
     def health() -> dict:
-        """Stav serveru pro watchdog (bez autentizace, bez tajemství)."""
-        return {"ok": True, "service": "mcp_server",
-                "tools": len(service_layer.TOOLS),
-                "mcp_path": "/mcp", "auth": bool(token)}
+        """Minimální stav pro watchdog (bez autentizace, bez tajemství).
+
+        Bohatý stav je autentizovaný nástroj etsybrowser_health;
+        přes Tailscale Serve se vystavuje jen /mcp, ne /health.
+        """
+        return {"ok": True, "service": "mcp_server", "mcp_path": "/mcp"}
 
     @app.post("/api/v1/{tool_name}")
     def call(tool_name: str, body: ToolCallBody) -> dict:
@@ -175,6 +305,12 @@ def run_http() -> None:
     import uvicorn
 
     settings = load_settings()
+    if settings.allow_unauthenticated_local \
+            and settings.host not in LOOPBACK_HOSTS:
+        raise SystemExit(
+            "MCP_ALLOW_UNAUTHENTICATED_LOCAL=1 je povolený jen s "
+            "loopback hostem (MCP_SERVER_HOST=127.0.0.1); odmítám "
+            "start na ne-loopback adrese bez autentizace.")
     service_layer.logger.info("MCP server startuje na %s:%s (GUI zůstává na 8080)",
                               settings.host, settings.port)
     uvicorn.run(create_app, host=settings.host, port=settings.port, log_level="info")

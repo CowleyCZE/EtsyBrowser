@@ -64,3 +64,11 @@ def no_real_local_evidence(monkeypatch, tmp_path):
     monkeypatch.setenv("MANAGER_WAREHOUSE_DIR", str(tmp_path / "warehouse"))
     monkeypatch.setenv("MANAGER_LISTING_REGISTRY_PATH",
                        str(tmp_path / "listing_registry.json"))
+
+
+@pytest.fixture(autouse=True)
+def mcp_audit_in_tmp(monkeypatch, tmp_path):
+    """MCP audit/idempotence (bod 110) v testech jen do tmp_path."""
+    monkeypatch.setenv("MCP_AUDIT_PATH", str(tmp_path / "mcp_audit.jsonl"))
+    monkeypatch.setenv("MCP_IDEMPOTENCY_PATH",
+                       str(tmp_path / "mcp_idempotency.json"))

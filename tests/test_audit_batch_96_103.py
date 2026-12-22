@@ -552,8 +552,13 @@ def test_103_po_aktivaci_metadata_i_db_active(tmp_path, monkeypatch):
         update_listing_state=lambda listing_id, state: True)
     monkeypatch.setattr(sr.EtsyClient, "from_env",
                         classmethod(lambda cls: fake))
+    preview = service_layer.call_tool(
+        "etsy_activate_listing", {"etsy_listing_id": 999, "dry_run": True})
+    assert preview.ok, preview.error
     result = service_layer.call_tool(
-        "etsy_activate_listing", {"etsy_listing_id": 999, "dry_run": False})
+        "etsy_activate_listing",
+        {"etsy_listing_id": 999, "dry_run": False,
+         "confirm_token": preview.data["confirm_token"]})
     assert result.ok, result.error
     assert result.data["state"] == "active"
     assert result.data["metadata_state"] == "active"

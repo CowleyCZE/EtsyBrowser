@@ -776,6 +776,8 @@ def test_kazdy_mcp_nastroj_se_zavola_nad_testovaci_db(tmp_path, monkeypatch):
         "run_at": "2026-12-22T00:00:00"}), encoding="utf-8")
 
     calls = {
+        "etsybrowser_health": {},
+        "etsybrowser_audit_list": {},
         "manager_overview": {},
         "manager_opportunity_queue": {},
         "manager_pending_approvals": {},

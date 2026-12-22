@@ -17,6 +17,8 @@ def app_client(tmp_path, monkeypatch):
 
     monkeypatch.setenv("MANAGER_DB_PATH", str(tmp_path / "manager.db"))
     monkeypatch.setenv("MCP_API_TOKEN", "test-token")
+    monkeypatch.setenv("MCP_ADMIN_KEY", "test-admin")
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "testserver")
     db.migrate(tmp_path / "manager.db")
     app = mcp_server_mod.create_app()
     with TestClient(app) as client:
@@ -27,7 +29,10 @@ def app_client(tmp_path, monkeypatch):
 @pytest.fixture
 def app_client_no_token(tmp_path, monkeypatch):
     monkeypatch.setenv("MANAGER_DB_PATH", str(tmp_path / "manager.db"))
-    monkeypatch.delenv("MCP_API_TOKEN", raising=False)
+    for var in ("MCP_API_TOKEN", "MCP_READ_KEY", "MCP_WRITE_KEY",
+                "MCP_ADMIN_KEY", "MCP_ALLOW_UNAUTHENTICATED_LOCAL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "testserver")
     app = mcp_server_mod.create_app()
     with TestClient(app) as client:
         yield client
@@ -41,8 +46,9 @@ def test_health_bez_autentizace(app_client):
     data = response.json()
     assert data["ok"] is True
     assert data["mcp_path"] == "/mcp"
-    assert data["auth"] is True
-    assert data["tools"] == len(service_layer.TOOLS)
+    # Minimální health bez tajemství; bohatý stav je nástroj
+    # etsybrowser_health (bod 111).
+    assert "tools" not in data and "auth" not in data
 
 
 def test_api_v1_vyzaduje_bearer_token(app_client):
@@ -71,7 +77,11 @@ def test_neznamy_nastroj_vraci_404(app_client):
 
 
 def test_openapi_obsahuje_api_v1(app_client):
-    response = app_client.get("/openapi.json")
+    # /openapi.json vyžaduje admin klíč (bod 110); legacy token je write.
+    denied = app_client.get("/openapi.json")
+    assert denied.status_code == 403
+    response = app_client.get(
+        "/openapi.json", headers={"Authorization": "Bearer test-admin"})
     assert response.status_code == 200
     paths = response.json()["paths"]
     assert "/health" in paths
@@ -87,16 +97,18 @@ def test_mcp_endpoint_je_pripojeny(app_client):
     assert response.status_code != 404
 
 
-def test_bez_tokenu_server_bez_autentizace(app_client_no_token):
+def test_bez_klice_server_fail_closed_503(app_client_no_token):
+    """Bez klíče chráněné cesty vrací 503, nikdy otevřený server (110)."""
     response = app_client_no_token.post("/api/v1/manager_overview", json={})
-    assert response.status_code == 200
-    assert response.json()["ok"] is True
+    assert response.status_code == 503
+    health = app_client_no_token.get("/health")
+    assert health.status_code == 200
 
 
 def test_vysledky_rest_bez_tajemstvi(app_client):
     response = app_client.get("/health")
-    assert "token" not in response.text.lower() or '"auth": true' in response.text
     assert "test-token" not in response.text
+    assert "test-admin" not in response.text
 
 
 def test_watchdog_mcp_health_offline(monkeypatch):

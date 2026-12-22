@@ -1,0 +1,22 @@
+# EtsyBrowser MCP server (bod 111) — systemd user jednotka.
+# Placeholdery __REPO_DIR__ a __PYTHON__ dosadí deploy/muse-setup.sh při
+# instalaci do ~/.config/systemd/user/. Ruční instalace: nahraď je skutečnou
+# cestou repozitáře a pythonem z .venv, viz docs/muse-ovladani-navod.md.
+[Unit]
+Description=EtsyBrowser MCP server (127.0.0.1:8765, jen pres Tailscale Serve /mcp)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__REPO_DIR__
+# Klíče a nastavení (MCP_READ_KEY/MCP_WRITE_KEY/MCP_ADMIN_KEY,
+# MCP_ALLOWED_HOSTS, MCP_SERVER_HOST/PORT) se čtou z .env v kořeni repa.
+# Pomlčka = soubor nemusí existovat (server pak ale běží bez klíčů — setup
+# skript .env vždy vytvoří a klíče vygeneruje).
+EnvironmentFile=-__REPO_DIR__/.env
+ExecStart=__PYTHON__ -m mcp_server.server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

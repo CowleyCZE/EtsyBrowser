@@ -16,10 +16,12 @@ server (MCP-2).
 - **Nástroje** (plný katalog přes nástroj `search` nebo `etsybrowser://tools/catalog`):
   čtení (přehledy, příležitosti, analytika, monitoring, diagnostika, produkty),
   výroba a příprava (import, kalkulace, zálohy, SEO/obrázky jako úlohy),
-  zápisy s branami (draft, aktivace, změna ceny, mazání). Dry-run mají
-  jen živé Etsy nástroje `start_etsy_draft`, `etsy_activate_listing`
-  a `etsy_delete_draft` (výchozí `dry_run=True`; draft/aktivace vrací
-  plnou předkontrolu s blokery), ostatní zápisy zapisují rovnou.
+  zápisy s branami (draft, aktivace, změna ceny, mazání). Živé Etsy
+  nástroje `start_etsy_draft`, `etsy_activate_listing`
+  a `etsy_delete_draft` mají dvoufázové potvrzení (dry-run s blokery
+  vydá jednorázový `confirm_token`); ostatní zápisy mají volitelný
+  `dry_run` a `idempotency_key`. Katalog všech 52 nástrojů s risk
+  třídami R/W/X/D je v `docs/mcp-tool-catalog.json`.
 - **Povinné nástroje pro ChatGPT Deep Research:** `search` (prohledá katalog
   produktů, výzkumy a nástroje) a `fetch_resource` (načte produkt, výzkum,
   pravidla, katalog nástrojů).
@@ -29,20 +31,34 @@ server (MCP-2).
 
 ## Bezpečnost (přečtěte před vystavením ven)
 
-1. **Bearer token** — nastavte v `.env`:
-   ```
-   MCP_API_TOKEN=<dlouhý náhodný token>
-   ```
-   Bez tokenu server slouží jen na `127.0.0.1` pro lokální testování (varuje do logu).
-2. **Schvalovací brány** — `MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true` (výchozí).
-   Publikace, změna ceny a mazání bez schválení majitele neprojdou; rozhoduje
-   jen majitel v GUI (`/manager` → Schválení). AI přes MCP může jen žádat
-   (`manager_request_approval`) a provádět už schválené akce.
-3. **Žádná tajemství** — server nikdy nevrací klíče ani tokeny; diagnostika
-   hlásí jen ano/ne. Audit každého volání je v `change_log` databáze (actor
-   `mcp_server`).
-4. **Lokalita** — server nasloučí na `MCP_SERVER_HOST=127.0.0.1`. Ven ho
-   vystavujte jen tunelem s tokenem (níže).
+1. **Scopes R/W/X/D a klíče** (bod 110) — v `.env`:
+   `MCP_READ_KEY` (R čtení), `MCP_WRITE_KEY` (R+W+X, běžná práce AI),
+   `MCP_ADMIN_KEY` (R+W+X+D vč. destruktivních, jen na přání majitele).
+   Legacy `MCP_API_TOKEN` funguje jako write klíč, nikdy admin.
+   Klíče generuje `deploy/muse-setup.sh`, nikdy se neposílají v chatu.
+   **Bez klíče server vrací 503** (fail-closed); neautentizovaný režim
+   jen výslovně `MCP_ALLOW_UNAUTHENTICATED_LOCAL=1` + loopback bind.
+   `tools/list` filtruje podle scope, D nástroj s write klíčem není
+   vidět ani volatelný, `/docs` a `/openapi.json` vyžadují admin klíč.
+   Host/Origin allowlist (loopback + `MCP_ALLOWED_HOSTS`), rate limit
+   a limit těla požadavku jsou vynucené middleware.
+2. **Schvalovací brány** — publikace, změna ceny a mazání bez schválení
+   majitele neprojdou a **nejdou vypnout env proměnnou**
+   (`MCP_REQUIRE_APPROVAL_FOR_PUBLISH=false` nemá účinek). Rozhoduje
+   jen majitel v GUI (`/manager` → Schválení); AI přes MCP může jen
+   žádat (`manager_request_approval`) a provádět už schválené akce.
+   Živé Etsy akce a mazání navíc vyžadují dvoufázové potvrzení
+   (`confirm_token` z dry-runu, 5 minut, jednorázový, vázaný na
+   argumenty a scope).
+3. **Žádná tajemství** — server nikdy nevrací klíče ani tokeny; health
+   a diagnostika hlásí jen ano/ne. Audit každého volání je strukturovaný
+   v `data/mcp_audit.jsonl` (čtení nástrojem `etsybrowser_audit_list`)
+   a záznam v `change_log`; zápis bez auditu se neprovede (fail-closed).
+4. **Lokalita a vystavení** — server naslouchá na `MCP_SERVER_HOST=127.0.0.1`.
+   Pro Muse se ven vystavuje **jen cesta `/mcp` přes Tailscale Serve**
+   na samostatném HTTPS portu (bod 111, `deploy/muse-setup.sh`,
+   návod `docs/muse-ovladani-navod.md`); GUI, REST, `/docs` i `/health`
+   zůstávají lokální. Nikdy Tailscale Funnel.
 
 ## Lokální napojení (bez tunelu)
 
@@ -53,7 +69,19 @@ server (MCP-2).
   tělem `{"arguments": {...}}`.
 - **MCP klienti s HTTP:** URL `http://127.0.0.1:8765/mcp`, stejný Bearer token.
 
-## Vzdálené napojení přes Cloudflare Tunnel (zdarma)
+## Vzdálené napojení přes Tailscale Serve (doporučeno, bod 111)
+
+`bash deploy/muse-setup.sh` vygeneruje klíče do `.env`, nainstaluje
+systemd user služby GUI+MCP a nastaví Tailscale Serve jen na cestu
+`/mcp` (samostatný HTTPS port, výchozí 8443; stávající Serve
+konfigurace Inzerty na stejném MagicDNS hostu se zachová). Postup
+krok za krokem pro majitele: `docs/muse-ovladani-navod.md`.
+
+## Vzdálené napojení přes Cloudflare Tunnel (alternativa)
+
+Veřejný tunel je pro Muse nevhodný a zbytečný (notebook je v tailnetu);
+ponechán jen jako alternativa pro jiné klienty s varováním: veřejná URL
++ silný klíč + Cloudflare Access jsou povinné.
 
 1. Nainstalujte `cloudflared` (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/).
 2. Rychlý dočasný tunel (URL se změní po restartu):
@@ -84,7 +112,7 @@ server (MCP-2).
 | Muse.AI | MCP i OpenAPI podle podpory klienta | stejné endpointy |
 | Gemini | MCP přes podporované rozhraní (OpenAPI jako fallback) | JSON výstupy jsou kompatibilní |
 
-U všech klientů: vyplňte URL tunelu + hlavičku `Authorization: Bearer <MCP_API_TOKEN>`.
+U všech klientů: vyplňte URL + hlavičku `Authorization: Bearer <klíč podle scope>`.
 Po napojení spusťte nástroj `search` s dotazem „produkty“ a `fetch_resource`
 na `etsybrowser://rules/pravidla` — když vrátí katalog, je spojení funkční.
 

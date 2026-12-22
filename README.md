@@ -76,11 +76,14 @@ Vedle GUI (port 8080) běží servisní server pro AI klienty (ChatGPT, Le Chat�
 na portu **8765**: MCP Streamable HTTP na `/mcp`, REST na `/api/v1/<nástroj>`
 s popisem v `/openapi.json` a stav na `/health`. `bash start.sh` ho spouští
 automaticky; ručně: `python -m mcp_server.server` (HTTP) nebo
-`python -m mcp_server` (stdio pro lokální CLI klienty). Přístup chrání Bearer
-token `MCP_API_TOKEN` (viz `.env.example`); publikace a další obchodní akce
-zůstávají za schvalovacími branami (`MCP_REQUIRE_APPROVAL_FOR_PUBLISH=true`).
-Napojení přes Cloudflare Tunnel a jednotlivé klienty:
-[docs/mcp-a-ai-konektory.md](./docs/mcp-a-ai-konektory.md).
+`python -m mcp_server` (stdio pro lokální CLI klienty). Přístup chrání
+scopes R/W/X/D podle klíčů `MCP_READ_KEY`/`MCP_WRITE_KEY`/`MCP_ADMIN_KEY`
+(viz `.env.example`, bez klíče server vrací 503); publikace a další
+obchodní akce zůstávají za schvalovacími branami majitele, které nejdou
+vypnout env proměnnou. Vystavení pro Muse jen cestou `/mcp` přes
+Tailscale Serve: `bash deploy/muse-setup.sh` a
+[docs/muse-ovladani-navod.md](./docs/muse-ovladani-navod.md); napojení
+dalších klientů: [docs/mcp-a-ai-konektory.md](./docs/mcp-a-ai-konektory.md).
 
 ### Řídicí vrstva a testy
 

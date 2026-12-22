@@ -161,6 +161,30 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   `allowed_use` nebo vazby na assety bude do doplnění publikaci
   blokovat. Testy 463 → 496 passed, ruff čistý.
 
+## v2.10 — bezpečnost MCP a vystavení pro Muse (22. 12. 2026, lokálně, bez pushe)
+
+- Body 110 a 111 (rozpracováno) z auditu funkcí 22. 12. 2026:
+  scopes R/W/X/D s risk třídou u všech 52 nástrojů a klíči
+  MCP_READ_KEY/WRITE_KEY/ADMIN_KEY (legacy MCP_API_TOKEN = write,
+  nikdy admin), tools/list filtruje podle scope, anotace
+  destructive/idempotent/openWorld pravdivé; fail-closed
+  autentizace (bez klíče 503, neautentizovaný režim jen výslovně +
+  loopback), Host/Origin allowlist, rate limit, limit těla,
+  /docs a /openapi.json jen pro admin klíč; dvoufázové
+  confirm_token (5 minut, jednorázové, vázané na nástroj, argumenty
+  a scope) pro mazání a živé Etsy akce, idempotency_key a dry_run
+  na zápisech; strukturovaný audit JSONL fail-closed u W/X/D
+  s čtecím nástrojem etsybrowser_audit_list; brány publikace/mazání
+  nejdou vypnout env proměnnou. Vystavení: deploy/muse-setup.sh
+  (klíče do .env bez zobrazení, idempotentní, --dry-run/--rotate-keys,
+  Tailscale Serve jen /mcp na samostatném HTTPS portu se zachováním
+  konfigurace Inzerty, nikdy Funnel), systemd user unity GUI+MCP
+  s restartem po pádu, nástroj etsybrowser_health, katalog
+  docs/mcp-tool-catalog.json a návod docs/muse-ovladani-navod.md.
+  Bod 111 zůstává rozpracovaný do manuálního spuštění setupu
+  majitelem na notebooku a ověření Serve/služeb naživo.
+  Testy 565 → 586 passed, ruff čistý.
+
 ## v2.9 — diagnostika, datová odolnost a limity z auditu (22. 12. 2026, lokálně, bez pushe)
 
 - Body 104–108 a 109 (rozpracováno) z auditu funkcí 22. 12. 2026:
