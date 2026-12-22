@@ -221,6 +221,10 @@ def test_104_monitoring_cloud_export_chybi_cerstvy_poskozeny(
 
     bundle = cloud_backup.create_export_bundle(
         manager_db, tmp_path / "cloud-export", now=now - timedelta(days=1))
+    # Monitoring vybírá balíček podle mtime; bez nastavení by skutečný
+    # čas vytvoření souboru po poledni přebil poškozený balíček níže.
+    stary = (now - timedelta(days=1)).timestamp()
+    os.utime(bundle, (stary, stary))
     cerstvy = _monitoring(manager_db, tmp_path, env=env, now=now)
     cloud = next(c for c in cerstvy["checks"]
                  if c["name"] == "Cloud export zálohy")
