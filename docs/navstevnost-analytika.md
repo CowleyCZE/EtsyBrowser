@@ -93,6 +93,11 @@ Názvy zdrojů ze Stats se normalizují, například
 3. Baseline 22. 12. 2026: last 30 days 23. 11.–22. 12. 2026 a
    all time, které Stats označují jako 2024–2026. Pro all-time
    snapshot se používá kalendářní rozsah 2024-01-01–2026-12-22;
-   přesný den založení obchodu Stats na screenshotu neuvádějí.
+   přesný začátek all time Stats nezveřejňuje. Expirovaný
+   Neuschwanstein Castle Art Print má `listing_id` 1806013466 a
+   v baseline je zachovaný i bez lokální vazby.
 4. Po importu porovnat dashboard se Stats a zopakovat import;
    druhý import musí hlásit jen aktualizace, žádné nové řádky.
+   Baseline ověření: první import 39 nových řádků, druhý
+   0 nových a 39 aktualizovaných; dashboard souhlasil se Stats
+   pro last 30 days i all time.

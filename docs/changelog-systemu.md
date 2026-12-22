@@ -326,6 +326,9 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   aplikují čekající migrace schématu jako GUI, takže import
   návštěvnosti funguje i na databázi, která po aktualizaci kódu
   zůstala ve schématu v9.
+- Bod 123 uzavřený po živém importu baseline ze Stats: 39 řádků,
+  opakovaný import bez duplicit, dashboard i report ověřené proti
+  Stats pro last 30 days a all time.
 
 ## Pravidla dalšího verzování
 
