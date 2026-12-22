@@ -36,7 +36,8 @@ WRITE_TOOLS = frozenset(
 OPEN_WORLD_TOOLS = access.OPEN_WORLD_TOOLS
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-MAX_BODY_BYTES = 1_048_576
+# Musí pojmout base64 1MiB chunku file_upload_chunk (~1,4 MB) + obálku.
+MAX_BODY_BYTES = 2_097_152
 RATE_LIMIT_PER_MINUTE = 120
 
 _rate_buckets: Dict[str, deque] = defaultdict(deque)

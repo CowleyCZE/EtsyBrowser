@@ -101,6 +101,8 @@ def test_host_a_origin_allowlist(scoped_client):
 
 
 def test_limit_tela(scoped_client):
+    # Limit musí pojmout base64 plného 1MiB chunku file_upload_chunk.
+    assert mcp_server_mod.MAX_BODY_BYTES >= (1024 * 1024 // 3 + 1) * 4 + 4096
     big = {"arguments": {"query": "x" * (mcp_server_mod.MAX_BODY_BYTES + 10)}}
     response = scoped_client.post("/api/v1/search", json=big,
                                   headers=_auth("test-read"))
