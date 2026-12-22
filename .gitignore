@@ -133,3 +133,9 @@ data/mcp_idempotency.json
 data/mcp-uploads/
 data/imports/
 data/system-update-result.json
+
+# Runtime data úloh, syncu a registru listingů (lokální, mění se za běhu)
+data/jobs_history.json
+data/sync_report.json
+data/listing_registry.json
+oauth/etsy_tokens.json.lock
