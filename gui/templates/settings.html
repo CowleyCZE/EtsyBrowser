@@ -98,6 +98,36 @@
   </div>
 
   <div class="card">
+    <h2>Cloudflare Workers AI (přímé generování)</h2>
+    <p class="muted">Account ID a API token patří do polí
+    <strong>Cloudflare Account ID</strong> a
+    <strong>Cloudflare API token</strong> v sekci Klíče výše. Ukládají se
+    jen do lokálního <code>.env</code>, v GUI se nikdy nezobrazují a
+    prázdné pole znamená beze změny. Token má mít jen oprávnění
+    <code>Workers AI - Read</code> a <code>Workers AI - Edit</code>;
+    účet nech na Workers Free, neaktivuj Workers Paid.</p>
+    <p class="muted">Povolený model je pevně
+    <code>@cf/black-forest-labs/flux-2-klein-4b</code>. Interní strop
+    chrání bezplatnou alokaci 10 000 neuronů denně; generování nad
+    strop se nespustí.</p>
+    <label>Interní denní strop (neurony, prázdné = 8 000)
+      <input type="text" name="cloudflare_daily_internal_cap_neurons"
+             value="{{ s.cloudflare.get('daily_internal_cap_neurons', '') }}"
+             placeholder="8000">
+    </label>
+    <label>Timeout generování (s, prázdné = 180)
+      <input type="text" name="cloudflare_timeout_seconds"
+             value="{{ s.cloudflare.get('timeout_seconds', '') }}"
+             placeholder="180">
+    </label>
+    <label>Max. počet pokusů (prázdné = 3)
+      <input type="text" name="cloudflare_max_attempts"
+             value="{{ s.cloudflare.get('max_attempts', '') }}"
+             placeholder="3">
+    </label>
+  </div>
+
+  <div class="card">
     <h2>Groq (texty)</h2>
     <label>Model <input type="text" name="groq_model" value="{{ s.groq.get('model', '') }}"></label>
     <label>Timeout (s) <input type="text" name="groq_timeout" value="{{ s.groq.get('timeout', '') }}"></label>

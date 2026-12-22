@@ -617,13 +617,17 @@ _SETTINGS_NUMBER_FIELDS = {
     "image_upscaler_timeout": 1.0, "image_upscaler_gpu": 0,
     "research_min_price": 0.01, "research_max_price": 0.01,
     "research_candidates": 1,
+    "cloudflare_daily_internal_cap_neurons": 0,
+    "cloudflare_timeout_seconds": 10,
+    "cloudflare_max_attempts": 1,
     "research_fx_USD": 0.0, "research_fx_GBP": 0.0,
     "research_fx_CAD": 0.0, "research_fx_AUD": 0.0,
     "research_fx_CHF": 0.0,
 }
 _SETTINGS_INT_FIELDS = frozenset({
     "max_products_per_hour", "groq_max_retries", "image_width",
-    "image_height", "image_upscaler_gpu", "research_candidates"})
+    "image_height", "image_upscaler_gpu", "research_candidates",
+    "cloudflare_max_attempts"})
 _SETTINGS_STRING_FIELDS = (
     "groq_model", "openrouter_model", "etsy_url",
     "image_upscaler", "image_upscaler_model", "image_upscaler_path",
@@ -640,7 +644,8 @@ SETTINGS_ALLOWED_FIELDS = tuple(sorted(
 _SETTINGS_SECRET_NAMES = frozenset({
     "ETSY_EMAIL", "ETSY_PASSWORD", "GROQ_API_KEY",
     "OPENROUTER_API_KEY", "POLLINATIONS_API_KEY", "ETSY_API_KEY",
-    "ETSY_SHARED_SECRET", "email", "password",
+    "ETSY_SHARED_SECRET", "CLOUDFLARE_ACCOUNT_ID",
+    "CLOUDFLARE_API_TOKEN", "email", "password",
 })
 
 
@@ -675,6 +680,7 @@ def _settings_form_current(cfg: dict, include_openrouter: bool) -> _SettingsForm
     openrouter = _cfg_section(cfg, "openrouter")
     image = _cfg_section(cfg, "image")
     research = _cfg_section(cfg, "research")
+    cloudflare = _cfg_section(cfg, "cloudflare")
     fx = research.get("fx_to_eur")
     fx = fx if isinstance(fx, dict) else {}
     paths = _cfg_section(cfg, "paths")
@@ -713,6 +719,12 @@ def _settings_form_current(cfg: dict, include_openrouter: bool) -> _SettingsForm
         "research_min_price": text(research.get("min_price")),
         "research_max_price": text(research.get("max_price")),
         "research_candidates": text(research.get("candidates")),
+        "cloudflare_daily_internal_cap_neurons": text(
+            cloudflare.get("daily_internal_cap_neurons")),
+        "cloudflare_timeout_seconds": text(
+            cloudflare.get("timeout_seconds")),
+        "cloudflare_max_attempts": text(
+            cloudflare.get("max_attempts")),
         "etsy_url": text(cfg.get("etsy_url")),
         "headless": "on" if cfg.get("headless") else "",
         "auto_queue": "on" if cfg.get("auto_queue") else "",
@@ -794,6 +806,15 @@ def _normalize_settings_values(values: dict) -> dict:
                     f"Pole {key} musí být "
                     f"{'kladné' if fx_field else f'alespoň {minimum}'} "
                     f"(zadáno {number}).")
+            cloudflare_max = {
+                "cloudflare_daily_internal_cap_neurons": 10000,
+                "cloudflare_timeout_seconds": 600,
+                "cloudflare_max_attempts": 5,
+            }.get(key)
+            if cloudflare_max is not None and number > cloudflare_max:
+                raise ValueError(
+                    f"Pole {key} musí být nejvýše {cloudflare_max} "
+                    f"(zadáno {number}).")
             normalized[key] = (int(number) if key in _SETTINGS_INT_FIELDS
                                else number)
         else:
@@ -858,6 +879,10 @@ def settings_get() -> dict:
             **pick("research", ("min_price", "max_price", "candidates")),
             "fx_to_eur": _cfg_section(cfg, "research").get("fx_to_eur", {}),
         },
+        "cloudflare": pick(
+            "cloudflare",
+            ("daily_internal_cap_neurons", "timeout_seconds",
+             "max_attempts")),
         "paths": view["paths"],
         "delay_min": cfg.get("delay_min"),
         "delay_max": cfg.get("delay_max"),

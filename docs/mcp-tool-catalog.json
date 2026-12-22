@@ -590,7 +590,7 @@
       "confirm_required": false,
       "dry_run": false,
       "idempotency_key": false,
-      "description": "Odhad času a nároků generování produktu."
+      "description": "Odhad času, rozsahu a Cloudflare neuronů bez síťového volání."
     },
     {
       "name": "generation_list_start",
@@ -1585,6 +1585,43 @@
       "description": "Kandidáti pro kontaktní list a lidský výběr (R, bod 126)."
     },
     {
+      "name": "manager_generation_cloudflare_diagnostics",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Lokální diagnostika Cloudflare bez sítě a tajemství (R, bod 128)."
+    },
+    {
+      "name": "manager_generation_cloudflare_generate",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Hlídané živé generování kandidátů dávky přes Cloudflare (X, bod 128)."
+    },
+    {
       "name": "manager_generation_compose_candidate",
       "risk": "W",
       "scopes": [
@@ -1729,6 +1766,44 @@
       "dry_run": true,
       "idempotency_key": true,
       "description": "Exportuje provenance.json a synchronizuje licence (W, bod 125)."
+    },
+    {
+      "name": "manager_generation_quota_estimate",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Odhad neuronů a zda se vejde do dnešního stropu (R, bod 128)."
+    },
+    {
+      "name": "manager_generation_quota_status",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Denní Cloudflare ledger a zbývající interní rozpočet (R, bod 128)."
     },
     {
       "name": "manager_generation_retention_cleanup",

@@ -172,6 +172,9 @@ TOOL_RISK: Dict[str, str] = {
     "manager_generation_retention_preview": "R",
     "manager_generation_fonts_list": "R",
     "manager_generation_upscaler_diagnostics": "R",
+    "manager_generation_cloudflare_diagnostics": "R",
+    "manager_generation_quota_status": "R",
+    "manager_generation_quota_estimate": "R",
     "manager_listing_versions_list": "R",
     "manager_listing_links_list": "R",
     "manager_backup_verify": "R",
@@ -219,6 +222,7 @@ TOOL_RISK: Dict[str, str] = {
     "manager_generation_font_register": "W",
     "manager_generation_compose_candidate": "W",
     "manager_generation_mockups_create": "W",
+    "manager_generation_cloudflare_generate": "X",
     "manager_localization_create": "W",
     "manager_localization_human_review": "W",
     "manager_listing_version_update": "W",
@@ -290,6 +294,7 @@ CONFIRM_TOOLS = frozenset({
     "etsybrowser_system_update",
     "manager_cloud_backup_run",
     "manager_generation_retention_cleanup",
+    "manager_generation_cloudflare_generate",
 })
 
 # Nástroje sahající na síť / externí svět (openWorldHint).
@@ -320,6 +325,7 @@ OPEN_WORLD_TOOLS = frozenset({
     "selenium_uploader_start",
     "etsybrowser_system_update",
     "manager_cloud_backup_run",
+    "manager_generation_cloudflare_generate",
 })
 
 CONFIRM_TTL_SECONDS = 300

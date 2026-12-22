@@ -140,4 +140,4 @@ MCP nástroje bodu 127:
 - `manager_generation_compose_candidate` (W, dry-run plán),
 - `manager_generation_mockups_create` (W, dry-run).
 
-Celkem 195 nástrojů (R88/W82/X18/D7); write klíč vidí 188.
+Po bodu 127 bylo celkem 195 nástrojů (R88/W82/X18/D7); write klíč viděl 188. Bod 128 přidal další čtyři nástroje.

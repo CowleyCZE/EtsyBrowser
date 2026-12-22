@@ -39,6 +39,12 @@
     "upscaler_timeout": 900,
     "upscaler_gpu": null
   },
+  "cloudflare": {
+    "_comment": "Prime generovani pres Cloudflare Workers AI (body 124-128). Account ID a token patri jen do lokalniho .env / GUI Nastaveni, nikdy sem. Interni strop chrani Workers Free 10000 neuronu denne; generovani nad strop se nespusti.",
+    "daily_internal_cap_neurons": 8000,
+    "timeout_seconds": 180,
+    "max_attempts": 3
+  },
   "research": {
     "_comment": "Pruzkum trhu pro Novy Bundle: min/max doporucene ceny v EUR, pocet testovanych nik, kurzy do EUR pro ceny z inzeratu.",
     "min_price": 3.9,

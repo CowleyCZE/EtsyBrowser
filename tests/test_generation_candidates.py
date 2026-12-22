@@ -116,7 +116,7 @@ def record_three(env, batch):
 
 
 def test_schema_v12_davka_kontaktni_list_a_lidsky_vyber(env):
-    assert db.current_version(env["conn"]) == 12
+    assert db.current_version(env["conn"]) == 13
     batch = make_batch(env)
     again = make_batch(env)
     assert again["id"] == batch["id"]

@@ -85,7 +85,7 @@ nemění: úloha skončí původní chybou Groqu. Když selžou oba poskytovatel
 podmínky použitého modelu znovu ověřte; publikace dál vyžaduje schválení
 a licenční evidenci jako dosud.
 
-## Přímé generování přes Cloudflare (body 124–126)
+## Přímé generování přes Cloudflare (body 124–128)
 
 V kódu je registr povolených modelů a klient Cloudflare Workers AI pro
 přesný model `@cf/black-forest-labs/flux-2-klein-4b` (FLUX.2 [klein] 4B,
@@ -93,14 +93,16 @@ Apache 2.0). Aliasy, FLUX.2 [dev], nekomerční klein 9B i neuvedené modely
 se odmítnou před síťovým voláním. Klient posílá multipart prompt bez
 tichých doplňků, vrací ověřený obrázek a metadata původu bez Account ID
 a tokenu, opakuje jen bezpečné chyby a vyčerpanou denní kvótu neuronů
-neopakuje. Lokální kompozice následuje v bodu 127 a nastavení s kvótovým
-ledgerem v bodu 128;
-bod 124 sám ještě nepřidává tlačítko do GUI a nic živě negeneruje.
+neopakuje. Lokální kompozice je hotová v bodu 127; maskované
+nastavení, lokální diagnostika a denní kvótový ledger s interním
+stropem 8 000 neuronů jsou hotové v bodu 128.
 Token se vytváří v Cloudflare přes AI → Workers AI → Use REST API →
-Create a Workers AI API Token a patří jen do lokálního `.env`
-(`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`), nikdy do chatu ani
-GitHubu. Účet nech na Workers Free. Detail:
-[docs/prime-generovani-cloudflare.md](./docs/prime-generovani-cloudflare.md).
+Create a Workers AI API Token a zadává se jen v lokálním GUI
+**Nastavení → Klíče** do polí Cloudflare Account ID a Cloudflare
+API token. Uloží se do lokálního `.env`, v GUI se nezobrazují a
+nikdy nepatří do chatu ani GitHubu. Účet nech na Workers Free.
+Detail: [docs/prime-generovani-cloudflare.md](./docs/prime-generovani-cloudflare.md)
+a [docs/cloudflare-kvota-diagnostika.md](./docs/cloudflare-kvota-diagnostika.md).
 
 Bod 125 přidává evidenci běhů/kandidátů v DB (migrace v11),
 `03_Metadata/provenance.json` a automatické licenční záznamy kryjící
@@ -131,6 +133,15 @@ jinak kompozice použije poctivě označený Lanczos fallback. Font,
 upscaler a mockup evidence kryje SHA-256 finálních, resp.
 marketingových souborů a provenance se po výrobě exportuje znovu.
 Detail: [docs/lokalni-kompozice-tisk.md](./docs/lokalni-kompozice-tisk.md).
+
+Bod 128 přidává kartu kvóty a diagnostiky v GUI
+`/manager/candidates`, odhad neuronů před generováním a MCP
+nástroje diagnostiky, stavu ledgeru, odhadu a hlídaného živého
+generování. Živý běh je dvoufázový, vyžaduje potvrzení majitele a
+před sítí atomicky rezervuje celý odhad proti internímu stropu
+8 000 neuronů za UTC den; nad strop se generování nespustí.
+Diagnostika nevolá síť a tajemství ukazuje jen jako
+nastaveno/nenastaveno.
 
 ## Schvalovací brány a sazby
 

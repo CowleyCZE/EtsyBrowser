@@ -311,22 +311,43 @@ ESTIMATE_SECONDS_PER_MOCKUP = 15
 ESTIMATE_SECONDS_PER_GROQ = 15
 
 
-def generation_estimate(image_count: int = 5, with_research: bool = True) -> Dict[str, Any]:
-    """V-6: orientační odhad rozsahu a trvání generování bundlu (žádné síťové volání)."""
+def generation_estimate(image_count: int = 5, with_research: bool = True,
+                        width: int = 1280, height: int = 1920) -> Dict[str, Any]:
+    """Odhad rozsahu/času a Cloudflare neuronů (žádné síťové volání).
+
+    Původní pole bundlu zůstávají; ``cloudflare`` navíc nese odhad
+    pro povolený model bodu 124 při zadaném rozměru kandidátů.
+    Denní ledger a zbývající strop vrací MCP nástroj
+    manager_generation_quota_estimate.
+    """
     try:
-        image_count = max(1, int(image_count or 5))
+        image_count = max(1, min(100, int(image_count or 5)))
     except (TypeError, ValueError):
         image_count = 5
+    try:
+        width = int(width or 1280)
+        height = int(height or 1920)
+    except (TypeError, ValueError):
+        width, height = 1280, 1920
     groq_calls = 1 + (1 if with_research else 0)
     seconds = (image_count * ESTIMATE_SECONDS_PER_IMAGE
                + ESTIMATE_MOCKUPS * ESTIMATE_SECONDS_PER_MOCKUP
                + groq_calls * ESTIMATE_SECONDS_PER_GROQ)
+    from manager import cloudflare_quota
+
+    try:
+        cloudflare = cloudflare_quota.estimate_generation(
+            image_count, width, height)
+    except ValueError as exc:
+        cloudflare = {"error": str(exc), "count": image_count,
+                      "width": width, "height": height}
     return {
         "images": image_count,
         "prints": image_count * ESTIMATE_PRINTS_PER_IMAGE,
         "mockups": ESTIMATE_MOCKUPS,
         "groq_calls": groq_calls,
         "minutes": max(1, round(seconds / 60)),
+        "cloudflare": cloudflare,
     }
 
 

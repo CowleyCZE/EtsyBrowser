@@ -1206,6 +1206,56 @@ CREATE UNIQUE INDEX idx_generation_candidates_batch_position
     WHERE batch_id IS NOT NULL AND batch_position IS NOT NULL;
 """
 
+# v13 (22. 12. 2026, bod 128): denní kvótový ledger Cloudflare.
+# Rezervace se zapisuje před síťovým voláním a drží odhad neuronů
+# proti internímu stropu; po generování se uzavře jako committed/
+# partial/failed_unknown. Běhy generování odkazují na ledger, aby
+# se spotřeba nepočítala dvakrát. Tajemství v tabulce nejsou.
+_SCHEMA_V13 = """
+CREATE TABLE generation_quota_ledger (
+    id INTEGER PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    quota_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'reserved'
+        CHECK (status IN ('reserved', 'committed', 'partial',
+                          'released', 'expired', 'failed',
+                          'failed_unknown')),
+    batch_id INTEGER REFERENCES generation_batches(id),
+    product_id INTEGER REFERENCES products(id),
+    image_count INTEGER NOT NULL CHECK (image_count > 0),
+    width INTEGER NOT NULL CHECK (width > 0),
+    height INTEGER NOT NULL CHECK (height > 0),
+    estimated_neurons REAL NOT NULL CHECK (estimated_neurons >= 0),
+    actual_neurons REAL CHECK (actual_neurons IS NULL
+                                OR actual_neurons >= 0),
+    charged_neurons REAL NOT NULL DEFAULT 0
+        CHECK (charged_neurons >= 0),
+    actor TEXT NOT NULL DEFAULT 'muse'
+        CHECK (actor IN ('owner', 'muse', 'system')),
+    idempotency_key TEXT,
+    error_code TEXT,
+    error_message TEXT,
+    reserved_at TEXT NOT NULL,
+    generation_started_at TEXT,
+    expires_at TEXT NOT NULL,
+    completed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+ALTER TABLE generation_runs ADD COLUMN quota_ledger_id INTEGER
+    REFERENCES generation_quota_ledger(id);
+CREATE INDEX idx_generation_quota_date_status
+    ON generation_quota_ledger(quota_date, status);
+CREATE INDEX idx_generation_quota_batch
+    ON generation_quota_ledger(batch_id, status);
+CREATE UNIQUE INDEX idx_generation_quota_idempotency
+    ON generation_quota_ledger(idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+CREATE INDEX idx_generation_runs_quota_ledger
+    ON generation_runs(quota_ledger_id);
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
@@ -1221,6 +1271,7 @@ MIGRATIONS: list[tuple[int, str]] = [
     (10, _SCHEMA_V10),
     (11, _SCHEMA_V11),
     (12, _SCHEMA_V12),
+    (13, _SCHEMA_V13),
 ]
 
 

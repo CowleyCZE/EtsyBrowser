@@ -96,8 +96,9 @@ nahradí značkou `[redacted]`.
 Cloudflare k 22. 12. 2026 uvádí pro tento model 26,05 neuronu za
 výstupní dlaždici 512×512 a 5,37 neuronu za vstupní dlaždici.
 Workers Free má 10 000 neuronů denně; po vyčerpání požadavky na
-Free plánu selžou. Interní strop 8 000 neuronů denně a ledger
-přidá bod 128.
+Free plánu selžou. Interní strop 8 000 neuronů denně, atomickou
+rezervaci a denní ledger přidává bod 128; detail je v
+`docs/cloudflare-kvota-diagnostika.md`.
 
 Orientační odhady podle poměrné plochy:
 
@@ -124,9 +125,9 @@ neposílá do chatu ani do GitHubu.
    `Workers AI - Edit`, kliknout **Create API Token** a token
    zkopírovat.
 6. Na stejné stránce zkopírovat **Account ID**.
-7. Hodnoty vložit jen do lokálního `.env` jako
-   `CLOUDFLARE_ACCOUNT_ID` a `CLOUDFLARE_API_TOKEN`. GUI pole
-   přidá bod 128.
+7. Hodnoty vložit v lokálním GUI **Nastavení → Klíče** do polí
+   Cloudflare Account ID a Cloudflare API token. Uloží se jen do
+   lokálního `.env` a v GUI se nikdy nezobrazují.
 8. Nechat účet na Workers Free; neaktivovat Workers Paid.
 
 ## Testy
@@ -135,4 +136,5 @@ neposílá do chatu ani do GitHubu.
 session. Pokrývá allowlist a zakázané varianty, odhad neuronů,
 validaci parametrů, multipart tvar požadavku, metadata bez
 tajemství, sanitizaci chyb, kvótu, retry pravidla a limity
-odpovědi. Živý test v CI není.
+odpovědi. Kvótový ledger a hlídané generování pokrývá
+`tests/test_cloudflare_quota.py`. Živý test v CI není.

@@ -570,11 +570,14 @@ def research_settings() -> dict:
 
 
 @mcp_tool("generation_estimate")
-def generation_estimate(image_count: int = 5, with_research: bool = True) -> dict:
-    """Odhad času a nároků generování produktu."""
+def generation_estimate(image_count: int = 5, with_research: bool = True,
+                        width: int = 1280, height: int = 1920) -> dict:
+    """Odhad času, rozsahu a Cloudflare neuronů bez síťového volání."""
     from gui import tasks
 
-    return tasks.generation_estimate(image_count=image_count, with_research=with_research)
+    return tasks.generation_estimate(
+        image_count=image_count, with_research=with_research,
+        width=width, height=height)
 
 
 @mcp_tool("jobs_status")

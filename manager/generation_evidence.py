@@ -169,6 +169,13 @@ def _validate_metadata(metadata: dict) -> dict:
         "registry_verified_on": spec.verified_on,
         "steps": spec.fixed_steps,
     }
+    # Klient bodu 124 vrací model_license; starší ruční doklady
+    # používají license. Obě podoby musí nést stejnou hodnotu.
+    metadata = dict(metadata)
+    if metadata.get("license") is None:
+        metadata["license"] = metadata.get("model_license")
+    if metadata.get("license_url") is None:
+        metadata["license_url"] = metadata.get("model_license_url")
     for field, value in expected.items():
         if metadata.get(field) != value:
             raise ValueError(
@@ -179,8 +186,10 @@ def _validate_metadata(metadata: dict) -> dict:
         raise ValueError("Metadata generování nemají přesný prompt.")
     try:
         seed = int(metadata["seed"])
-        width = int(metadata["width"])
-        height = int(metadata["height"])
+        width = int(metadata.get("width")
+                    or metadata["requested_width"])
+        height = int(metadata.get("height")
+                     or metadata["requested_height"])
         estimated = float(metadata["estimated_neurons"])
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(

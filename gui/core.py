@@ -45,6 +45,8 @@ ENV_FIELDS = [
     ("env", "POLLINATIONS_API_KEY", "Pollinations API klíč", True),
     ("env", "POLLINATIONS_SEED", "Seed obrázků (prázdné = náhodný)", False),
     ("env", "POLLINATIONS_MODEL", "Pollinations model (prázdné = black-forest-labs/flux.1-schnell)", False),
+    ("env", "CLOUDFLARE_ACCOUNT_ID", "Cloudflare Account ID (Workers AI)", True),
+    ("env", "CLOUDFLARE_API_TOKEN", "Cloudflare API token (Workers AI Read + Edit)", True),
     ("env", "ETSY_API_KEY", "Etsy API klíč (keystring)", True),
     ("env", "ETSY_SHOP_ID", "Etsy shop_id", False),
     ("env", "ETSY_TAXONOMY_ID", "Etsy taxonomy_id (prázdné = zjistí se automaticky)", False),
@@ -122,6 +124,35 @@ def reload_env() -> None:
 def mask_secret(value: str) -> str:
     """Úplné maskování: z tajemství se nezobrazuje žádná část hodnoty."""
     return "nastaveno" if value else "nenastaveno"
+
+
+def cloudflare_env_values() -> Dict[str, Any]:
+    """Lokální Cloudflare hodnoty + zdroje; volající je nesmí zobrazit.
+
+    Neprázdná hodnota z kořenového .env (kam ukládá Nastavení) má
+    přednost před prostředím procesu, aby MCP po změně v GUI nemusel
+    čekat na restart. Diagnostika z výsledku bere jen ano/ne a zdroj.
+    """
+    file_values = read_env(ENV_PATH)
+    values: Dict[str, str] = {}
+    sources: Dict[str, str] = {}
+    for key in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"):
+        file_value = str(file_values.get(key) or "").strip()
+        process_value = str(os.environ.get(key) or "").strip()
+        if file_value:
+            values[key] = file_value
+            sources[key] = "env_file"
+        elif process_value:
+            values[key] = process_value
+            sources[key] = "process_environment"
+        else:
+            values[key] = ""
+            sources[key] = "missing"
+    try:
+        mode = ENV_PATH.stat().st_mode & 0o777 if ENV_PATH.exists() else None
+    except OSError:
+        mode = None
+    return {"values": values, "sources": sources, "env_file_mode": mode}
 
 
 def pocet_produktu(n: int) -> str:
@@ -284,6 +315,8 @@ def settings_view() -> Dict[str, Any]:
         "image": cfg.get("image", {}) if isinstance(cfg.get("image"), dict) else {},
         "research": cfg.get("research", {}) if isinstance(cfg.get("research"), dict) else {},
         "print_sizes": print_sizes_settings(cfg),
+        "cloudflare": cfg.get("cloudflare", {})
+        if isinstance(cfg.get("cloudflare"), dict) else {},
     }
 
 
@@ -397,6 +430,38 @@ def apply_settings(form) -> List[str]:
     tax_id = str(form.get("env__ETSY_TAXONOMY_ID", "")).strip()
     if tax_id and not tax_id.isdigit():
         errors.append("Etsy taxonomy_id musí být číslo.")
+    cloudflare_account = str(
+        form.get("env__CLOUDFLARE_ACCOUNT_ID", "")).strip()
+    if cloudflare_account and (
+            len(cloudflare_account) < 8
+            or len(cloudflare_account) > 128
+            or any(not (char.isalnum() or char in "_-")
+                   for char in cloudflare_account)):
+        errors.append(
+            "Cloudflare Account ID musí mít 8–128 znaků "
+            "A–Z, a–z, 0–9, _ nebo -.")
+    cloudflare_token = str(
+        form.get("env__CLOUDFLARE_API_TOKEN", "")).strip()
+    if cloudflare_token and any(
+            char.isspace() for char in cloudflare_token):
+        errors.append("Cloudflare API token nesmí obsahovat mezery.")
+    cloudflare_cap = _num(
+        form, "cloudflare_daily_internal_cap_neurons", float, 0,
+        errors, "Cloudflare interní denní strop")
+    if cloudflare_cap is not None and cloudflare_cap > 10000:
+        errors.append(
+            "Cloudflare interní denní strop nesmí překročit "
+            "10 000 neuronů Workers Free.")
+    cloudflare_timeout = _num(
+        form, "cloudflare_timeout_seconds", float, 10,
+        errors, "Cloudflare timeout")
+    if cloudflare_timeout is not None and cloudflare_timeout > 600:
+        errors.append("Cloudflare timeout musí být nejvýše 600 s.")
+    cloudflare_attempts = _num(
+        form, "cloudflare_max_attempts", int, 1,
+        errors, "Cloudflare počet pokusů")
+    if cloudflare_attempts is not None and cloudflare_attempts > 5:
+        errors.append("Cloudflare počet pokusů musí být nejvýše 5.")
 
     if errors:
         return errors
@@ -559,6 +624,28 @@ def apply_settings(form) -> List[str]:
             openrouter["timeout"] = openrouter_timeout
         elif _present_empty(form, "openrouter_timeout"):
             openrouter.pop("timeout", None)
+    try:
+        form_keys = set(form.keys())
+    except AttributeError:
+        form_keys = set()
+    if any(key.startswith("cloudflare_") for key in form_keys):
+        cloudflare = cfg.setdefault("cloudflare", {})
+        if not isinstance(cloudflare, dict):
+            cloudflare = {}
+            cfg["cloudflare"] = cloudflare
+        if cloudflare_cap is not None:
+            cloudflare["daily_internal_cap_neurons"] = cloudflare_cap
+        elif _present_empty(
+                form, "cloudflare_daily_internal_cap_neurons"):
+            cloudflare.pop("daily_internal_cap_neurons", None)
+        if cloudflare_timeout is not None:
+            cloudflare["timeout_seconds"] = cloudflare_timeout
+        elif _present_empty(form, "cloudflare_timeout_seconds"):
+            cloudflare.pop("timeout_seconds", None)
+        if cloudflare_attempts is not None:
+            cloudflare["max_attempts"] = int(cloudflare_attempts)
+        elif _present_empty(form, "cloudflare_max_attempts"):
+            cloudflare.pop("max_attempts", None)
     write_config(cfg)
     apply_paths(cfg)
 

@@ -310,15 +310,20 @@ def _candidates_redirect(product_id=None, batch_id=None, status="",
 
 @app.get("/manager/candidates", response_class=HTMLResponse)
 def manager_candidates_page(request: Request, product_id: str = "",
-                            batch_id: str = "", status: str = ""):
+                            batch_id: str = "", status: str = "",
+                            cf_count: str = "8", cf_width: str = "1280",
+                            cf_height: str = "1920"):
     """Kontaktní list kandidátů a lidský výběr majitele (bod 126)."""
-    from manager import composition, db as manager_db, generation_evidence
+    from manager import cloudflare_quota, composition
+    from manager import db as manager_db, generation_evidence
     from manager import queries as manager_queries
 
     data = {"db_exists": False, "schema_ready": False, "products": [],
             "batches": [], "candidates": [], "retention": None,
             "fonts": [], "font_errors": [], "upscaler": None,
             "print_sizes": core.print_sizes_settings(core.read_config()),
+            "cloudflare": None, "cloudflare_estimate": None,
+            "cloudflare_error": "",
             "db_error": "", "period_error": ""}
     try:
         font_registry = composition.list_fonts(
@@ -338,6 +343,26 @@ def manager_candidates_page(request: Request, product_id: str = "",
     selected_status = status.strip().lower()
     db_path = manager_queries.manager_db_path()
     data["db_exists"] = db_path.is_file()
+    try:
+        env_info = core.cloudflare_env_values()
+        quota_conn = manager_db.connect(db_path) \
+            if data["db_exists"] else None
+        try:
+            data["cloudflare"] = cloudflare_quota.diagnostics(
+                env_info["values"], env_sources=env_info["sources"],
+                config=core.read_config(), conn=quota_conn,
+                env_file_mode=env_info["env_file_mode"])
+            data["cloudflare_estimate"] = \
+                cloudflare_quota.estimate_with_quota(
+                    quota_conn, count=int(cf_count or 8),
+                    width=int(cf_width or 1280),
+                    height=int(cf_height or 1920),
+                    config=core.read_config())
+        finally:
+            if quota_conn is not None:
+                quota_conn.close()
+    except Exception as exc:  # noqa: BLE001 - stránka nesmí spadnout
+        data["cloudflare_error"] = str(exc)
     if data["db_exists"]:
         try:
             conn = manager_db.connect(db_path)

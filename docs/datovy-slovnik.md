@@ -1,5 +1,5 @@
 # Datový slovník řídicí vrstvy (bod 72)
-Stav k 22. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py` (migrace v1–v12; v8 vazby listingů, v9 licenční assety a files_uploaded z bodu 96, v10 snapshot návštěvnosti z bodu 123, v11 evidence přímého generování z bodu 125, v12 dávky kandidátů a retence z bodu 126); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
+Stav k 22. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py` (migrace v1–v13; v8 vazby listingů, v9 licenční assety a files_uploaded z bodu 96, v10 snapshot návštěvnosti z bodu 123, v11 evidence přímého generování z bodu 125, v12 dávky kandidátů a retence z bodu 126, v13 kvótový ledger Cloudflare z bodu 128); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
 ## Typy informací
 | `info_type` | Význam | Pravidlo |
 |---|---|---|
@@ -243,6 +243,7 @@ Zdroj plnění: evidence běhů přímého generování (`manager.generation_evi
 | `id` | INTEGER | ano | primární klíč |
 | `product_id` | INTEGER | ne | → products.id |
 | `batch_id` / `batch_position` | INTEGER | ne | → generation_batches.id a pozice 1–24 (v12) |
+| `quota_ledger_id` | INTEGER | ne | → generation_quota_ledger.id; brání dvojímu započítání kvóty (v13) |
 | `provider` / `provider_id` | TEXT | ano | poskytovatel z registru modelu |
 | `model_id` | TEXT | ano | přesné ID povoleného modelu |
 | `registry_version` | INTEGER | ano | verze registru bodu 124 |
@@ -262,6 +263,29 @@ Zdroj plnění: evidence běhů přímého generování (`manager.generation_evi
 | `generated_at` | TEXT | ne | čas generování UTC |
 | `error_code` / `error_message` | TEXT | ne | sanitizovaná chyba |
 | `idempotency_key` | TEXT | ne | jedinečný klíč zápisu běhu |
+| `created_at` / `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `generation_quota_ledger`
+Zdroj plnění: atomická rezervace a uzavření Cloudflare generování
+(`manager.cloudflare_quota`, v13 bod 128). Tabulka neobsahuje
+Account ID ani API token.
+
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `provider_id` / `model_id` | TEXT | ano | povolený poskytovatel a přesný model z registru |
+| `quota_date` | TEXT | ano | UTC den kvóty, reset o půlnoci UTC |
+| `status` | TEXT | ano | reserved/committed/partial/released/expired/failed/failed_unknown |
+| `batch_id` / `product_id` | INTEGER | ne | → generation_batches.id / products.id |
+| `image_count` / `width` / `height` | INTEGER | ano | rozsah rezervace |
+| `estimated_neurons` | REAL | ano | odhad před generováním |
+| `actual_neurons` | REAL | ne | skutečná spotřeba, je-li známá |
+| `charged_neurons` | REAL | ano | konzervativně započítané neurony proti internímu stropu |
+| `actor` | TEXT | ano | owner/muse/system |
+| `idempotency_key` | TEXT | ne | jedinečný klíč rezervace |
+| `error_code` / `error_message` | TEXT | ne | sanitizovaná chyba bez tajemství |
+| `reserved_at` / `expires_at` | TEXT | ano | čas rezervace a expirace UTC |
+| `generation_started_at` / `completed_at` | TEXT | ne | zahájení síťového generování a uzavření UTC |
 | `created_at` / `updated_at` | TEXT | ano | výchozí datetime('now') |
 
 ### `keywords`
@@ -602,7 +626,7 @@ Zdroj plnění: snapshot návštěvnosti z Etsy Stats (`import_traffic[_csv]`, b
 - `listings.etsy_listing_id` je jedinečné (prevence duplicitních draftů), listing patří produktu.
 - `product_files` je jedinečné podle `(product_id, path)`; `research_runs` podle `(result_file_path, run_at)`.
 - `traffic_analytics` je jedinečné podle dimenze, listingu/Etsy ID/titulu, období, zdroje dat, zdroje návštěvnosti a fráze; `order_items.external_key` je jedinečný, je-li vyplněn.
-- `generation_candidates` je jedinečné podle `(run_id, sha256)`; `generation_runs.idempotency_key` a `licenses_assets.evidence_key` jsou jedinečné, jsou-li vyplněné (v11, bod 125). Pozice běhu i kandidáta je jedinečná v rámci dávky a `generation_batches.idempotency_key` je jedinečný, je-li vyplněn (v12, bod 126).
+- `generation_candidates` je jedinečné podle `(run_id, sha256)`; `generation_runs.idempotency_key` a `licenses_assets.evidence_key` jsou jedinečné, jsou-li vyplněné (v11, bod 125). Pozice běhu i kandidáta je jedinečná v rámci dávky a `generation_batches.idempotency_key` je jedinečný, je-li vyplněn (v12, bod 126). `generation_quota_ledger.idempotency_key` je jedinečný, je-li vyplněn (v13, bod 128).
 - `approvals` povoluje jen typy `production`, `publication`, `price_change`, `deletion` a rozhodnutí `pending`/`approved`/`rejected`; schválení platí 30 dní (`expires_at`) a je jednorázové (`consumed_at`).
 - Migrace v7 přidává CHECK constrainty (nezáporné ceny/skóre/metriky, rozsahy skóre a jistoty, `valid_to >= valid_from`, období) a unikátní indexy identity klíčových slov, nik, příležitostí, sazeb, návštěvnosti (včetně NULL listingu), výzkumů a snapshotů konkurence.
 - Checklist je jedinečný podle `(product_id, product_type)`, lokalizace podle `(listing_id, language)`, verze listingu podle `(listing_id, version)`, sezónní událost podle `(name, country, event_date)`.

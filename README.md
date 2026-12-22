@@ -84,7 +84,7 @@ vypnout env proměnnou. Vystavení pro Muse jen cestou `/mcp` přes
 Tailscale Serve: `bash deploy/muse-setup.sh` a
 [docs/muse-ovladani-navod.md](./docs/muse-ovladani-navod.md); napojení
 dalších klientů: [docs/mcp-a-ai-konektory.md](./docs/mcp-a-ai-konektory.md).
-195 nástrojů (R88/W82/X18/D7) pokrývá výrobu, produkty/mockupy,
+199 nástrojů (R91/W82/X19/D7) pokrývá výrobu, produkty/mockupy,
 manager zápisy, živý Etsy, přenos souborů (chunk upload/download
 s hashem a karanténou), šifrovanou zálohu na Google Drive
 i vzdálenou aktualizaci; tabulka pokrytí
@@ -134,10 +134,13 @@ Přejmenujte soubor `.env.example` na `.env` a doplňte své údaje:
   Evidence generování, provenance.json a licenční brána kryjící
   hashe finálních souborů jsou hotové v bodu 125; dávky kandidátů,
   kontaktní list, GUI/MCP výběr majitele a retenční úklid
-  nevybraných souborů v bodu 126. Lokální kompozice a kvótový
-  ledger následují v bodech 127–128. Postup a limity
-  popisují [docs/prime-generovani-cloudflare.md](./docs/prime-generovani-cloudflare.md)
-  a [docs/evidence-generovani.md](./docs/evidence-generovani.md).
+  nevybraných souborů v bodu 126. Lokální kompozice je hotová
+  v bodu 127 a maskované nastavení, diagnostika i denní kvótový
+  ledger s interním stropem 8 000 neuronů v bodu 128. Postup a
+  limity popisují
+  [docs/prime-generovani-cloudflare.md](./docs/prime-generovani-cloudflare.md),
+  [docs/evidence-generovani.md](./docs/evidence-generovani.md) a
+  [docs/cloudflare-kvota-diagnostika.md](./docs/cloudflare-kvota-diagnostika.md).
   Účet nech na Workers Free, token patří jen do lokálního `.env`.
 
 Na stránce Generovat lze vygenerovat 2–4 varianty návrhu (různé seedy) do

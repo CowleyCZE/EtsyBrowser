@@ -2111,6 +2111,187 @@ def manager_generation_upscaler_diagnostics(
         benchmark=benchmark)
 
 
+
+@mcp_tool("manager_generation_cloudflare_diagnostics")
+def manager_generation_cloudflare_diagnostics() -> dict:
+    """Lokální diagnostika Cloudflare bez sítě a tajemství (R, bod 128).
+
+    Vrací jen nastaveno/nenastaveno a formát Account ID/tokenu,
+    povolený model, interní strop a dnešní kvótový ledger. Síť se
+    nevolá a nic se negeneruje.
+    """
+    from gui import core
+    from manager import cloudflare_quota
+
+    env_info = core.cloudflare_env_values()
+    path = Path(_db_path())
+    if path.is_file() and path.stat().st_size > 0:
+        with _read_conn() as conn:
+            return cloudflare_quota.diagnostics(
+                env_info["values"], env_sources=env_info["sources"],
+                config=core.read_config(), conn=conn,
+                env_file_mode=env_info["env_file_mode"])
+    return cloudflare_quota.diagnostics(
+        env_info["values"], env_sources=env_info["sources"],
+        config=core.read_config(), conn=None,
+        env_file_mode=env_info["env_file_mode"])
+
+
+@mcp_tool("manager_generation_quota_status")
+def manager_generation_quota_status(history_days: int = 7) -> dict:
+    """Denní Cloudflare ledger a zbývající interní rozpočet (R, bod 128)."""
+    from gui import core
+    from manager import cloudflare_quota
+
+    path = Path(_db_path())
+    if not path.is_file() or path.stat().st_size == 0:
+        return cloudflare_quota.quota_status(
+            None, config=core.read_config(), history_days=history_days)
+    with _read_conn() as conn:
+        return cloudflare_quota.quota_status(
+            conn, config=core.read_config(), history_days=history_days)
+
+
+@mcp_tool("manager_generation_quota_estimate")
+def manager_generation_quota_estimate(
+        count: int = 8, width: int = 1280, height: int = 1920,
+        model_id: Optional[str] = None) -> dict:
+    """Odhad neuronů a zda se vejde do dnešního stropu (R, bod 128)."""
+    from gui import core
+    from manager import cloudflare_quota
+
+    path = Path(_db_path())
+    if not path.is_file() or path.stat().st_size == 0:
+        return cloudflare_quota.estimate_with_quota(
+            None, count=count, width=width, height=height,
+            model_id=model_id, config=core.read_config())
+    with _read_conn() as conn:
+        return cloudflare_quota.estimate_with_quota(
+            conn, count=count, width=width, height=height,
+            model_id=model_id, config=core.read_config())
+
+
+@mcp_tool("manager_generation_cloudflare_generate")
+def manager_generation_cloudflare_generate(
+        batch_id: int, count: Optional[int] = None,
+        width: int = 1280, height: int = 1920,
+        seeds: Optional[List[int]] = None,
+        guidance: Optional[float] = None,
+        owner_confirmed: bool = False, dry_run: bool = True,
+        confirm_token: str = "", idempotency_key: str = "") -> dict:
+    """Hlídané živé generování kandidátů dávky přes Cloudflare (X, bod 128).
+
+    Dvoufázově: dry_run=True (výchozí) vrátí odhad neuronů, dnešní
+    ledger, blokery a confirm_token. Živý běh vyžaduje token,
+    owner_confirmed=True po výslovném potvrzení majitele a neprázdný
+    idempotency_key; spustí se jako job. Před prvním síťovým voláním
+    job atomicky rezervuje celý odhad proti internímu stropu
+    8 000 neuronů/den UTC — nad strop se generování nespustí.
+    Kandidáti se ukládají do složky produktu a evidují včetně původu.
+    """
+    from gui import core
+    from manager import cloudflare_quota, generation_evidence
+
+    if not str(idempotency_key or "").strip():
+        raise ValueError(
+            "Živé Cloudflare generování vyžaduje idempotency_key.")
+    if seeds is not None and (
+            not isinstance(seeds, list)
+            or any(isinstance(seed, bool) or not isinstance(seed, int)
+                   for seed in seeds)):
+        raise ValueError("seeds musí být seznam celých čísel.")
+    env_info = core.cloudflare_env_values()
+    config = core.read_config()
+    blockers = []
+    batch = None
+    estimate = None
+    diagnostics = None
+    path = Path(_db_path())
+    if not path.is_file() or path.stat().st_size == 0:
+        blockers.append(
+            "databáze řídicí vrstvy chybí; nejdřív importuj produkty")
+    else:
+        with _read_conn() as conn:
+            diagnostics = cloudflare_quota.diagnostics(
+                env_info["values"], env_sources=env_info["sources"],
+                config=config, conn=conn,
+                env_file_mode=env_info["env_file_mode"])
+            try:
+                batch = generation_evidence._batch(conn, int(batch_id))
+            except Exception as exc:  # noqa: BLE001 - blocker plánu
+                blockers.append(str(exc))
+            if batch is not None:
+                if batch["status"] == "closed":
+                    blockers.append("dávka kandidátů je uzavřená")
+                counts = generation_evidence._batch_counts(
+                    conn, int(batch_id))
+                remaining = int(batch["requested_count"]) - int(
+                    counts["total"])
+                clean_count = remaining if count is None else int(count)
+                if remaining <= 0:
+                    blockers.append(
+                        "dávka už má všechny požadované kandidáty")
+                    clean_count = max(1, clean_count)
+                elif clean_count > remaining:
+                    blockers.append(
+                        f"dávka potřebuje už jen {remaining} kandidátů")
+                if seeds is not None and len(seeds) != clean_count:
+                    blockers.append(
+                        "počet seeds musí sedět s počtem kandidátů")
+                try:
+                    estimate = cloudflare_quota.estimate_with_quota(
+                        conn, count=clean_count, width=width,
+                        height=height, config=config)
+                except Exception as exc:  # noqa: BLE001 - blocker plánu
+                    blockers.append(str(exc))
+    if diagnostics is not None:
+        for blocker in diagnostics["blockers"]:
+            if "migraci schématu" in blocker:
+                blockers.append(
+                    "databáze čeká na migraci bodu 128; živý job ji "
+                    "aplikuje před rezervací kvóty")
+            else:
+                blockers.append(blocker)
+    if estimate is not None and not estimate["fits_internal_cap"] \
+            and estimate["schema_ready"]:
+        blockers.append(
+            "odhad překračuje zbývající interní denní strop; "
+            "generování se nespustí")
+    if not owner_confirmed:
+        blockers.append(
+            "živé generování vyžaduje výslovné potvrzení majitele "
+            "(owner_confirmed=true až po jeho souhlasu s odhadem)")
+    plan = _plan(
+        "generation_cloudflare_generate", blockers,
+        batch_id=int(batch_id),
+        product_id=int(batch["product_id"]) if batch else None,
+        count=estimate["count"] if estimate else count,
+        width=width, height=height, seeds=seeds or [],
+        guidance=guidance, estimate=estimate,
+        diagnostics_ready=bool(diagnostics and diagnostics["ready"]),
+        quota=diagnostics["quota"] if diagnostics else None)
+    if dry_run:
+        return plan
+    if blockers:
+        raise ValueError(
+            "Cloudflare generování se nespustí: " + "; ".join(blockers))
+    from src import jobs
+
+    job = jobs.get_manager().submit(
+        f"MCP: Cloudflare kandidáti dávky {int(batch_id)}",
+        cloudflare_quota.run_generation_job,
+        args=(str(path),),
+        kwargs={
+            "batch_id": int(batch_id), "count": count,
+            "width": width, "height": height, "seeds": seeds,
+            "guidance": guidance, "env_values": env_info["values"],
+            "config": config, "allowed_roots": _allowed_roots(),
+            "actor": "muse", "idempotency_key": idempotency_key,
+        })
+    return {**plan, "dry_run": False, "job_id": job.id,
+            "action": "generation_cloudflare_generate"}
+
+
 @mcp_tool("manager_generation_compose_candidate")
 def manager_generation_compose_candidate(
         candidate_id: int, options: Optional[Dict[str, Any]] = None,
@@ -2832,6 +3013,13 @@ TOOLS_115: Dict[str, Callable] = {
         manager_generation_font_register,
     "manager_generation_upscaler_diagnostics":
         manager_generation_upscaler_diagnostics,
+    "manager_generation_cloudflare_diagnostics":
+        manager_generation_cloudflare_diagnostics,
+    "manager_generation_quota_status": manager_generation_quota_status,
+    "manager_generation_quota_estimate":
+        manager_generation_quota_estimate,
+    "manager_generation_cloudflare_generate":
+        manager_generation_cloudflare_generate,
     "manager_generation_compose_candidate":
         manager_generation_compose_candidate,
     "manager_generation_mockups_create":
@@ -2873,6 +3061,9 @@ RISK_115: Dict[str, str] = {
     "manager_generation_retention_preview": "R",
     "manager_generation_fonts_list": "R",
     "manager_generation_upscaler_diagnostics": "R",
+    "manager_generation_cloudflare_diagnostics": "R",
+    "manager_generation_quota_status": "R",
+    "manager_generation_quota_estimate": "R",
     "manager_listing_versions_list": "R",
     "manager_listing_links_list": "R",
     "manager_backup_verify": "R",
@@ -2928,6 +3119,8 @@ RISK_115: Dict[str, str] = {
     "manager_listing_link_mark_verified": "W",
     "manager_listing_link_mark_unverified": "W",
     "manager_pending_sync_resolve": "W",
+    # X — živé generování se spotřebou kvóty (bod 128)
+    "manager_generation_cloudflare_generate": "X",
     # D — destruktivní (dvoufázově s confirm_tokenem)
     "manager_keyword_delete": "D",
     "manager_db_restore": "D",
@@ -2938,8 +3131,11 @@ CONFIRM_115 = frozenset({
     "manager_keyword_delete",
     "manager_db_restore",
     "manager_generation_retention_cleanup",
+    "manager_generation_cloudflare_generate",
 })
 
-# Žádný nástroj bodu 115 nevolá síť (importy berou data od volajícího,
-# přístupový odkaz se jen eviduje, nevolá).
-OPEN_WORLD_115 = frozenset()
+# Síť volá jen hlídané Cloudflare generování bodu 128; ostatní
+# nástroje modulu berou data od volajícího nebo pracují lokálně.
+OPEN_WORLD_115 = frozenset({
+    "manager_generation_cloudflare_generate",
+})

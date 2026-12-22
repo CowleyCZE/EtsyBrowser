@@ -13,6 +13,7 @@ EXPECTED_TABLES = {
     "experiments", "tasks", "sources_observations", "ai_recommendations",
     "change_log", "research_runs", "jobs", "approvals", "fee_rates",
     "generation_runs", "generation_candidates", "generation_batches",
+    "generation_quota_ledger",
 }
 
 
@@ -31,8 +32,8 @@ def test_migrace_vytvori_vsech_24_tabulek(tmp_path):
     path = tmp_path / "manager.db"
     result = db.migrate(path)
     assert result["version_before"] == 0
-    assert result["version_after"] == 12
-    assert result["applied"] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    assert result["version_after"] == 13
+    assert result["applied"] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     assert result["backup_path"] is None  # nová databáze se nezálohuje
     assert EXPECTED_TABLES <= _tables(path)
 
@@ -42,7 +43,7 @@ def test_migrace_je_idempotentni(tmp_path):
     db.migrate(path)
     result = db.migrate(path)
     assert result["applied"] == []
-    assert result["version_before"] == result["version_after"] == 12
+    assert result["version_before"] == result["version_after"] == 13
     assert result["backup_path"] is None
 
 
@@ -67,7 +68,7 @@ def test_zaloha_pred_dalsi_migraci(tmp_path):
     conn = db.connect(result["backup_path"])
     try:
         assert conn.execute("SELECT name FROM niches").fetchone()[0] == "botanical wall art"
-        assert db.current_version(conn) == 12
+        assert db.current_version(conn) == 13
     finally:
         conn.close()
 

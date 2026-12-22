@@ -600,7 +600,11 @@ def test_generation_estimate_shown_on_generate_page(client, tmp_path, monkeypatc
     monkeypatch.setattr(core, "CONFIG_PATH", tmp_path / "none.json")
 
     estimate = tasks.generation_estimate(5)
-    assert estimate == {"images": 5, "prints": 25, "mockups": 8, "groq_calls": 2, "minutes": estimate["minutes"]}
+    assert estimate["images"] == 5
+    assert estimate["prints"] == 25
+    assert estimate["mockups"] == 8
+    assert estimate["groq_calls"] == 2
+    assert estimate["cloudflare"]["estimated_neurons"] == 1221.1
     assert estimate["minutes"] >= 5
     assert tasks.generation_estimate("x")["images"] == 5
 

@@ -68,7 +68,11 @@
     <label>Vlastní téma (nech prázdné, aby aplikace sama vybrala nejlepší niku)
       <input type="text" name="theme" value="{{ theme_value }}" maxlength="100" placeholder="např. Japandi minimalist botanicals">
     </label>
-    <p class="muted">Odhad rozsahu: {{ estimate.images }} obrazů · {{ estimate.prints }} tiskových souborů · {{ estimate.mockups }} mockupů · {{ estimate.groq_calls }}× volání Groq · cca {{ estimate.minutes }} min.</p>
+    <p class="muted">Odhad rozsahu: {{ estimate.images }} obrazů · {{ estimate.prints }} tiskových souborů · {{ estimate.mockups }} mockupů · {{ estimate.groq_calls }}× volání Groq · cca {{ estimate.minutes }} min.
+    {% if estimate.cloudflare and estimate.cloudflare.estimated_neurons is defined %}
+    Cloudflare kandidáti {{ estimate.cloudflare.width }}×{{ estimate.cloudflare.height }}:
+    cca {{ estimate.cloudflare.estimated_neurons }} neuronů.
+    {% endif %}</p>
     <div class="actions">
       <button class="btn" type="submit" {% if missing_bundle %}disabled{% endif %}>Průzkum a generování bundlu</button>
       <button class="btn secondary" type="submit" formaction="/generate/research">Jen průzkum (bez generování)</button>

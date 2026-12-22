@@ -7,6 +7,65 @@ majitele a lokální kompozice/tisk vybraného kandidáta. Výběr i zamítnutí
 evidují s důvodem a požadovanými úpravami; nevybrané soubory se po retenci
 mažou, metadata a SHA-256 zůstávají.</p>
 
+<section class="card">
+  <h2>Cloudflare kvóta a diagnostika (bod 128)</h2>
+  {% if d.cloudflare_error %}
+  <p class="flash bad">{{ d.cloudflare_error }}</p>
+  {% elif d.cloudflare %}
+  <p>
+    {% if d.cloudflare.ready %}<span class="badge ok">připraveno</span>
+    {% else %}<span class="badge warn">není připraveno</span>{% endif %}
+    <code>{{ d.cloudflare.model_id }}</code> · licence {{ d.cloudflare.license }}
+  </p>
+  <p class="muted">Account ID:
+    {{ "nastaveno" if d.cloudflare.account_id_configured else "nenastaveno" }} ·
+    API token:
+    {{ "nastaveno" if d.cloudflare.api_token_configured else "nenastaveno" }} ·
+    tajemství se nezobrazují · diagnostika nevolá síť ani negeneruje.</p>
+  <p class="muted">Dnes {{ d.cloudflare.quota.quota_date }} UTC:
+    použito/rezervováno {{ d.cloudflare.quota.used_neurons }} neuronů
+    z interního stropu {{ d.cloudflare.quota.daily_internal_cap_neurons }},
+    zbývá {{ d.cloudflare.quota.remaining_neurons }}.
+    Workers Free má {{ d.cloudflare.workers_free_daily_neurons }} denně,
+    reset {{ d.cloudflare.quota.resets_at }}.</p>
+  {% if d.cloudflare.blockers %}
+  <ul>{% for blocker in d.cloudflare.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% for warning in d.cloudflare.warnings %}
+  <p class="flash warn">{{ warning }}</p>
+  {% endfor %}
+  <form method="get" action="/manager/candidates" class="filters">
+    <input type="hidden" name="product_id" value="{{ selected_product or '' }}">
+    <input type="hidden" name="batch_id" value="{{ selected_batch or '' }}">
+    <input type="hidden" name="status" value="{{ selected_status }}">
+    <label>Počet <input type="number" name="cf_count" min="1" max="100"
+      value="{{ d.cloudflare_estimate.count if d.cloudflare_estimate else 8 }}"></label>
+    <label>Šířka <input type="number" name="cf_width" min="256" max="1920"
+      value="{{ d.cloudflare_estimate.width if d.cloudflare_estimate else 1280 }}"></label>
+    <label>Výška <input type="number" name="cf_height" min="256" max="1920"
+      value="{{ d.cloudflare_estimate.height if d.cloudflare_estimate else 1920 }}"></label>
+    <button class="btn secondary" type="submit">Spočítat odhad</button>
+  </form>
+  {% if d.cloudflare_estimate %}
+  <p class="muted">Odhad: {{ d.cloudflare_estimate.count }}×
+    {{ d.cloudflare_estimate.width }}×{{ d.cloudflare_estimate.height }} =
+    <strong>{{ d.cloudflare_estimate.estimated_neurons }} neuronů</strong>
+    ({{ d.cloudflare_estimate.estimated_neurons_per_image }} / obrázek);
+    po generování by zbývalo
+    {{ d.cloudflare_estimate.remaining_after_neurons }}.
+    {% if d.cloudflare_estimate.fits_internal_cap %}
+    Vejde se do interního stropu.
+    {% else %}
+    <strong>Nevejde se do interního stropu; generování se nespustí.</strong>
+    {% endif %}</p>
+  {% endif %}
+  <p class="muted">Account ID a token zadej v
+    <a href="/settings">Nastavení</a> jen lokálně; nikdy je neposílej
+    do chatu ani GitHubu. Živé generování spouští Muse až po tvém
+    potvrzení odhadu.</p>
+  {% endif %}
+</section>
+
 {% if not d.db_exists %}
 <p class="muted">Databáze řídicí vrstvy zatím neexistuje.
 <a href="/manager">Import spustíš na stránce Řídicí vrstva</a>.</p>

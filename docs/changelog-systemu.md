@@ -411,6 +411,27 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   195, R88/W82/X18/D7; write klíč vidí 188), katalog přegenerován.
   Detail: `docs/lokalni-kompozice-tisk.md`.
 
+## v2.21 — Cloudflare kvóta a diagnostika, bod 128 (22. 12. 2026)
+
+- Migrace v13: `generation_quota_ledger` a
+  `generation_runs.quota_ledger_id`. Denní UTC ledger atomicky
+  rezervuje celý odhad před sítí proti internímu stropu
+  8 000 neuronů (Workers Free 10 000); nad strop se klient ani
+  nevytvoří a generování se nespustí.
+- Maskované GUI pole Cloudflare Account ID/tokenu v Nastavení,
+  netajné volby stropu/timeoutu/pokusů v `config.json` i MCP
+  whitelistu. Tajemství přes MCP nelze číst ani zapisovat a
+  diagnostika ukazuje jen nastaveno/nenastaveno.
+- GUI `/manager/candidates` má kartu kvóty, lokální diagnostiky a
+  odhadu; `generation_estimate` vrací sekci `cloudflare`.
+- Hlídané živé generování kandidátů dávky jako MCP job ukládá
+  soubory do `00_Candidates/batch-<id>/`, eviduje původ a účtuje
+  částečné/nejisté chyby konzervativně. Dvoufázové potvrzení a
+  souhlas majitele s odhadem jsou povinné.
+- Čtyři nové MCP nástroje (celkem 199, R91/W82/X19/D7; write klíč
+  vidí 192), katalog přegenerován. Detail:
+  `docs/cloudflare-kvota-diagnostika.md`.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se
