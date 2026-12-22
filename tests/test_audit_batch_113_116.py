@@ -324,7 +324,7 @@ def test_kazdy_novy_nastroj_se_zavola(env, monkeypatch):
     from mcp_server import access, service_layer
 
     new_tools = set(service_layer.TOOLS) - OLD_TOOLS
-    assert len(new_tools) == 118
+    assert len(new_tools) == 119
     assert set(service_layer.TOOLS) == set(access.TOOL_RISK)
     # Každý zápis má dry_run+idempotency, D má confirm.
     import inspect

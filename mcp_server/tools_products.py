@@ -255,6 +255,57 @@ def _folder_stats(path: Path) -> Dict[str, Any]:
 # Produkty: úprava, mazání, delivery URL, vazba
 # ---------------------------------------------------------------------------
 
+
+@mcp_tool("product_create")
+def product_create(kind: str, sku: str, slug: str, title: str,
+                   description: str = "", tags: Optional[List[str]] = None,
+                   price: float = 7.9, dry_run: bool = False,
+                   idempotency_key: str = "") -> dict:
+    """Založí nový produkt ve skladu (složka + listing_data.json, W).
+
+    SKU ve formátu SP-YYMMDD-SEQ-S/B podle druhu, slug bez mezer.
+    Vytvoří podsložky 01_Print_Files, 02_Marketing_Assets,
+    03_Metadata, 04_Delivery a metadata; soubory se pak nahrávají
+    přes file_upload target=product a evidence přes
+    manager_import_products. Existující složka/SKU se odmítne.
+    Na Etsy se nic neposílá.
+    """
+    from gui import products
+    from manager.atomic_json import atomic_write_json
+
+    if kind not in ("single", "bundle"):
+        raise ValueError("kind musí být 'single' nebo 'bundle'.")
+    suffix = "S" if kind == "single" else "B"
+    if not re.fullmatch(rf"SP-\d{{6}}-\d{{2}}-{suffix}", str(sku)):
+        raise ValueError(
+            f"SKU musí mít formát SP-YYMMDD-SEQ-{suffix} pro {kind}.")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", str(slug)):
+        raise ValueError("slug smí obsahovat jen písmena, čísla, - a _.")
+    clean_title, clean_tags, clean_price = _validate_product_fields(
+        title, tags or [], price)
+    folder = f"{sku}_{slug}"
+    base = products.kinds()[kind][1]
+    path = base / folder
+    plan = {"action": "product_create", "kind": kind, "folder": folder,
+            "sku": sku, "title": clean_title, "price": clean_price,
+            "ready": not path.exists(),
+            "blockers": [] if not path.exists() else
+            [f"Složka {folder} už ve skladu existuje."]}
+    if dry_run:
+        return {"dry_run": True, **plan}
+    if path.exists():
+        raise ValueError(plan["blockers"][0])
+    for sub in ("01_Print_Files", "02_Marketing_Assets",
+                "03_Metadata", "04_Delivery"):
+        (path / sub).mkdir(parents=True)
+    atomic_write_json(path / "03_Metadata" / "listing_data.json", {
+        "sku": sku, "title": clean_title,
+        "description_generated": str(description or ""),
+        "seo_tags": clean_tags,
+        "pricing": {"currency": "EUR", "amount": clean_price},
+        "file_paths": {}})
+    return {**plan, "created": True}
+
 @mcp_tool("product_update")
 def product_update(kind: str, folder: str,
                    title: Optional[str] = None,
@@ -1114,6 +1165,7 @@ def mockup_template_remove(template: str, dry_run: bool = True,
 # ---------------------------------------------------------------------------
 
 TOOLS_114: Dict[str, Any] = {
+    "product_create": product_create,
     "product_update": product_update,
     "product_delete": product_delete,
     "products_bulk_zip": products_bulk_zip,
@@ -1134,6 +1186,7 @@ TOOLS_114: Dict[str, Any] = {
 }
 
 RISK_114: Dict[str, str] = {
+    "product_create": "W",
     "product_update": "W",
     "product_delete": "D",
     "products_bulk_zip": "W",

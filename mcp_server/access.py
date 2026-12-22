@@ -138,6 +138,7 @@ TOOL_RISK: Dict[str, str] = {
     "mockup_render_source": "R",
     "mockup_template_get": "R",
     # W
+    "product_create": "W",
     "product_update": "W",
     "products_bulk_zip": "W",
     "product_delivery_url_set": "W",

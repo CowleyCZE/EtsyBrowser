@@ -2413,6 +2413,24 @@
       "description": "Připraví archivní ZIP tiskových souborů produktu (W, úloha)."
     },
     {
+      "name": "product_create",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Založí nový produkt ve skladu (složka + listing_data.json, W)."
+    },
+    {
       "name": "product_delete",
       "risk": "D",
       "scopes": [
