@@ -2,8 +2,9 @@
 
 Offline kontroly bez síťových volání: databáze (existence, integrita,
 verze schématu), volné místo na disku, stav úloh a čekajících schválení,
-stáří poslední zálohy a přítomnost klíčů/tokenu (jen ano/ne, hodnoty se
-nikdy nečtou do výstupu). Živé ověření klíčů dělá gui.diagnostics.
+stáří poslední zálohy i cloud exportu (vč. verify otisků posledního
+balíčku) a přítomnost klíčů/tokenu (jen ano/ne, hodnoty se nikdy
+nečtou do výstupu). Živé ověření klíčů dělá gui.diagnostics.
 
 Monitoring nikdy nevyhodí výjimku kvůli stavu prostředí: selhání
 jednotlivé kontroly (poškozená databáze, nečitelná složka záloh,
@@ -31,9 +32,20 @@ MIN_FREE_GB = 1.0
 WARN_FREE_GB = 5.0
 BACKUP_WARN_DAYS = 7
 BACKUP_CRITICAL_DAYS = 30
-KEY_ENV_NAMES = ("GROQ_API_KEY", "POLLINATIONS_API_KEY", "ETSY_API_KEY")
+KEY_ENV_NAMES = ("GROQ_API_KEY", "OPENROUTER_API_KEY", "POLLINATIONS_API_KEY",
+                 "ETSY_API_KEY", "ETSY_SHARED_SECRET", "ETSY_SHOP_ID")
+KEY_TIPS = {
+    "OPENROUTER_API_KEY": "Doplň v Nastavení, jinak záloha textů při "
+                          "výpadku Groqu neběží.",
+    "ETSY_SHARED_SECRET": "Doplň v Nastavení (oauth/.env); bez něj Etsy "
+                          "API odmítne požadavky.",
+    "ETSY_SHOP_ID": "Doplň v Nastavení; zjistí ho připojení k Etsy.",
+}
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ENV_FILES = (PROJECT_ROOT / "oauth" / ".env", PROJECT_ROOT / ".env")
+# Stejná výchozí složka jako manager.cloud_backup / MCP manager_cloud_backup.
+DEFAULT_CLOUD_EXPORT_DIR = PROJECT_ROOT / "data" / "cloud-export"
+CLOUD_EXPORT_WARN_DAYS = BACKUP_WARN_DAYS
 
 
 def _check(name: str, severity: str, detail: str, tip: str = "") -> dict:
@@ -180,6 +192,83 @@ def _backup_check(backup_dir: Path, now: datetime, db_exists: bool = True) -> di
                   "" if severity == OK else "Vytvoř novou zálohu a export do cloudu.")
 
 
+def _cloud_export_check(export_dir: Path, now: datetime) -> dict:
+    """Stáří a verify posledního cloud export balíčku (bod 104).
+
+    Chybějící, starý (nad CLOUD_EXPORT_WARN_DAYS) nebo neověřitelný
+    export je WARN, ne CRITICAL: cloud kopie je druhá vrstva vedle
+    lokální zálohy databáze, jejíž chybění/stáří hlásí vlastní
+    kontrola. Stáří se počítá z manifestu balíčku (created_at),
+    ne z mtime souboru, který kopírování/synchronizace přepíše.
+    """
+    from manager import cloud_backup
+
+    tip = ("Vytvoř nový export (manager_cloud_backup) a nech ho "
+           "synchronizovat podle docs/cloudove-zalohy.md.")
+    try:
+        bundles = sorted(
+            list(export_dir.glob("etsybrowser-zaloha-*.zip"))
+            + list(export_dir.glob("etsybrowser-zaloha-*.zip.enc")),
+            key=lambda p: p.stat().st_mtime) \
+            if export_dir.is_dir() else []
+    except Exception:  # noqa: BLE001 - monitoring nesmí spadnout
+        logger.exception("Monitoring: složku cloud exportu nelze přečíst (%s)",
+                         export_dir)
+        return _check("Cloud export zálohy", WARN,
+                      "Složku cloud exportu nelze přečíst.", tip)
+    if not bundles:
+        return _check("Cloud export zálohy", WARN,
+                      "Žádný cloud export nenalezen — mimo notebook "
+                      "nemusí být žádná kopie zálohy.", tip)
+    latest = bundles[-1]
+    if latest.name.endswith(".zip.enc"):
+        # Šifrovaný balíček (bod 107) monitoring bez hesla neověří;
+        # hlásí aspoň stáří z mtime a verify nechá na majiteli.
+        age_days = (now.timestamp() - latest.stat().st_mtime) / 86400
+        return _check("Cloud export zálohy", WARN,
+                      f"Poslední export {latest.name} před {age_days:.1f} "
+                      "dny je šifrovaný; verify bez hesla nelze provést.",
+                      "Ověř balíček ručně s heslem podle "
+                      "docs/cloudove-zalohy.md.")
+    try:
+        verified = cloud_backup.verify_export_bundle(latest)
+    except Exception:  # noqa: BLE001 - poškozený balíček = WARN, ne pád
+        logger.exception("Monitoring: cloud export nelze ověřit (%s)", latest)
+        return _check("Cloud export zálohy", WARN,
+                      f"Poslední export {latest.name} nelze ověřit "
+                      "(poškozený balíček nebo chybí manifest).", tip)
+    created = None
+    raw_created = verified.get("created_at")
+    if isinstance(raw_created, str) and raw_created:
+        try:
+            created = datetime.fromisoformat(raw_created)
+        except ValueError:
+            created = None
+    if created is None:
+        created = datetime.fromtimestamp(latest.stat().st_mtime)
+    now_cmp = now
+    if created.tzinfo is not None and now_cmp.tzinfo is None:
+        now_cmp = now_cmp.astimezone()
+    elif created.tzinfo is None and now_cmp.tzinfo is not None:
+        created = created.astimezone()
+    age_days = (now_cmp - created).total_seconds() / 86400
+    if not verified.get("ok"):
+        mismatches = verified.get("mismatches") or []
+        detail = (f"Poslední export {latest.name} před {age_days:.1f} dny, "
+                  "verify ale nesedí"
+                  + (f" ({'; '.join(mismatches[:3])})" if mismatches else "")
+                  + ".")
+        return _check("Cloud export zálohy", WARN, detail, tip)
+    if age_days > CLOUD_EXPORT_WARN_DAYS:
+        return _check("Cloud export zálohy", WARN,
+                      f"Poslední export {latest.name} je starý "
+                      f"{age_days:.1f} dny (verify OK, "
+                      f"souborů {verified.get('files')}).", tip)
+    return _check("Cloud export zálohy", OK,
+                  f"Poslední export {latest.name} před {age_days:.1f} dny, "
+                  f"verify OK (souborů {verified.get('files')}).")
+
+
 def _disk_check(db_path: Path) -> dict:
     try:
         anchor = db_path.parent if db_path.parent.exists() else Path.cwd()
@@ -255,12 +344,14 @@ def run_monitoring(db_path: str | Path | None = None,
                    env: dict | None = None,
                    token_file: str | Path | None = None,
                    now: datetime | None = None,
-                   env_files: list[str | Path] | tuple | None = None) -> dict:
+                   env_files: list[str | Path] | tuple | None = None,
+                   cloud_export_dir: str | Path | None = None) -> dict:
     """Vrátí seznam kontrol a souhrn; nikdy nevyhodí výjimku kvůli stavu.
 
     Bez ``db_path`` použije ``manager.backup.manager_db_path()``
     (tedy i cestu z ``MANAGER_DB_PATH``), stejně jako GUI přehledy,
-    zálohy a cloud export.
+    zálohy a cloud export. Bez ``cloud_export_dir`` kontroluje
+    výchozí ``data/cloud-export`` v kořeni projektu.
     """
     try:
         resolved_db = Path(db_path) if db_path else backup_mod.manager_db_path()
@@ -275,6 +366,9 @@ def run_monitoring(db_path: str | Path | None = None,
         ("Databáze řídicí vrstvy", lambda: _database_checks(resolved_db)),
         ("Volné místo na disku", lambda: [_disk_check(resolved_db)]),
         ("Záloha databáze", lambda: [_backup_check(backup_path, now, resolved_db.is_file())]),
+        ("Cloud export zálohy", lambda: [_cloud_export_check(
+            Path(cloud_export_dir) if cloud_export_dir
+            else DEFAULT_CLOUD_EXPORT_DIR, now)]),
     ):
         try:
             checks.extend(fn())
@@ -294,7 +388,8 @@ def run_monitoring(db_path: str | Path | None = None,
         checks.append(_check(
             f"Klíč {name}", OK if present else WARN,
             "Nastaven (hodnota se nezobrazuje)." if present else "Není nastaven.",
-            "" if present else "Doplň v Nastavení, pokud ho používáš."))
+            "" if present else KEY_TIPS.get(
+                name, "Doplň v Nastavení, pokud ho používáš.")))
     if token_file is not None:
         try:
             checks.append(_token_check(Path(token_file), now))

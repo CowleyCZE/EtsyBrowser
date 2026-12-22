@@ -1,5 +1,5 @@
 {
-  "_comment": "Priklad konfigurace. Zkopiruj na config.json a uprav. Prihlasovaci udaje vzdy do .env (ETSY_EMAIL, ETSY_PASSWORD), ne sem. Sekce prices je jednotny zdroj vychozich cen vsech skriptu (super_robot, uploader, migrate_products).",
+  "_comment": "Priklad konfigurace. Zkopiruj na config.json a uprav. Prihlasovaci udaje vzdy do .env (ETSY_EMAIL, ETSY_PASSWORD), ne sem. Sekce prices je jednotny zdroj vychozich cen vsech skriptu (super_robot, uploader, migrate_products). publish_listings záměrně chybí: Selenium fallback ukládá jen koncepty a publish_listings=true kód odmítne (bod 94).",
   "etsy_url": "https://www.etsy.com/your/shops/YOUR_SHOP/manage",
   "email": "",
   "password": "",
@@ -20,8 +20,8 @@
     "timeout": 60
   },
   "prices": {
-    "single": 5.90,
-    "bundle": 9.90
+    "single": 5.9,
+    "bundle": 9.9
   },
   "paths": {
     "_comment": "Volitelne presmerovani slozek (GUI-3). Prazdne/chybejici = vychozi cesty v automation/. Relativni cesty se resi vuci koreni projektu. Upravuj pres GUI: Nastaveni -> Cesty ke slozkam.",
@@ -30,7 +30,7 @@
     "archive": ""
   },
   "image": {
-    "_comment": "Model obrazku se nastavuje v .env (POLLINATIONS_MODEL, prazdne = black-forest-labs/flux.1-schnell).",
+    "_comment": "Model obrazku se nastavuje v .env (POLLINATIONS_MODEL, prazdne = black-forest-labs/flux.1-schnell). Rozměry musí být 256–4096 px na stranu a max 16777216 pixelů (bod 108).",
     "width": 1536,
     "height": 2048,
     "upscaler": "none",
@@ -41,9 +41,25 @@
   },
   "research": {
     "_comment": "Pruzkum trhu pro Novy Bundle: min/max doporucene ceny v EUR, pocet testovanych nik, kurzy do EUR pro ceny z inzeratu.",
-    "min_price": 3.90,
-    "max_price": 29.90,
+    "min_price": 3.9,
+    "max_price": 29.9,
     "candidates": 6,
-    "fx_to_eur": {"USD": 0.86, "GBP": 1.15, "CAD": 0.63, "AUD": 0.56, "CHF": 1.06}
-  }
+    "fx_to_eur": {
+      "USD": 0.86,
+      "GBP": 1.15,
+      "CAD": 0.63,
+      "AUD": 0.56,
+      "CHF": 1.06
+    }
+  },
+  "login_url": "https://www.etsy.com/signin",
+  "new_listing_url": "",
+  "mcp_health": false,
+  "auto_queue": false,
+  "print_sizes": [],
+  "ai_generated": true,
+  "etsy_category_search": "Digital Prints",
+  "etsy_category_subtype": "Digital",
+  "etsy_category_inline_id": "",
+  "processed_rows_file": ""
 }

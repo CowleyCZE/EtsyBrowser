@@ -325,6 +325,24 @@ def import_products(conn: sqlite3.Connection, warehouse_root: str | Path) -> dic
                "znovu a ID v listing_data.json opravit podle "
                "skutečných draftů, případně je odstranit.")
     conn.commit()
+    # Reconciliace (bod 107): čekající pending-sync záznamy (Etsy akce
+    # proběhla, evidence selhala) se při importu ohlásí, aby nesoulad
+    # nezůstal tichý; import je sám neuzavírá.
+    try:
+        row = conn.execute("PRAGMA database_list").fetchone()
+        db_file = row[2] if row and len(row) > 2 else None
+        if db_file:
+            from manager import pending_sync
+
+            for entry in pending_sync.list_pending_sync(db_path=db_file):
+                _issue(report, "pending_sync", root,
+                       "Čeká reconciliace vícekrokové operace "
+                       f"{entry.get('action')} (záznam {entry.get('id')}, "
+                       f"detail {entry.get('detail')}); ověř stav na "
+                       "Etsy i v lokální evidenci a záznam uzavři přes "
+                       "manager.pending_sync.resolve_pending_sync.")
+    except Exception:  # noqa: BLE001 - report importu nesmí spadnout
+        pass
     return report
 
 

@@ -416,11 +416,17 @@ def product_detail(kind: str, folder: str) -> dict:
 
 
 @mcp_tool("gui_diagnostics")
-def gui_diagnostics() -> List[dict]:
-    """Diagnostika GUI: klíče, token, konfigurace (bez volání živých API)."""
+def gui_diagnostics(network: bool = False) -> List[dict]:
+    """Diagnostika GUI: klíče, token, konfigurace; výchozí je offline.
+
+    Bez parametru jen lokální kontroly přítomnosti klíčů (žádná síť,
+    žádný zápis). ``network=True`` navíc ověří klíče negenerujícími
+    GET dotazy (Groq /models, OpenRouter /key, Pollinations
+    /account/balance) — nic negeneruje ani nespotřebuje kredity.
+    """
     from gui import diagnostics
 
-    return diagnostics.run_checks()
+    return diagnostics.run_checks(network=network)
 
 
 @mcp_tool("etsy_status")

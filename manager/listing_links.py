@@ -132,7 +132,8 @@ def all_db_links(db_path=None) -> dict:
     if not path.is_file():
         return result
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        conn.execute("PRAGMA busy_timeout = 5000")
         try:
             columns = {row[1] for row in conn.execute(
                 "PRAGMA table_info(listings)")}
@@ -191,12 +192,10 @@ def lookup_db_link(sku=None, folder=None, db_path=None) -> dict | None:
 
 
 def _atomic_write_json(path: Path, data) -> None:
-    import json
+    """Atomický zápis přes společný helper (bod 107)."""
+    from manager.atomic_json import atomic_write_json
 
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False),
-                   encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_json(path, data)
 
 
 def remove_unverified_link(product_dir, sku=None, registry_path=None,
@@ -261,8 +260,9 @@ def remove_unverified_link(product_dir, sku=None, registry_path=None,
     path = _db_path(db_path)
     if path.is_file():
         try:
-            conn = sqlite3.connect(path)
-            conn.row_factory = sqlite3.Row
+            from manager import db as manager_db
+
+            conn = manager_db.connect(path)
             columns = {row[1] for row in conn.execute(
                 "PRAGMA table_info(listings)")}
             verified_col = ("link_verified_at"
@@ -352,9 +352,29 @@ def remove_unverified_link(product_dir, sku=None, registry_path=None,
                      f"(SKU {sku}); listing na Etsy se nemění."))
             conn.commit()
             result["database"] = True
-    except Exception:
+    except Exception as exc:
         if conn is not None:
             conn.rollback()
+        # Vícekroková operace (metadata/registr/DB) není atomická
+        # napříč úložišti: co už proběhlo, se eviduje jako
+        # pending-sync k reconciliaci místo tichého nesouladu (107).
+        if result["metadata"] or result["registry"] or result["database"]:
+            try:
+                from manager import pending_sync
+
+                entry = pending_sync.record_pending_sync(
+                    "remove_unverified_link",
+                    {"sku": sku, "removed_ids": sorted(removed_ids),
+                     "product_dir": str(product_dir),
+                     "registry_path": str(registry_path)
+                     if registry_path else None,
+                     "completed": {k: result[k] for k in
+                                   ("metadata", "registry", "database")},
+                     "metadata_backup": result["metadata_backup"]},
+                    error=exc, db_path=path)
+                result["pending_sync_id"] = entry["id"]
+            except Exception:  # noqa: BLE001 - původní chyba má přednost
+                pass
         raise
     finally:
         if conn is not None:

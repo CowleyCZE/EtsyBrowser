@@ -175,10 +175,18 @@ def write_rows(columns: List[str], rows: List[Dict[str, str]]) -> None:
 
 
 def selectors_status() -> Dict[str, Any]:
-    """Kolik selektorů v src/selectors.json je vyplněných (upload jede na vestavěných)."""
+    """Kolik selektorů v src/selectors.json je vyplněných.
+
+    Vyplněné zaznamenané selektory upload použije přednostně,
+    vestavěné zůstávají jako záloha (bod 105).
+    """
     try:
         data = json.loads(SELECTORS_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"total": 0, "empty": 0, "found": False}
+        return {"total": 0, "empty": 0, "filled": 0, "found": False}
+    if not isinstance(data, dict):
+        return {"total": 0, "empty": 0, "filled": 0, "found": False}
     items = [v for k, v in data.items() if not k.startswith("_") and isinstance(v, dict)]
-    return {"total": len(items), "empty": sum(1 for v in items if not v.get("primary")), "found": True}
+    empty = sum(1 for v in items if not v.get("primary"))
+    return {"total": len(items), "empty": empty,
+            "filled": len(items) - empty, "found": True}

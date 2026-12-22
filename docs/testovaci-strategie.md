@@ -50,3 +50,4 @@ StarletteDeprecationWarning):
 | Po bodech 62–68 (lokálně) | 263 | akceptační a bezpečnostní testy |
 | Po opravách z kontroly 12. 12. 2026 (lokálně) | 325 | collect-only celého lokálního stromu; denylist cloud exportu, MANAGER_DB_PATH, monitoring, brány v GUI, single dry-run |
 | Po vylepšeních 1–10 (lokálně) | 340 | schválení v GUI, expirace/spotřebování, brány v automation/, CSV import, migrace v7, CSRF, token v monitoringu |
+| Po bodech 104–109 (lokálně, 22. 12. 2026) | 565 | diagnostika/monitoring, selektory, serverová validace GUI, datová odolnost, limity, konfigurace; CI matice čeká na ruční ci.yml |

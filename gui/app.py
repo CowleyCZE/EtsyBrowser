@@ -377,8 +377,11 @@ def etsy_page(request: Request):
 @app.post("/etsy/test", response_class=HTMLResponse)
 def etsy_test(request: Request):
     result = core.test_etsy_connection()
+    # sync_report stejně jako GET /etsy (bod 106): jinak po testu
+    # spojení karta synchronizace ze stránky zmizela.
     return render(request, "etsy.html", token=core.token_status(), oauth=core.oauth_snapshot(),
-                  test=result, shop_id=core.read_env(core.ENV_PATH).get("ETSY_SHOP_ID", ""))
+                  test=result, shop_id=core.read_env(core.ENV_PATH).get("ETSY_SHOP_ID", ""),
+                  sync_report=sync.load_report())
 
 
 @app.post("/etsy/sync")
@@ -817,11 +820,22 @@ async def mockup_editor_remove(request: Request):
 UPLOADER_KEYS = ["ETSY_EMAIL", "ETSY_PASSWORD"]
 
 
-def _uploader_page(request: Request, columns, rows, errors=None, status_code=200):
+def _uploader_missing_creds():
+    """Chybějící přihlašovací údaje Selenium uploaderu (bod 106).
+
+    Jedna kontrola pro UI (disabled tlačítka) i server (přímý POST
+    bez údajů se odmítne bez založení úlohy).
+    """
     env = core.read_env(core.ENV_PATH)
     cfg = core.read_config()
-    creds_missing = [k for k in UPLOADER_KEYS
-                     if not (env.get(k) or os.environ.get(k) or cfg.get(k.replace("ETSY_", "").lower()))]
+    return [k for k in UPLOADER_KEYS
+            if not (env.get(k) or os.environ.get(k)
+                    or cfg.get(k.replace("ETSY_", "").lower()))]
+
+
+def _uploader_page(request: Request, columns, rows, errors=None, status_code=200):
+    cfg = core.read_config()
+    creds_missing = _uploader_missing_creds()
     return render(
         request, "uploader.html", columns=columns, rows=rows + [{}], saved_count=len(rows), errors=errors or [],
         fields=csvtools.COLUMNS, extras=csvtools.extra_columns(columns), warnings=csvtools.image_warnings(rows),
@@ -860,9 +874,7 @@ async def uploader_run(request: Request):
     errors = csvtools.validate_rows(rows)
     if errors:
         return redirect("/uploader", "Uložený products.csv má chyby: " + " ".join(errors[:3]), "bad")
-    cfg = core.read_config()
-    missing = [k for k in UPLOADER_KEYS
-               if k in tasks.missing_keys(UPLOADER_KEYS) and not cfg.get(k.replace("ETSY_", "").lower())]
+    missing = _uploader_missing_creds()
     if missing:
         return redirect("/uploader", "Chybí v Nastavení: " + ", ".join(missing), "bad")
     headless = form.get("mode") == "headless"
@@ -893,6 +905,10 @@ async def uploader_recorder_run(request: Request):
     url = " ".join(str(form.get("url", "")).split()) or RECORDER_DEFAULT_URL
     if not urlparse(url).scheme in ("http", "https"):
         return redirect("/uploader", "Recorder: adresa musí začínat http:// nebo https://.", "bad")
+    # Recorder uložené přihlašovací údaje nepotřebuje (přihlášení
+    # je ruční v otevřeném prohlížeči), proto je server nevyžaduje;
+    # dřív UI tlačítko bez údajů zakazovalo, což byla nekonzistence
+    # opravená v šabloně (bod 106).
     headless = form.get("mode") == "headless"
     job = _start_job(f"Selector Recorder ({'bez okna' if headless else 'viditelné okno'})",
                      tasks.run_selector_recorder, (url, headless))
@@ -914,6 +930,8 @@ def migrate_page(request: Request, source: str = ""):
 
 @app.post("/migrate/run")
 async def migrate_run(request: Request):
+    from automation import migrate_products
+
     form = await request.form()
     source = str(form.get("source", "")).strip()
     back = "/migrate?source=" + quote(source)
@@ -921,6 +939,12 @@ async def migrate_run(request: Request):
         return redirect(back, "Spuštění je nutné potvrdit zaškrtnutím políčka.", "warn")
     if not os.path.isdir(source):
         return redirect(back, "Zdrojová složka neexistuje.", "bad")
+    # UI tlačítko zakazuje, když není co migrovat; server totéž
+    # vynutí i pro přímý POST, bez založení prázdné úlohy (bod 106).
+    plan = migrate_products.plan_migration(source)
+    if not any(not p["already_migrated"] for p in plan):
+        return redirect(back, "Není co migrovat: ve zdrojové složce nejsou "
+                        "žádné dosud nezmigrované produkty.", "warn")
     job = _start_job(f"Migrace starých produktů z {source}", tasks.run_migration, (source,))
     return redirect(f"/jobs/{job.id}")
 
@@ -1065,6 +1089,38 @@ def _publication_gate_error(path: Path, folder: str) -> Optional[str]:
         conn.close()
 
 
+def _files_uploaded_error(path: Path, folder: str,
+                          product: dict) -> Optional[str]:
+    """None = digitální soubory jsou nahrané; jinak důvod odmítnutí.
+
+    UI aktivaci nabízí jen s files_uploaded v metadatech; server
+    totéž vynutí i pro přímý POST (bod 106), ale uzná i evidenci
+    v databázi řídicí vrstvy (stejně jako MCP aktivace, bod 103).
+    """
+    if product.get("files_uploaded"):
+        return None
+    try:
+        conn, _product_id, listing_id = _manager_product_and_listing(path, folder)
+    except Exception:  # noqa: BLE001 - evidenci nelze ověřit, nepustit dál
+        logger.exception("Kontrola files_uploaded: databázi nelze přečíst")
+        return ("Zveřejnění odmítnuto: databázi řídicí vrstvy nelze "
+                "přečíst, nahrané digitální soubory proto nelze ověřit. "
+                "Zkontroluj stránku Monitoring.")
+    if conn is not None:
+        try:
+            if listing_id is not None:
+                row = conn.execute(
+                    "SELECT files_uploaded FROM listings WHERE id = ?",
+                    (listing_id,)).fetchone()
+                if row and row[0]:
+                    return None
+        finally:
+            conn.close()
+    return ("Zveřejnění odmítnuto: digitální soubory se na Etsy "
+            "nenahrály (files_uploaded), draft nelze zveřejnit. "
+            "Dokonči ho ručně na Etsy, nebo ho smaž a nahraj znovu.")
+
+
 def _deletion_gate_error(path: Path, folder: str) -> Optional[str]:
     """None = mazání smí pokračovat; jinak český důvod odmítnutí.
 
@@ -1202,6 +1258,13 @@ def product_publish(request: Request, kind: str, folder: str):
                         "Nahrání zablokováno: databázi řídicí vrstvy nelze přečíst, "
                         "takže nelze ověřit, zda produkt už nemá vazbu na Etsy. "
                         "Zkontroluj stránku Monitoring.", "bad")
+    # UI tlačítko zakazuje, dokud kontrolní náhled není ready;
+    # server totéž vynutí i pro přímý POST, bez úlohy (bod 106).
+    if not product["preview"]["ready"]:
+        issues = "; ".join(product["preview"]["issues"])
+        return redirect(f"/products/{quote(kind)}/{quote(folder)}",
+                        "Nahrání zablokováno: produkt není připravený "
+                        f"na odeslání na Etsy. {issues}", "bad")
     job = _start_job(f"Nahrání draftu na Etsy: {folder}", tasks.publish_draft, (str(path),))
     return redirect(f"/jobs/{job.id}")
 
@@ -1223,6 +1286,9 @@ async def product_activate(request: Request, kind: str, folder: str):
     gate_error = _publication_gate_error(path, folder)
     if gate_error:
         return redirect(f"/products/{quote(kind)}/{quote(folder)}", gate_error, "bad")
+    files_error = _files_uploaded_error(path, folder, product)
+    if files_error:
+        return redirect(f"/products/{quote(kind)}/{quote(folder)}", files_error, "bad")
     job = _start_job(f"Zveřejnění listingu na Etsy: {folder}", tasks.activate_listing, (str(path),))
     return redirect(f"/jobs/{job.id}")
 
@@ -1240,23 +1306,60 @@ def _not_found(request: Request):
 
 @app.get("/products", response_class=HTMLResponse)
 def products_page(request: Request, q: str = "", status: str = ""):
-    return render(request, "products.html", items=products.list_products(q, status), q=q, status=status)
+    return render(request, "products.html", items=products.list_products(q, status), q=q, status=status,
+                  bulk_max=tasks.BULK_MAX_ITEMS)
 
 
 @app.post("/products/bulk")
 async def products_bulk(request: Request):
-    """V-3: hromadná akce (ZIP / draft na Etsy) nad vybranými produkty jako jedna úloha."""
+    """V-3: hromadná akce (ZIP / draft na Etsy) nad vybranými produkty jako jedna úloha.
+
+    Serverová validace stejně jako UI (bod 106): jen známá akce,
+    limit počtu položek, duplicitní výběr jednou; hromadný draft
+    navíc vyžaduje potvrzení checkboxem a předkontrolu vazeb
+    a připravenosti každého produktu — blokované produkty se
+    vypíšou a úloha se vůbec nezaloží (žádné částečné nahrání).
+    """
     form = await request.form()
     action = str(form.get("action", ""))
-    items = [str(v) for v in form.getlist("pick") if str(v)]
+    items = list(dict.fromkeys(str(v) for v in form.getlist("pick") if str(v)))
+    if action not in tasks.BULK_ACTIONS:
+        return redirect("/products", f"Neznámá hromadná akce: {action or '(prázdná)'}. "
+                        "Povolené akce jsou příprava ZIPů a nahrání draftů.", "bad")
     if not items:
         return redirect("/products", "Nejsou vybrány žádné produkty.", "warn")
+    if len(items) > tasks.BULK_MAX_ITEMS:
+        return redirect("/products", f"Hromadná akce je omezená na "
+                        f"{tasks.BULK_MAX_ITEMS} produktů (vybráno {len(items)}); "
+                        "dávku rozděl na menší části.", "bad")
     for item in items:
         kind, _, folder = item.partition("|")
         try:
             products.product_dir(kind, folder)
         except FileNotFoundError:
             return _not_found(request)
+    if action == "draft":
+        if form.get("confirm") != "on":
+            return redirect("/products", "Hromadné nahrání draftů je nutné potvrdit "
+                            "zaškrtnutím políčka.", "warn")
+        if core.db_links().get("db_error"):
+            return redirect("/products", "Hromadné nahrání zablokováno: databázi "
+                            "řídicí vrstvy nelze přečíst, takže nelze ověřit vazby "
+                            "produktů na Etsy. Zkontroluj stránku Monitoring.", "bad")
+        blocked = []
+        for item in items:
+            kind, _, folder = item.partition("|")
+            product = products.get_product(kind, folder)
+            if product["effective_listing_id"]:
+                blocked.append(f"{folder}: už má listing_id "
+                               f"{product['effective_listing_id']} (duplicitní draft)")
+            elif not product["preview"]["ready"]:
+                blocked.append(f"{folder}: není připravený "
+                               f"({'; '.join(product['preview']['issues'])})")
+        if blocked:
+            return redirect("/products", "Hromadné nahrání draftů zablokováno, "
+                            "úloha se nespustila. Blokované produkty: "
+                            + " | ".join(blocked), "bad")
     label = "Příprava ZIPů ke stažení" if action == "zip" else "Nahrání draftů na Etsy"
     job = _start_job(f"{label} ({core.pocet_produktu(len(items))})", tasks.bulk_action, (items, action))
     return redirect(f"/jobs/{job.id}")

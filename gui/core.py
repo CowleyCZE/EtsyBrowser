@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
+from manager.atomic_json import atomic_write_json
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_PATH = PROJECT_ROOT / ".env"
@@ -143,9 +144,7 @@ def read_config() -> Dict[str, Any]:
 
 
 def write_config(cfg: Dict[str, Any]) -> None:
-    tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(CONFIG_PATH)
+    atomic_write_json(CONFIG_PATH, cfg, indent=2)
 
 
 PATH_FIELDS = [
@@ -281,6 +280,7 @@ def settings_view() -> Dict[str, Any]:
         "paths": path_rows,
         "cfg": cfg,
         "auto_queue": bool(cfg.get("auto_queue", False)),
+        "mcp_health": bool(cfg.get("mcp_health", False)),
         "image": cfg.get("image", {}) if isinstance(cfg.get("image"), dict) else {},
         "research": cfg.get("research", {}) if isinstance(cfg.get("research"), dict) else {},
         "print_sizes": print_sizes_settings(cfg),
@@ -309,6 +309,17 @@ def _num(form, name: str, kind, minimum, errors: List[str], label: str):
         errors.append(f"{label}: hodnota musí být alespoň {minimum}.")
         return None
     return value
+
+
+def _present_empty(form, name: str) -> bool:
+    """Pole formulář skutečně poslal a je prázdné (bod 106).
+
+    Rozlišuje „vyčistit hodnotu“ (prázdné pole z Nastavení) od
+    „pole ve formuláři vůbec není“ (starší/částečný formulář),
+    které uloženou hodnotu nesmí tiše smazat.
+    """
+    value = form.get(name)
+    return value is not None and str(value).strip() == ""
 
 
 def apply_settings(form) -> List[str]:
@@ -395,12 +406,20 @@ def apply_settings(form) -> List[str]:
     if not isinstance(image, dict):
         image = {}
         cfg["image"] = image
+    # Prázdné pole = vyčistit uloženou hodnotu zpět na výchozí (bod 106);
+    # chybějící pole hodnotu ponechá (částečný formulář).
     if image_width is not None:
         image["width"] = int(image_width)
+    elif _present_empty(form, "image_width"):
+        image.pop("width", None)
     if image_height is not None:
         image["height"] = int(image_height)
+    elif _present_empty(form, "image_height"):
+        image.pop("height", None)
     if upscaler_timeout is not None:
         image["upscaler_timeout"] = upscaler_timeout
+    elif _present_empty(form, "image_upscaler_timeout"):
+        image.pop("upscaler_timeout", None)
     if upscaler_gpu is not None:
         image["upscaler_gpu"] = upscaler_gpu
     else:
@@ -418,10 +437,16 @@ def apply_settings(form) -> List[str]:
         cfg["research"] = research
     if research_min is not None:
         research["min_price"] = research_min
+    elif _present_empty(form, "research_min_price"):
+        research.pop("min_price", None)
     if research_max is not None:
         research["max_price"] = research_max
+    elif _present_empty(form, "research_max_price"):
+        research.pop("max_price", None)
     if research_candidates is not None:
         research["candidates"] = int(research_candidates)
+    elif _present_empty(form, "research_candidates"):
+        research.pop("candidates", None)
     fx = research.get("fx_to_eur")
     fx = fx if isinstance(fx, dict) else {}
     fx.update(fx_rates)
@@ -441,29 +466,60 @@ def apply_settings(form) -> List[str]:
         cfg.pop("print_sizes", None)  # nic (nebo vše) vybráno = výchozí sada podle orientace
 
     prices = cfg.setdefault("prices", {})
+    if not isinstance(prices, dict):
+        prices = {}
+        cfg["prices"] = prices
     if price_single is not None:
         prices["single"] = price_single
+    elif _present_empty(form, "price_single"):
+        prices.pop("single", None)  # prázdné pole = výchozí cena
     if price_bundle is not None:
         prices["bundle"] = price_bundle
+    elif _present_empty(form, "price_bundle"):
+        prices.pop("bundle", None)
+    if not prices:
+        cfg.pop("prices", None)
     if delay_min is not None:
         cfg["delay_min"] = delay_min
+    elif _present_empty(form, "delay_min"):
+        cfg.pop("delay_min", None)
     if delay_max is not None:
         cfg["delay_max"] = delay_max
+    elif _present_empty(form, "delay_max"):
+        cfg.pop("delay_max", None)
     if max_per_hour is not None:
         cfg["max_products_per_hour"] = max_per_hour
+    elif _present_empty(form, "max_products_per_hour"):
+        cfg.pop("max_products_per_hour", None)
     cfg["headless"] = form.get("headless") == "on"
     cfg["auto_queue"] = form.get("auto_queue") == "on"
+    # Dohled MCP serveru (bod 106): přepínač v Nastavení posílá skrytý
+    # marker, aby částečný formulář bez pole hodnotu tiše nevypnul
+    # (nezaškrtnutý checkbox se totiž vůbec neposílá).
+    if form.get("mcp_health_present") is not None:
+        cfg["mcp_health"] = form.get("mcp_health") == "on"
     etsy_url = str(form.get("etsy_url", "")).strip()
     if etsy_url:
         cfg["etsy_url"] = etsy_url
+    elif _present_empty(form, "etsy_url"):
+        cfg.pop("etsy_url", None)  # prázdné pole = výchozí URL
     groq = cfg.setdefault("groq", {})
+    if not isinstance(groq, dict):
+        groq = {}
+        cfg["groq"] = groq
     model = str(form.get("groq_model", "")).strip()
     if model:
         groq["model"] = model
+    elif _present_empty(form, "groq_model"):
+        groq.pop("model", None)  # prázdné pole = výchozí model
     if groq_timeout is not None:
         groq["timeout"] = groq_timeout
+    elif _present_empty(form, "groq_timeout"):
+        groq.pop("timeout", None)
     if groq_retries is not None:
         groq["max_retries"] = groq_retries
+    elif _present_empty(form, "groq_max_retries"):
+        groq.pop("max_retries", None)
     # Sekci openrouter měníme jen když ji formulář skutečně poslal (starší
     # formuláře/testy bez těchto polí zálohu nesmějí tiše vypnout).
     try:
@@ -478,8 +534,12 @@ def apply_settings(form) -> List[str]:
         openrouter["enabled"] = form.get("openrouter_enabled") == "on"
         if openrouter_model:
             openrouter["model"] = openrouter_model
+        elif _present_empty(form, "openrouter_model"):
+            openrouter.pop("model", None)  # prázdné pole = výchozí model
         if openrouter_timeout is not None:
             openrouter["timeout"] = openrouter_timeout
+        elif _present_empty(form, "openrouter_timeout"):
+            openrouter.pop("timeout", None)
     write_config(cfg)
     apply_paths(cfg)
 
@@ -679,37 +739,23 @@ def link_warning(etsy: Dict[str, Any], db_link: Optional[Dict[str, Any]] = None,
 
 
 def list_products() -> List[Dict[str, Any]]:
-    items: List[Dict[str, Any]] = []
-    links = db_links()
-    for kind, base in (("Single", SINGLES_DIR), ("Bundle", BUNDLES_DIR)):
-        if not base.is_dir():
-            continue
-        for folder in base.iterdir():
-            if not folder.is_dir():
-                continue
-            data: Dict[str, Any] = {}
-            try:
-                data = json.loads((folder / "03_Metadata" / "listing_data.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                pass
-            etsy = data.get("etsy") or {}
-            sku = data.get("sku", "") or folder.name.split("_")[0]
-            db_link = db_link_for(links, sku, folder.name)
-            registry_id = registry_listing_id(str(sku))
-            items.append(
-                {
-                    "kind": kind,
-                    "folder": folder.name,
-                    "sku": data.get("sku", ""),
-                    "title": data.get("title") or folder.name,
-                    "status": status_label(etsy, db_link, registry_id),
-                    "listing_id": etsy.get("listing_id") or registry_id or (
-                        db_link.get("etsy_listing_id") if db_link else None),
-                    "link_warning": link_warning(etsy, db_link, registry_id),
-                    "mtime": folder.stat().st_mtime,
-                }
-            )
-    items.sort(key=lambda i: i["mtime"], reverse=True)
+    """Produkty skladu pro dashboard (bod 106: jedna implementace).
+
+    Jediná implementace výpisu skladu je gui.products.list_products;
+    tady se jen přizpůsobí tvar pro dashboard (kind = popisek
+    Single/Bundle, listing_id = efektivní vazba přes metadata,
+    registr i databázi) a doplní kind_key pro odkazy na detail.
+    Import je líný, protože gui.products importuje tento modul.
+    """
+    from . import products as warehouse
+
+    items = []
+    for item in warehouse.list_products():
+        adapted = dict(item)
+        adapted["kind_key"] = item["kind"]
+        adapted["kind"] = item["kind_label"]
+        adapted["listing_id"] = item["effective_listing_id"]
+        items.append(adapted)
     return items
 
 

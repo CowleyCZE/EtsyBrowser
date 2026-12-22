@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 import requests
+from manager.atomic_json import atomic_write_json
 
 SCHEMA_VERSION = 1
 MIN_IMAGES, MAX_IMAGES, DEFAULT_IMAGES = 3, 12, 5
@@ -818,9 +819,7 @@ def save_research(research: dict, directory: os.PathLike) -> str:
     while (folder / f"{rid}.json").exists():
         n += 1
         rid = f"{base}-{n}"
-    tmp = folder / f"{rid}.json.tmp"
-    tmp.write_text(json.dumps(research, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(folder / f"{rid}.json")
+    atomic_write_json(folder / f"{rid}.json", research)
     return rid
 
 

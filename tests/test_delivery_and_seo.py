@@ -392,10 +392,13 @@ def test_generate_image_retries_then_succeeds(monkeypatch):
     calls = []
 
     class _Resp:
+        headers = {}
         def __init__(self, status_code, content=b""):
             self.status_code, self.content, self.text = status_code, content, ""
+        def iter_content(self, chunk_size=1):
+            yield self.content
 
-    def fake_get(url, headers=None, params=None, timeout=None):
+    def fake_get(url, headers=None, params=None, timeout=None, stream=False):
         calls.append(url)
         if len(calls) < 3:
             return _Resp(429)
@@ -415,9 +418,9 @@ def test_generate_image_client_error_does_not_retry(monkeypatch):
     calls = []
 
     class _Resp:
-        status_code, content, text = 401, b"", "unauthorized"
+        status_code, content, text, headers = 401, b"", "unauthorized", {}
 
-    def fake_get(url, headers=None, params=None, timeout=None):
+    def fake_get(url, headers=None, params=None, timeout=None, stream=False):
         calls.append(url)
         return _Resp()
 

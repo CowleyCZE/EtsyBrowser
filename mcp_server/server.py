@@ -21,9 +21,8 @@ from pydantic import BaseModel
 from mcp_server import service_layer
 from mcp_server.service_layer import MCPSettings, load_settings
 
-# Nástroje, které něco zapisují (lokální soubory, zálohy, fronta úloh) —
-# nejsou read-only; obchodní akce na Etsy (publikace, cena, mazání)
-# přijdou v MCP-5 se schvalovacími branami.
+# Nástroje, které něco zapisují (lokální soubory, zálohy, fronta úloh
+# nebo živé Etsy) — nejsou read-only.
 WRITE_TOOLS = frozenset({
     "manager_backup_database",
     "manager_cloud_backup",
@@ -41,6 +40,13 @@ WRITE_TOOLS = frozenset({
     "jobs_cancel",
     "etsy_activate_listing",
     "etsy_delete_draft",
+})
+
+# Čtecí nástroje, které na výslovné vyžádání sahají na síť (bod 104):
+# gui_diagnostics je výchozí offline a ani se sítí nic nezapisuje ani
+# negeneruje, proto zůstává readOnlyHint=True, ale openWorldHint=True.
+OPEN_WORLD_TOOLS = frozenset({
+    "gui_diagnostics",
 })
 
 
@@ -61,7 +67,8 @@ def build_mcp(settings: MCPSettings | None = None):
         mcp.tool(
             fn,
             name=name,
-            annotations={"readOnlyHint": name not in WRITE_TOOLS},
+            annotations={"readOnlyHint": name not in WRITE_TOOLS,
+                         "openWorldHint": name in OPEN_WORLD_TOOLS},
         )
 
     _register_resources(mcp)

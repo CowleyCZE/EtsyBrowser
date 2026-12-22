@@ -22,6 +22,7 @@ _PROJECT_ROOT = os.path.dirname(_SCRIPT_DIR)
 if _PROJECT_ROOT not in sys.path:  # spuštění jako `python automation/migrate_products.py`
     sys.path.insert(0, _PROJECT_ROOT)
 
+from manager.atomic_json import atomic_write_json  # noqa: E402
 from src import progress  # noqa: E402
 
 WAREHOUSE_DIR = os.path.join(_PROJECT_ROOT, "automation", "02_Warehouse")
@@ -104,11 +105,9 @@ def _load_state(path: str) -> Dict[str, str]:
 
 
 def _save_state(path: str, state: Dict[str, str]) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    # Atomicky přes společný helper (bod 107): pád uprostřed zápisu
+    # nesmí poškodit evidenci už migrovaných složek.
+    atomic_write_json(path, state)
 
 
 # ---------------------------------------------------------------------------
@@ -166,8 +165,8 @@ def migrate_single(old_path: str, folder_name: str, sku: str, target_dir: str) -
 
     listing = create_listing_data(sku, f"{safe_keyword} Wall Art - Digital Download",
                                   ["wall art", "printable", "digital download"])
-    with open(os.path.join(new_path, "03_Metadata", "listing_data.json"), "w", encoding="utf-8") as f:
-        json.dump(listing, f, indent=2, ensure_ascii=False)
+    atomic_write_json(
+        os.path.join(new_path, "03_Metadata", "listing_data.json"), listing)
     return new_path
 
 
@@ -202,8 +201,8 @@ def migrate_bundle(old_path: str, folder_name: str, sku: str, target_dir: str) -
 
     listing = create_listing_data(sku, f"{safe_keyword} Wall Art Bundle - Set of 5",
                                   ["wall art", "bundle", "printable set"])
-    with open(os.path.join(new_path, "03_Metadata", "listing_data.json"), "w", encoding="utf-8") as f:
-        json.dump(listing, f, indent=2, ensure_ascii=False)
+    atomic_write_json(
+        os.path.join(new_path, "03_Metadata", "listing_data.json"), listing)
     return new_path
 
 

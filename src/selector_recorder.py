@@ -19,6 +19,7 @@ from typing import Optional
 # Přidat src do cesty pro import
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from manager.atomic_json import atomic_write_json
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
@@ -326,8 +327,7 @@ class SelectorRecorder:
         output_file = Path(output_path)
         output_file.parent.mkdir(parents=True, exist_ok=True)
         
-        with open(output_file, 'w', encoding='utf-8') as f:
-            json.dump(output_data, f, indent=2, ensure_ascii=False)
+        atomic_write_json(output_file, output_data)
         
         logger.info(f"Selektory uloženy do: {output_path}")
         

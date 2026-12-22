@@ -111,9 +111,16 @@ data/manager.db-wal
 data/manager.db-shm
 data/backups/
 data/cloud-export/
+# Reconciliační záznamy pending-sync (lokální data, bod 107)
+data/pending_sync.json
+data/pending_sync.json.lock
+data/pending_sync.json.corrupt-*
 
 # Databáze a tokeny kdekoli v stromu (i vlastní MANAGER_DB_PATH)
 *.db
 *.db-wal
 *.db-shm
 *etsy_tokens*.json
+
+# Evidence zpracovaných řádků Selenium uploaderu (lokální data, bod 108)
+data/uploader_processed.json

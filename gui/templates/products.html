@@ -7,7 +7,7 @@
   <input type="text" name="q" value="{{ q }}" placeholder="Hledat podle názvu nebo SKU">
   <select name="status">
     <option value="">Všechny stavy</option>
-    {% for s in ['nový', 'draft na Etsy', 'publikováno', 'nesrovnalost (listing_id bez stavu)', 'nesrovnalost (vazba jen v databázi/registru)'] %}
+    {% for s in ['nový', 'draft na Etsy', 'publikováno', 'neaktivní (Etsy)', 'nesrovnalost (listing_id bez stavu)', 'nesrovnalost (vazba jen v databázi/registru)'] %}
       <option value="{{ s }}" {% if s == status %}selected{% endif %}>{{ s }}</option>
     {% endfor %}
   </select>
@@ -40,6 +40,7 @@
   </div>
   <div class="bulkbar">
     <button class="btn" type="submit" name="action" value="zip">Připravit ZIP ke stažení</button>
+    <label class="check"><input type="checkbox" name="confirm"> Rozumím, že se vybrané produkty nahrají na Etsy jako drafty (max. {{ bulk_max }} najednou; produkty s vazbou na Etsy nebo nepřipravené server odmítne a vypíše).</label>
     <button class="btn secondary" type="submit" name="action" value="draft"
             onclick="return confirm('Nahrát vybrané produkty na Etsy jako drafty?')">Nahrát jako draft</button>
   </div>

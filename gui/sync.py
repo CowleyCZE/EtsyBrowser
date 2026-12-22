@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from src.logger import emit
 
 from . import core, products
+from manager.atomic_json import atomic_write_json
 
 SYNC_STATES = ("active", "draft", "inactive")
 PAGE_SIZE = 100
@@ -135,16 +136,12 @@ def _apply(path: Path, listing: Dict[str, Any], changes: Dict[str, Any]) -> None
         if isinstance(price, dict) and price.get("currency_code"):
             pricing["currency"] = str(price["currency_code"])
     target = path / "03_Metadata" / "listing_data.json"
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(target)
+    atomic_write_json(target, meta, indent=2)
 
 
 def _save_report(report: Dict[str, Any]) -> None:
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = REPORT_PATH.with_name(REPORT_PATH.name + ".tmp")
-    tmp.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(REPORT_PATH)
+    atomic_write_json(REPORT_PATH, report, indent=2)
 
 
 def _update_db_links(verified: List[str], unverified: List[str]) -> str:

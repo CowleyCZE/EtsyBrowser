@@ -161,6 +161,32 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   `allowed_use` nebo vazby na assety bude do doplnění publikaci
   blokovat. Testy 463 → 496 passed, ruff čistý.
 
+## v2.9 — diagnostika, datová odolnost a limity z auditu (22. 12. 2026, lokálně, bez pushe)
+
+- Body 104–108 a 109 (rozpracováno) z auditu funkcí 22. 12. 2026:
+  `gui_diagnostics` je přes MCP výchozí offline a síťové kontroly jsou
+  jen negenerující GET (Pollinations balance místo generování),
+  monitoring hlídá i OPENROUTER_API_KEY, ETSY_SHARED_SECRET,
+  ETSY_SHOP_ID a stáří/verify cloud exportu; zaznamenané selektory
+  Selector Recorderu uploader skutečně používá před vestavěnými
+  (publish selektor nikdy, Selenium jen draft); GUI serverově
+  vynucuje podmínky UI (publish/aktivace/bulk vč. limitu 20 položek,
+  potvrzení a předkontroly vazeb) a drobné nekonzistence jsou
+  opravené vč. přepínače `mcp_health`; restore DB jen při zastavené
+  aplikaci bez wal/shm, cloud export bez symlinků s rozšířeným
+  denylistem, streamováním, volitelným šifrováním heslem a verify
+  s limity dekomprese, atomické JSON zápisy všude, WAL v manager DB
+  a pending-sync reconciliace po selhání evidence; limity rozměrů
+  a odpovědi Pollinations, mrtvý legacy kód pryč, uploader validuje
+  před každým uploadem s evidencí zpracovaných řádků a
+  `driver.quit` ve finally, CSV formula injection escapovaná;
+  konfigurace/závislosti/dokumentace sladěné s kódem (pandas pryč,
+  pydantic a cryptography deklarované, dev závislosti oddělené,
+  horní meze), CI (timeout, concurrency, matice 3.10/3.12,
+  pip-audit, secret-scan) připravené v lokálním `ci.yml` k ručnímu
+  přidání majitelem spolu s bodem 92. Testy 496 → 565 passed,
+  ruff čistý.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

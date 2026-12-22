@@ -38,6 +38,9 @@
     <label>URL správy obchodu <input type="text" name="etsy_url" value="{{ s.cfg.get('etsy_url', '') }}"></label>
     <label class="check"><input type="checkbox" name="headless" {% if s.cfg.get('headless') %}checked{% endif %}> Spouštět prohlížeč bez okna (headless)</label>
     <label class="check"><input type="checkbox" name="auto_queue" {% if s.auto_queue %}checked{% endif %}> Automaticky zpracovávat nové obrázky ve frontě (watchdog)</label>
+    <input type="hidden" name="mcp_health_present" value="1">
+    <label class="check"><input type="checkbox" name="mcp_health" {% if s.mcp_health %}checked{% endif %}> Hlídat MCP server (watchdog kontroluje jeho /health; běží i bez automatické fronty)</label>
+    <p class="muted">Prázdné pole výše (zpoždění, limit, URL) = výchozí hodnota; totéž platí pro ceny, modely a timeouty níže.</p>
   </div>
 
   <div class="card">

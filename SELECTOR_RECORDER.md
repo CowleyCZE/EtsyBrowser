@@ -1,6 +1,6 @@
 # Selector Recorder - Návod k použití
 
-Nástroj pro automatické zaznamenávání CSS selektorů z Etsy formulářů. Slouží k diagnostice selektorů při změně webu Etsy. Pozn.: upload zatím používá vestavěné selektory v kódu (`F_*` v `src/uploader.py`); uložené selektory v `src/selectors.json` ho neovlivňují (stav 13. 12. 2026).
+Nástroj pro automatické zaznamenávání CSS selektorů z Etsy formulářů. Slouží k diagnostice selektorů při změně webu Etsy. Uložené selektory v `src/selectors.json` upload skutečně používá: zaznamenané kandidáty (`primary`, pak `fallback`, pak `xpath`) zkouší přednostně, před vestavěnými selektory v kódu (`F_*` a přihlášení v `src/uploader.py`), které zůstávají jako záloha pro chybějící, prázdné či neplatné záznamy i pro prvky, které zaznamenaný selektor na stránce nenajde (bod 105).
 
 ## Obsah
 
@@ -186,6 +186,23 @@ python -m src.uploader \
   --mode bulk \
   --selectors "src/selectors.json"
 ```
+
+### Které zaznamenané selektory upload použije
+
+| Klíč v selectors.json | Místo použití v uploaderu |
+|---|---|
+| `login_email`, `login_password`, `login_button` | Přihlášení (před vestavěnými kandidáty) |
+| `title_input` | Pole titulku (`F_TITLE`) |
+| `description_editor` | Pole popisu (`F_DESC`) |
+| `price_input` | Pole ceny (`F_PRICE`) |
+| `quantity_input` | Pole množství (`F_QTY`) |
+| `tags_input` | Pole štítků (`F_TAGS`) |
+| `image_upload` | File input fotek (`F_PHOTO_INPUT`) |
+| `save_draft_button` | Tlačítko uložení konceptu (`F_SAVE_DRAFT`) |
+
+Záměrně se nepoužívají: `publish_button` (Selenium fallback ukládá jen koncepty, publikace patří přes Etsy API po schválení majitele), `add_listing` (formulář se otevírá přímou URL), `image_dropzone` (fotky jdou přes file input), `digital_checkbox` (digitální typ určuje kategorie), `category_button` (kategorie se vybírá vyhledáváním) a `shop_section_select` (sekce se při uploadu nenastavuje). Uploader jejich přítomnost zaloguje.
+
+Neplatné záznamy (prázdný `primary`, neřetězcové hodnoty, jQuery `:contains(...)`, které Selenium jako CSS odmítne) se přeskočí a pro daný prvek platí vestavěné selektory. Chybějící soubor nebo neplatný JSON znamená upload čistě na vestavěných selektorech.
 
 ---
 

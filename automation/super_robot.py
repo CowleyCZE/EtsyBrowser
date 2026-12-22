@@ -45,11 +45,13 @@ from src.etsy_enums import WhoMade, WhenMade, ListingType, ListingState, AI_DISC
 from src.progress import Cancelled, check_cancel, report  # průběh/rušení úloh (mimo GUI fronta nic nedělají)
 from src.logger import emit  # print -> logging (úrovně, jediný rotační log, výstup zachytí i GUI úlohy)
 from src.path_safety import resolve_inside_root, sanitize_filename_component
+from manager.atomic_json import atomic_write_json
 
 # --- 1. KONFIGURACE ---
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
-GEMINI_GEN_API_KEY = os.getenv("GEMINI_GEN_API_KEY")
+# GEMINI_GEN_API_KEY používá jen ruční debug skript automation/debug_gemini_curl.py
+# (bod 92/108) — produkční kód ho nenačítá, aby evidence licencí nemátla.
 
 # Etsy konfigurace (tokeny řeší EtsyClient.from_env() z oauth/etsy_tokens.json)
 ETSY_API_KEY = os.getenv("ETSY_API_KEY")
@@ -348,6 +350,58 @@ POLLINATIONS_MODEL_LICENSES = {
 }
 # Strop čekání podle Retry-After, aby úloha nevisela donekonečna.
 POLLINATIONS_MAX_RETRY_WAIT = 180
+# Limity generování (bod 108): rozměry z configu/parametrů nesmí nafouknout
+# náklady Pollen ani RAM notebooku (8 GiB); odpověď API se čte streamovaně
+# s limitem bajtů a pixelů (dekompresní bomba).
+IMAGE_MIN_DIM = 256
+IMAGE_MAX_DIM = 4096
+IMAGE_MAX_PIXELS = 16_777_216  # 4096x4096
+POLLINATIONS_MAX_RESPONSE_BYTES = 25 * 1024 * 1024
+POLLINATIONS_MAX_RESPONSE_PIXELS = 25_000_000
+
+
+def validate_image_dimensions(width, height) -> tuple[int, int]:
+    """Ověří rozměry generovaného obrázku; mimo meze ValueError bez volání API."""
+    try:
+        w, h = int(width), int(height)
+    except (TypeError, ValueError):
+        raise ValueError(f"Rozměry obrázku nejsou čísla: {width!r}x{height!r}") from None
+    if not (IMAGE_MIN_DIM <= w <= IMAGE_MAX_DIM and IMAGE_MIN_DIM <= h <= IMAGE_MAX_DIM):
+        raise ValueError(
+            f"Rozměry obrázku {w}x{h} mimo povolené meze "
+            f"{IMAGE_MIN_DIM}–{IMAGE_MAX_DIM} px na stranu.")
+    if w * h > IMAGE_MAX_PIXELS:
+        raise ValueError(f"Obrázek {w}x{h} překračuje limit {IMAGE_MAX_PIXELS} pixelů.")
+    return w, h
+
+
+def _read_limited_response(response) -> bytes:
+    """Přečte tělo odpovědi streamovaně s limitem bajtů (bod 108)."""
+    headers = getattr(response, "headers", None) or {}
+    try:
+        declared = int(headers.get("Content-Length") or headers.get("content-length") or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > POLLINATIONS_MAX_RESPONSE_BYTES:
+        raise ValueError(f"Odpověď Pollinations má {declared} B, limit je "
+                         f"{POLLINATIONS_MAX_RESPONSE_BYTES} B.")
+    chunks, total = [], 0
+    iter_content = getattr(response, "iter_content", None)
+    if callable(iter_content):
+        for chunk in iter_content(chunk_size=1024 * 1024):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > POLLINATIONS_MAX_RESPONSE_BYTES:
+                raise ValueError("Odpověď Pollinations překročila limit "
+                                 f"{POLLINATIONS_MAX_RESPONSE_BYTES} B.")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    content = response.content or b""
+    if len(content) > POLLINATIONS_MAX_RESPONSE_BYTES:
+        raise ValueError("Odpověď Pollinations překročila limit "
+                         f"{POLLINATIONS_MAX_RESPONSE_BYTES} B.")
+    return content
 
 
 class PollinationsInsufficientBalance(RuntimeError):
@@ -380,8 +434,7 @@ def _pollinations_metadata(prompt, model, seed, width, height) -> dict:
 def write_provenance_sidecar(image_path, metadata) -> str:
     """Zapíše <obraz>.pollinations.json vedle obrázku; vrací cestu dokladu."""
     sidecar = os.path.splitext(str(image_path))[0] + ".pollinations.json"
-    with open(sidecar, "w", encoding="utf-8") as f:
-        json.dump(metadata, f, indent=2, ensure_ascii=False)
+    atomic_write_json(sidecar, metadata)
     return sidecar
 
 
@@ -439,8 +492,8 @@ def generate_image(prompt, width=None, height=None, model=None, seed=None,
 
     cfg = _ensure_project_config().get("image", {})
     cfg = cfg if isinstance(cfg, dict) else {}
-    width = int(width or cfg.get("width", 1536))
-    height = int(height or cfg.get("height", 2048))
+    width, height = validate_image_dimensions(
+        width or cfg.get("width", 1536), height or cfg.get("height", 2048))
     model = pollinations_model(model)
     emit("super_robot", logging.INFO, f"   Generování obrazu (Pollinations {model} {width}x{height})...")
 
@@ -449,7 +502,7 @@ def generate_image(prompt, width=None, height=None, model=None, seed=None,
     seed_env = os.getenv("POLLINATIONS_SEED", "").strip()
     fixed_seed = seed if seed is not None else (int(seed_env) if seed_env.isdigit() else None)
     headers = {"Authorization": f"Bearer {api_key}"}
-    encoded_prompt = urllib.parse.quote(f"{prompt}, 8k, centered, masterpiece")
+    encoded_prompt = urllib.parse.quote(f"{prompt}, 8k, centered, masterpiece", safe="")
     url = f"{base_url}/{encoded_prompt}"
 
     delay = 0.0
@@ -461,14 +514,18 @@ def generate_image(prompt, width=None, height=None, model=None, seed=None,
         params = {"model": model, "width": width, "height": height,
                   "seed": attempt_seed, "nologo": "true"}
         try:
-            r = requests.get(url, headers=headers, params=params, timeout=180)
+            r = requests.get(url, headers=headers, params=params, timeout=180, stream=True)
         except requests.RequestException as e:
             emit("super_robot", logging.ERROR, f"   ❌ Chyba při generování: {e}")
             delay = (8, 20)[min(attempt - 1, 1)]
             continue
         if r.status_code == 200:
             try:
-                img = Image.open(io.BytesIO(r.content))
+                img = Image.open(io.BytesIO(_read_limited_response(r)))
+                if img.width * img.height > POLLINATIONS_MAX_RESPONSE_PIXELS:
+                    raise ValueError(
+                        f"Obrázek {img.width}x{img.height} překračuje limit "
+                        f"{POLLINATIONS_MAX_RESPONSE_PIXELS} pixelů.")
                 img.load()
             except Exception as e:  # noqa: BLE001 - vadný obrázek = zkusit znovu
                 emit("super_robot", logging.ERROR, f"   ❌ Odpověď není platný obrázek: {e}")
@@ -557,53 +614,6 @@ def generate_mockup_backgrounds(prompt, n=2, width=2048, height=1536, model=None
                                    output_dir=directory, purpose="pozadi")
 
 
-def _generate_image_legacy(prompt):
-    emit("super_robot", logging.INFO, f"   Generování obrazu (Pollinations.ai Flux)...")
-    
-    # Klíč se čte z .env/proměnné prostředí - NIKDY ho nezapisuj do kódu!
-    api_key = os.getenv("POLLINATIONS_API_KEY")
-    if not api_key:
-        emit("super_robot", logging.ERROR, "   ❌ Chybí POLLINATIONS_API_KEY v .env souboru - generování přeskočeno.")
-        return None
-    
-    # Format: https://gen.pollinations.ai/image/{prompt}?model=flux&width={width}&height={height}&seed={seed}
-    base_url = "https://gen.pollinations.ai/image"
-
-    # Seed: výchozí je náhodný (každá generace jiný obrázek).
-    # Pro reprodukovatelnost nastav POLLINATIONS_SEED v .env.
-    seed_env = os.getenv("POLLINATIONS_SEED", "").strip()
-    seed = int(seed_env) if seed_env.isdigit() else random.randint(1, 2**31 - 1)
-    
-    params = {
-        "model": pollinations_model(),
-        "width": 1024,
-        "height": 1024,
-        "seed": seed,
-        "nologo": "true"
-    }
-    
-    headers = {
-        "Authorization": f"Bearer {api_key}"
-    }
-    
-    # Encode prompt for URL path
-    encoded_prompt = urllib.parse.quote(f"{prompt}, 8k, centered, masterpiece")
-    url = f"{base_url}/{encoded_prompt}"
-    
-    try:
-        # Pollinations uses GET for simple image generation
-        r = requests.get(url, headers=headers, params=params, timeout=120)
-        
-        if r.status_code == 200:
-            return Image.open(io.BytesIO(r.content))
-        else:
-            emit("super_robot", logging.ERROR, f"   ❌ Chyba API ({url}): {r.status_code} - {r.text[:200]}")
-            return None
-            
-    except Exception as e:
-        emit("super_robot", logging.ERROR, f"   ❌ Chyba při generování: {e}")
-        return None 
-
 
 # === SKU GENERÁTOR dle pravidla.md ===
 @contextlib.contextmanager
@@ -671,8 +681,7 @@ def _generate_sku_unlocked(product_type: str = "S") -> str:
     registry.setdefault(today, {})[product_type] = new_seq
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
-        with open(SKU_REGISTRY_PATH, "w", encoding="utf-8") as f:
-            json.dump(registry, f, indent=2)
+        atomic_write_json(SKU_REGISTRY_PATH, registry, indent=2)
     except OSError as e:
         emit("super_robot", logging.ERROR, f"   ⚠️ SKU registr nelze uložit: {e}")
 
@@ -811,8 +820,7 @@ def load_templates():
     return {}
 
 def save_templates(templates):
-    with open(TEMPLATES_JSON_PATH, "w", encoding="utf-8") as f:
-        json.dump(templates, f, indent=4, ensure_ascii=False)
+    atomic_write_json(TEMPLATES_JSON_PATH, templates, indent=4)
 
 # Šablony se také načítají až při použití (_ensure_templates), ne při importu
 MOCKUP_TEMPLATES = None
@@ -1095,21 +1103,6 @@ def market_research(client, theme=None, save=True):
     return research
 
 
-def _market_research_legacy(client):
-    emit("super_robot", logging.INFO, "\n🕵️  Průzkum trhu...")
-    prompt = """Act as a professional Art Market Trend Analyst for Etsy 2026.\nIdentify ONE specific, high-demand, low-competition art niche.\nFocus on styles like: Dark Academia, Moody Landscapes, Witchy Cottagecore, Japandi, or Abstract Organic.\n    
-Output ONLY a raw JSON:\n{ \"bundle_theme\": \"Name of the theme\", \"visual_style\": \"Detailed visual description, colors, mood\", \"target_audience\": \"Who buys this\" }\n"""
-    try:
-        content = groq_complete(client, prompt).replace("```json", "").replace("```", "").strip()
-        data = json.loads(content)
-        if not str(data.get("bundle_theme", "")).strip():
-            raise ValueError("odpověď nemá bundle_theme")
-        data.setdefault("visual_style", "cohesive collection, rich detail")
-        data.setdefault("target_audience", "")
-        return data
-    except Exception as e:
-        emit("super_robot", logging.ERROR, f"   ⚠️ Průzkum trhu selhal ({e}), používám záložní téma.")
-        return {"bundle_theme": "Dark Academia Botanical", "visual_style": "Vintage, moody, herbs", "target_audience": "Nature lovers"}
 
 def get_prompts(client, trend, count=5):
     """Vrátí přesně `count` (výchozí 5) neprázdných promptů (LLM někdy vrátí jiný počet nebo položky, které nejsou text)."""
@@ -1879,20 +1872,17 @@ def build_bundle(client, trend, prompts, progress=(10, 100)):
         summary = _research_summary(trend)
         if summary:
             listing_data["research"] = summary
-            with open(os.path.join(metadata_dir, "market_research.json"), "w", encoding="utf-8") as f:
-                json.dump({k: v for k, v in trend.items() if k != "prompts"}, f, indent=2, ensure_ascii=False)
+            atomic_write_json(os.path.join(metadata_dir, "market_research.json"), {k: v for k, v in trend.items() if k != "prompts"}, indent=2)
         if ai_provenance:
             listing_data["ai_provenance"] = ai_provenance
-            with open(os.path.join(metadata_dir, "pollinations_evidence.json"), "w", encoding="utf-8") as f:
-                json.dump(ai_provenance, f, indent=2, ensure_ascii=False)
+            atomic_write_json(os.path.join(metadata_dir, "pollinations_evidence.json"), ai_provenance, indent=2)
         listing_data["images_generated"] = len(images)
         listing_data["images_planned"] = total
         if incomplete:
             listing_data["incomplete"] = True
         if warnings:
             listing_data["warnings"] = warnings
-        with open(os.path.join(metadata_dir, "listing_data.json"), "w", encoding="utf-8") as f:
-            json.dump(listing_data, f, indent=2, ensure_ascii=False)
+        atomic_write_json(os.path.join(metadata_dir, "listing_data.json"), listing_data, indent=2)
     except BaseException:  # včetně zrušení úlohy: nenech ve skladu rozpracovaný bundle
         shutil.rmtree(bundle_dir, ignore_errors=True)
         raise
@@ -2044,10 +2034,7 @@ def load_topics():
 
 def save_topics(topics):
     os.makedirs(os.path.dirname(TOPICS_PATH), exist_ok=True)
-    tmp = TOPICS_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(topics, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, TOPICS_PATH)
+    atomic_write_json(TOPICS_PATH, topics, indent=2)
 
 
 def generate_solo_seo(client, title_hint, topic):
@@ -2247,10 +2234,7 @@ def _record_listing_state(sku, listing_id, state) -> None:
         entries[str(sku)] = {"listing_id": listing_id, "state": state,
                              "updated": datetime.now().isoformat(timespec="seconds")}
         registry["listings"] = entries
-        tmp = registry_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(registry, f, indent=2, ensure_ascii=False)
-        os.replace(tmp, registry_path)
+        atomic_write_json(registry_path, registry, indent=2)
     except OSError as e:
         emit("super_robot", logging.WARNING, f"   ⚠️ Evidenci listingů se nepodařilo uložit ({e}).")
 
@@ -2336,10 +2320,7 @@ def _save_etsy_state(metadata_path: str, data: dict, listing_id, state: str,
     _record_listing_state(data.get("sku"), listing_id, state)
     _sync_etsy_state_db(data.get("sku"), listing_id, state, files_uploaded)
     try:
-        tmp = metadata_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-        os.replace(tmp, metadata_path)
+        atomic_write_json(metadata_path, data, indent=2)
         return True
     except OSError as e:
         emit("super_robot", logging.ERROR, f"   ❌ Stav listingu se nepodařilo uložit do {metadata_path}: {e}")
@@ -2736,16 +2717,14 @@ def run_solo_mode(interactive=True, only_files=None):
                     description=seo.get("description", ""),
                 )
                 listing_data["seo_generated"] = bool(seo)
-                with open(os.path.join(metadata_dir, "listing_data.json"), "w", encoding="utf-8") as f:
-                    json.dump(listing_data, f, indent=2, ensure_ascii=False)
+                atomic_write_json(os.path.join(metadata_dir, "listing_data.json"), listing_data, indent=2)
                 
                 product_warnings = list(print_warnings)
                 if failed_mockups:
                     product_warnings.append("Nevznikly mockupy: " + ", ".join(failed_mockups))
                 if product_warnings:
                     listing_data["warnings"] = product_warnings
-                    with open(os.path.join(metadata_dir, "listing_data.json"), "w", encoding="utf-8") as f:
-                        json.dump(listing_data, f, indent=2, ensure_ascii=False)
+                    atomic_write_json(os.path.join(metadata_dir, "listing_data.json"), listing_data, indent=2)
                 emit("super_robot", logging.INFO, f"   ✅ Single {sku} vytvořen!")
 
         except Exception as e:

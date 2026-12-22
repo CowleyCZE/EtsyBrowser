@@ -1028,14 +1028,24 @@ MIGRATIONS: list[tuple[int, str]] = [
 
 
 def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
-    """Otevře spojení s databází (cizí klíče zapnuté, řádky jako dict-like)."""
+    """Otevře spojení s databází (cizí klíče zapnuté, řádky jako dict-like).
+
+    Souborová DB běží v WAL režimu a s busy_timeout 5 s (body 95 a
+    107): souběžné zápisy GUI+MCP se serializují čekáním místo chyby
+    „database is locked“ a čtenáři neblokují zapisovatele. WAL se
+    nezapíná pro ``:memory:``. Obnova DB (manager.backup) proto musí
+    mazat vedlejší -wal/-shm soubory a běžet jen při zastavené
+    aplikaci.
+    """
     path = Path(db_path)
     if str(path) != ":memory:":
         path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=5)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 5000")
+    if str(path) != ":memory:":
+        conn.execute("PRAGMA journal_mode = WAL")
     return conn
 
 

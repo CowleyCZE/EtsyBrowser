@@ -713,7 +713,7 @@ def test_kazdy_mcp_nastroj_se_zavola_nad_testovaci_db(tmp_path, monkeypatch):
 
     # GUI vrstva bez sítě/reálných cest.
     monkeypatch.setattr(diagnostics, "run_checks",
-                        lambda: [{"name": "test", "ok": True}])
+                        lambda network=False: [{"name": "test", "ok": True}])
     monkeypatch.setattr(mockups, "list_templates",
                         lambda: [{"name": "t1.png"}])
     monkeypatch.setattr(mockups, "render",

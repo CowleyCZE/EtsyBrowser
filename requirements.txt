@@ -1,33 +1,28 @@
-# Etsy Browser Bulk Uploader - Python Dependencies
+# EtsyBrowser - produkční závislosti (Python 3.10+)
+# Dev nástroje (pytest, ruff, httpx, pip-audit) jsou v requirements-dev.txt.
 
-# Core
+# Core (Selenium fallback)
 selenium==4.15.2
 webdriver-manager==4.0.1
 
-# Data processing
-pandas==2.1.4
-
-# Image handling
+# Obrázky a numerika (mockup perspektiva)
 pillow==10.1.0
-
-# AI and Processing
-groq>=0.18  # 0.4.2 padalo s httpx>=0.28: TypeError proxies
 numpy==1.26.2
 
-# Utilities
-python-dotenv>=1.1
-requests>=2.31
+# AI a HTTP
+groq>=0.18,<2  # 0.4.2 padalo s httpx>=0.28: TypeError proxies
+requests>=2.31,<3
+python-dotenv>=1.1,<2
+
+# Šifrování cloud exportu heslem (bod 107); bez něj se šifrovaný export odmítne
+cryptography>=42,<52
 
 # GUI (python -m gui)
-fastapi>=0.110
-uvicorn>=0.27
-jinja2>=3.1
-python-multipart>=0.0.9
+fastapi>=0.110,<1
+uvicorn>=0.27,<1
+jinja2>=3.1,<4
+python-multipart>=0.0.9,<1
 
-# MCP/OpenAPI server pro AI klienty (mcp_server/, MCP-2)
+# MCP/OpenAPI server pro AI klienty (mcp_server/)
 fastmcp>=2.12,<3
-
-# Testy a lint (python -m pytest; ruff check . --select E9,F63,F7,F82)
-pytest>=8
-httpx>=0.27
-ruff>=0.5
+pydantic>=2.12,<3

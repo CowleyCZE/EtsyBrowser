@@ -75,6 +75,7 @@
     {% if p.link_warning %}{{ p.link_warning[0] | upper ~ p.link_warning[1:] }}.{% endif %}
     Nahrání dalšího draftu je zablokované, aby nevznikla duplicita — ověř draft na Etsy
     a obnov lokální vazbu v <code>listing_data.json</code> (klíč <code>etsy</code>).</div>
+    {% if p.status == 'neaktivní (Etsy)' %}<p class="muted">Listing je na Etsy neaktivní — není zveřejněný (deaktivovaný nebo expirovaný).</p>{% endif %}
     {% if p.link_warning %}
     <form method="post" action="/products/{{ p.kind }}/{{ p.folder | urlencode }}/remove-unverified-link">
       <label class="check"><input type="checkbox" name="confirm"> Ověřil(a) jsem na Etsy, že listing {{ p.effective_listing_id }} neexistuje / není můj, a chci chybnou neověřenou vazbu odstranit z metadat, registru i databáze (metadata se předtím zálohují; na Etsy se nic nemaže).</label>
@@ -95,8 +96,12 @@
     {% else %}
     <div class="flash warn">Digitální soubory se nenahrály, draft nelze zveřejnit. Dokonči ho ručně na Etsy, nebo ho smaž a odstraň klíč <code>etsy</code> z <code>listing_data.json</code>.</div>
     {% endif %}
-  {% else %}
+  {% elif p.status == 'publikováno' %}
     <p class="muted">Listing je zveřejněn na Etsy.</p>
+  {% elif p.status == 'neaktivní (Etsy)' %}
+    <p class="muted">Listing je na Etsy neaktivní — není zveřejněný (deaktivovaný nebo expirovaný). Znovu ho aktivuj ručně na Etsy, nebo po ověření na Etsy odstraň vazbu a nahraj produkt znovu jako draft.</p>
+  {% else %}
+    <p class="muted">Stav listingu na Etsy není jednoznačný ({{ p.status }}). Nejdřív spusť synchronizaci s Etsy (stránka Etsy připojení).</p>
   {% endif %}
   {% if p.similar_theme %}
   <div class="actions">

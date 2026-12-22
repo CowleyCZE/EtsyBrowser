@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import core
+from manager.atomic_json import atomic_write_json
 
 TEMPLATES_DIR = core.PROJECT_ROOT / "automation" / "1_Mockup_Sablony"
 TEMPLATES_JSON = core.PROJECT_ROOT / "data" / "mockup_templates.json"
@@ -315,9 +316,7 @@ def _parse_points(raw: str) -> Optional[List[List[int]]]:
 
 
 def _write_templates(data: Dict[str, Any]) -> None:
-    tmp = TEMPLATES_JSON.with_name(TEMPLATES_JSON.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.replace(TEMPLATES_JSON)
+    atomic_write_json(TEMPLATES_JSON, data, indent=4)
 
 
 def _load_templates_data() -> Dict[str, Any]:

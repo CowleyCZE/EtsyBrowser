@@ -7,8 +7,10 @@
   <h2>Spuštění</h2>
   <p class="muted">Otevře se prohlížeč Chrome, přihlásí se na Etsy a nahraje produkty z <code>products.csv</code> (uložená verze níže). Upload přes prohlížeč podléhá změnám webu Etsy a může vést k omezení účtu; spolehlivější je publikace přes API v detailu produktu. Zpoždění a limit za hodinu se nastavují v <a href="/settings">Nastavení</a>.</p>
   {% if creds_missing %}<div class="flash bad">Nejdřív doplň v <a href="/settings">Nastavení</a>: {{ creds_missing | join(', ') }}.</div>{% endif %}
-  {% if selectors.found and selectors.empty %}
-    <p class="muted">Selektory v <code>src/selectors.json</code> jsou prázdné ({{ selectors.empty }} z {{ selectors.total }}) — upload používá vestavěné selektory v kódu, vyplňovat je nemusíš. Recorder níže slouží jen k diagnostice, když se web Etsy změní.</p>
+  {% if selectors.found and selectors.filled %}
+    <p class="muted">Vyplněné selektory v <code>src/selectors.json</code> ({{ selectors.filled }} z {{ selectors.total }}) upload použije přednostně; vestavěné selektory v kódu zůstávají jako záloha pro prázdné/neplatné záznamy a prvky, které zaznamenaný selektor nenajde.</p>
+  {% elif selectors.found and selectors.empty %}
+    <p class="muted">Selektory v <code>src/selectors.json</code> jsou prázdné ({{ selectors.empty }} z {{ selectors.total }}) — upload používá vestavěné selektory v kódu, vyplňovat je nemusíš. Recorder níže je umí naplnit, když se web Etsy změní; zaznamenané selektory pak upload použije přednostně.</p>
   {% elif not selectors.found %}
     <p class="muted">Soubor <code>src/selectors.json</code> nebyl nalezen — upload používá vestavěné selektory v kódu.</p>
   {% endif %}
@@ -28,7 +30,7 @@
 
 <div class="card">
   <h2>Selektory formuláře</h2>
-  <p class="muted">Recorder otevře Chrome, automaticky projde stránku Etsy a uloží nalezené selektory do <code>src/selectors.json</code> (diagnostika při změně webu Etsy; upload uložené selektory zatím nepoužívá, jede na vestavěných). Interaktivní režim (klikání na elementy) zůstává v terminálu: <code>python src/selector_recorder.py --url "ADRESA" --mode interactive</code>.</p>
+  <p class="muted">Recorder otevře Chrome, automaticky projde stránku Etsy a uloží nalezené selektory do <code>src/selectors.json</code>. Upload zaznamenané selektory (přihlášení, titulek, popis, cena, množství, tagy, nahrání fotek a tlačítko uložení konceptu) použije přednostně a vestavěné selektory nechá jako zálohu; zaznamenaný selektor tlačítka publikace se záměrně nepoužívá, Selenium ukládá jen koncepty. Interaktivní režim (klikání na elementy) zůstává v terminálu: <code>python src/selector_recorder.py --url "ADRESA" --mode interactive</code>.</p>
   <form method="post" action="/uploader/recorder">
     <label>Adresa stránky Etsy
       <input type="text" name="url" value="{{ recorder_default_url }}">
@@ -40,7 +42,8 @@
       </select>
     </label>
     <label class="check"><input type="checkbox" name="confirm"> Rozumím, že se otevře prohlížeč Chrome.</label>
-    <button class="btn" type="submit" {% if creds_missing %}disabled{% endif %}>Spustit Recorder</button>
+    <button class="btn" type="submit">Spustit Recorder</button>
+    <span class="muted">Uložené přihlašovací údaje nepotřebuje, přihlásíš se ručně v otevřeném prohlížeči.</span>
   </form>
 </div>
 

@@ -1,5 +1,5 @@
 # Datový slovník řídicí vrstvy (bod 72)
-Stav k 12. 12. 2026, lokálně bez pushe. Slovník je generován proti skutečnému schématu v `manager/db.py` (migrace v1–v7); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
+Stav k 22. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py` (migrace v1–v9; v8 vazby listingů, v9 licenční assety a files_uploaded z bodu 96); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
 ## Typy informací
 | `info_type` | Význam | Pravidlo |
 |---|---|---|

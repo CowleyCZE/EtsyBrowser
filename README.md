@@ -237,7 +237,7 @@ python -m src.uploader --mode single --product-id 1
 
 ### Auto Etsy
 
-- **AI Generování**: Využívá Flux, Groq, Gemini pro vytvoření umění
+- **AI Generování**: Pollinations (kanonicky FLUX.1 schnell) pro obrázky, Groq (záloha OpenRouter `:free`) pro texty; Gemini se nepoužívá (jen ruční debug skript)
 - **Průzkum trhu**: Analyzuje trendy a konkurenční produkty
 - **Mockup generátor**: Vytváří profesionální mockupy pro prezentaci
 - **SEO optimalizace**: Generuje titulek, popis a tagy
@@ -259,8 +259,9 @@ python -m src.uploader --mode single --product-id 1
   zdvořilostní pauzy a obyčejné posunutí stránky
 - **Měření využití**: skutečné spuštění se zapisuje s důvodem do
   `logs/selenium_fallback_usage.jsonl`
-- **Selektory**: `src/selectors.json` je zatím prázdný, používají se výchozí
-  selektory; reálné selektory čekají na ruční Selector Recorder majitele
+- **Selektory**: zaznamenané selektory ze `src/selectors.json` (Selector
+  Recorder) upload používá přednostně, vestavěné zůstávají jako záloha
+  (bod 105); ukládá se vždy jen koncept (bod 94)
 
 ---
 
@@ -278,6 +279,14 @@ python -m src.uploader --mode single --product-id 1
 | [docs/audit-api-vs-selenium.md](./docs/audit-api-vs-selenium.md) | API vs. Selenium fallback |
 | [docs/testovaci-strategie.md](./docs/testovaci-strategie.md) | Offline testy a baseline |
 | [docs/changelog-systemu.md](./docs/changelog-systemu.md) | Verzování dokumentu systému |
+| [docs/audit-funkci-2026-12-22.md](./docs/audit-funkci-2026-12-22.md) | Audit funkcí GUI vs. MCP (body 91–119) |
+| [docs/cloudove-zalohy.md](./docs/cloudove-zalohy.md) | Cloud export záloh a ověření balíčků |
+| [docs/nasazeni-a-monitoring.md](./docs/nasazeni-a-monitoring.md) | Nasazení a provozní monitoring |
+| [docs/limity-ai-tarifu-2026-12-17.md](./docs/limity-ai-tarifu-2026-12-17.md) | Limity AI tarifů a rozpočet 0 € |
+| [docs/pravidla-etsy-ai-disclosure-2026-12-17.md](./docs/pravidla-etsy-ai-disclosure-2026-12-17.md) | Etsy AI disclosure pravidla |
+| [docs/inventura-skladu-2026-12-17.md](./docs/inventura-skladu-2026-12-17.md) | Inventura skladu k 17. 12. 2026 |
+| [docs/licencni-audit-2026-12-14.md](./docs/licencni-audit-2026-12-14.md) | Licenční audit produktů a šablon |
+| [docs/aktualizace-zavislosti.md](./docs/aktualizace-zavislosti.md) | Postup aktualizace závislostí |
 | [vyvoj.md](./vyvoj.md) | Vývojový plán a stav bodů |
 
 ---
@@ -288,7 +297,7 @@ python -m src.uploader --mode single --product-id 1
 - **FastAPI + Uvicorn + Jinja2** – lokální GUI (`python -m gui`, port 8080)
 - **SQLite** (standardní knihovna) – databáze řídicí vrstvy, verzované migrace
 - **Selenium 4.15.2 + WebDriver Manager 4.0.1** – jen fallback
-- **Pandas 2.1.4, Pillow 10.1.0, NumPy 1.26.2** – data a obrázky
+- **Pillow 10.1.0, NumPy 1.26.2** – obrázky a perspektiva mockupů
 - **Requests, Groq SDK, python-dotenv** – API a konfigurace
 - **pytest + httpx, ruff** – offline testy a lint
 

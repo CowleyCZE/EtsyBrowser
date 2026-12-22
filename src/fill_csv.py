@@ -9,6 +9,21 @@ from src.logger import setup_logger
 
 logger = setup_logger("fill_csv")
 
+
+def escape_csv_cell(value):
+    """Escapování CSV formula injection (bod 108).
+
+    Buňka začínající =, +, -, @ (i po mezerách/tabulátoru) se při otevření
+    v tabulkovém editoru může vykonat jako vzorec; prefix apostrofem ji
+    zneutralizuje. Čísla a ostatní hodnoty se nemění.
+    """
+    if not isinstance(value, str):
+        return value
+    stripped = value.lstrip(" \t\r")
+    if stripped[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
 # Etsy CSV field names (Etsy expects shop_section_id, not shop_section)
 ETSY_FIELD_NAMES = {
     "title": "title",
@@ -129,7 +144,7 @@ def generate_etsy_csv(products: list[dict], output_path: str) -> str:
                     # Replace semicolons with newlines for Etsy format
                     row['image_urls'] = row['image_urls'].replace(';', '\n')
                 
-                writer.writerow(row)
+                writer.writerow({k: escape_csv_cell(v) for k, v in row.items()})
         
         logger.info(f"Vygenerován Etsy CSV: {output_path}")
         return output_path

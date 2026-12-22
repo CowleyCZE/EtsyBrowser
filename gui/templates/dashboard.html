@@ -95,7 +95,7 @@
   <thead><tr><th>Typ</th><th>SKU</th><th>Název</th><th>Stav</th><th>Změněno</th></tr></thead>
   <tbody>
   {% for p in d.recent %}
-    <tr><td>{{ p.kind }}</td><td>{{ p.sku or '—' }}</td><td>{{ p.title }}</td><td>{{ p.status }}</td><td>{{ p.date }}</td></tr>
+    <tr><td>{{ p.kind }}</td><td>{{ p.sku or '—' }}</td><td><a href="/products/{{ p.kind_key }}/{{ p.folder | urlencode }}">{{ p.title }}</a></td><td>{{ p.status }}</td><td>{{ p.date }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

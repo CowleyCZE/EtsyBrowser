@@ -78,7 +78,8 @@ blokované rozhodnutím majitele; lokální vývoj a offline testy pokračují.
   `logs/selenium_fallback_usage.jsonl`.
 - **Selektory nefungují:** `src/selectors.json` je prázdný a používají se
   výchozí selektory. Reálné selektory vyplní majitel přes Selector
-  Recorder při živém přihlášení (bod 61).
+  Recorder při živém přihlášení (bod 61); zaznamenané selektory pak
+  upload použije přednostně a výchozí nechá jako zálohu (bod 105).
 
 ## Pravidelná kontrola
 

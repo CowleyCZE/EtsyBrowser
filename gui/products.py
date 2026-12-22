@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import core
+from manager.atomic_json import atomic_write_json
+from src.fill_csv import escape_csv_cell
 
 KINDS = {"single": ("Single", core.SINGLES_DIR), "bundle": ("Bundle", core.BUNDLES_DIR)}
 _KINDS_SYNCED = (core.SINGLES_DIR, core.BUNDLES_DIR)
@@ -244,9 +246,7 @@ def save_download_url(kind: str, folder: str, url: str) -> List[str]:
     else:
         delivery.pop("download_url", None)
     target = path / "03_Metadata" / "listing_data.json"
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(target)
+    atomic_write_json(target, meta, indent=2)
     return []
 
 
@@ -294,9 +294,7 @@ def save_product(kind: str, folder: str, form) -> List[str]:
     meta.setdefault("pricing", {})["currency"] = "EUR"  # obchod počítá v EUR (X-1)
     meta["pricing"]["amount"] = price
     target = path / "03_Metadata" / "listing_data.json"
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(target)
+    atomic_write_json(target, meta, indent=2)
     return []
 
 
@@ -365,10 +363,10 @@ def export_csv() -> str:
     writer = csv.writer(buffer)
     writer.writerow(["typ", "slozka", "sku", "titulek", "cena", "mena", "stav", "tagy", "listing_id", "zmeneno"])
     for p in list_products():
-        writer.writerow([
+        writer.writerow([escape_csv_cell(v) for v in [
             p["kind_label"], p["folder"], p["sku"], p["title"], p["price"], p["currency"], p["status"],
             ", ".join(p["tags"]), p["effective_listing_id"] or "", datetime.fromtimestamp(p["mtime"]).strftime("%d.%m.%Y %H:%M"),
-        ])
+        ]])
     return buffer.getvalue()
 
 

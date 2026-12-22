@@ -237,6 +237,30 @@ def _draft_approval_ok(conn, listing_id, product_id, idea_id) -> bool:
             entity_type="listings", entity_id=listing_id)))
 
 
+def _record_pending_sync(action: str, detail: dict, error) -> None:
+    """Reconciliační záznam po úspěšné API akci a selhané evidenci (107).
+
+    Etsy už je změněné, lokální evidence ne: místo tichého nesouladu
+    (a tiše znovu použitelného schválení) vznikne pending-sync záznam
+    vedle DB. Selhání samotného záznamu se jen zaloguje – původní
+    výsledek API akce se nemění.
+    """
+    try:
+        if str(PROJECT_ROOT) not in sys.path:
+            sys.path.insert(0, str(PROJECT_ROOT))
+        from manager import pending_sync
+
+        entry = pending_sync.record_pending_sync(
+            action, detail, error=error, db_path=_manager_db_path())
+        emit("etsy_api", logging.ERROR,
+             f"🧾 Vznikl pending-sync záznam {entry['id']} ({action}) "
+             f"v {entry['path']}; reconciliaci proveď před další "
+             "akcí s listingem, schválení znovu nepoužívej.")
+    except Exception as exc:  # noqa: BLE001 - nesmí shodit API výsledek
+        emit("etsy_api", logging.ERROR,
+             f"❌ Pending-sync záznam ({action}) se nepodařilo "
+             f"zapsat: {exc}; nesoulad evidence srovnej ručně.")
+
 def _gate_blocked(action: str, reason: str) -> None:
     emit("etsy_api", logging.ERROR,
          f"⛔ {action} odmítnuto bránou řídicí vrstvy: {reason}")
@@ -613,6 +637,11 @@ class EtsyClient:
                  f"nepodařilo zapsat do databáze ({exc}); "
                  "vazbu drží metadata a registr, synchronizace "
                  "ji ověří dodatečně.")
+            _record_pending_sync(
+                "create_listing_evidence",
+                {"sku": sku, "etsy_listing_id": listing_id,
+                 "expected": "listings vazba api_upload/draft"},
+                exc)
 
     def create_listing(self, data: Dict[str, Any],
                        sku: Optional[str] = None) -> Optional[str]:
@@ -704,6 +733,12 @@ class EtsyClient:
                  "dohledat podle SKU/titulku. NENAHRÁVEJ produkt znovu; "
                  "zkontroluj drafty v Etsy Shop Manageru a vazbu "
                  "případně zapiš ručně.")
+            _record_pending_sync(
+                "create_listing_uncertain",
+                {"sku": sku, "title": title,
+                 "expected": "ověřit existenci draftu na Etsy, "
+                             "nenahrávat znovu"},
+                e)
             return None
         if response.status_code == 201:
             listing_id = response.json().get("listing_id")
@@ -725,6 +760,13 @@ class EtsyClient:
                  f"vrátilo {response.status_code} a draft se nepodařilo "
                  "dohledat podle SKU/titulku. NENAHRÁVEJ produkt znovu; "
                  "zkontroluj drafty v Etsy Shop Manageru.")
+            _record_pending_sync(
+                "create_listing_uncertain",
+                {"sku": sku, "title": title,
+                 "http_status": response.status_code,
+                 "expected": "ověřit existenci draftu na Etsy, "
+                             "nenahrávat znovu"},
+                f"Etsy HTTP {response.status_code}")
             return None
         emit("etsy_api", logging.ERROR, f"❌ Chyba při vytváření listingu: {response.status_code} - {response.text}")
         return None
@@ -965,6 +1007,13 @@ class EtsyClient:
                         emit("etsy_api", logging.ERROR,
                              "⚠️ Listing je aktivní na Etsy, ale lokální "
                              f"evidence publikace selhala: {exc}")
+                        _record_pending_sync(
+                            "activate_listing_evidence",
+                            {"etsy_listing_id": listing_id,
+                             "internal_listing_id": internal_listing_id,
+                             "expected": "metadata i DB active, "
+                                         "schválení publikace spotřebované"},
+                            exc)
                 return True
             emit("etsy_api", logging.ERROR, f"❌ Chyba při změně stavu listingu: {response.status_code} - {response.text}")
             return False
@@ -1080,6 +1129,15 @@ class EtsyClient:
                         emit("etsy_api", logging.ERROR,
                              "⚠️ Cena je změněná na Etsy, ale lokální "
                              f"evidence změny selhala: {exc}")
+                        _record_pending_sync(
+                            "price_change_evidence",
+                            {"etsy_listing_id": listing_id,
+                             "internal_listing_id": internal_listing_id,
+                             "approval_id": price_approval_id,
+                             "new_price": data.get("price"),
+                             "expected": "evidence ceny a spotřebované "
+                                         "schválení price_change"},
+                            exc)
                 return True
             emit("etsy_api", logging.ERROR, f"❌ Chyba při úpravě listingu: {response.status_code} - {response.text}")
             return False
@@ -1177,6 +1235,16 @@ class EtsyClient:
                         emit("etsy_api", logging.ERROR,
                              "⚠️ Draft je smazaný na Etsy, ale lokální "
                              f"evidence mazání selhala: {exc}")
+                        _record_pending_sync(
+                            "delete_draft_evidence",
+                            {"etsy_listing_id": listing_id,
+                             "internal_listing_id": internal_listing_id,
+                             "approval_id": approval_id,
+                             "entity_type": entity_type,
+                             "entity_id": entity_id,
+                             "expected": "evidence mazání a spotřebované "
+                                         "schválení deletion"},
+                            exc)
                 return True
             emit("etsy_api", logging.ERROR, f"❌ Chyba při mazání draftu: {response.status_code} - {response.text}")
             return False

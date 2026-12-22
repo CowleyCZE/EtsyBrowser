@@ -25,6 +25,8 @@ class _Resp:
         self.content = content
         self.headers = headers or {}
         self.text = text
+    def iter_content(self, chunk_size=1):
+        yield self.content
 
 
 @pytest.fixture
@@ -39,7 +41,7 @@ def pollinations(monkeypatch):
 def test_kanonicky_model_a_metadata(pollinations):
     calls = []
 
-    def fake_get(url, headers=None, params=None, timeout=None):
+    def fake_get(url, headers=None, params=None, timeout=None, stream=False):
         calls.append(params)
         return _Resp(200, _png_bytes())
 
@@ -58,7 +60,7 @@ def test_model_z_env(pollinations):
     pollinations.setenv("POLLINATIONS_MODEL", "black-forest-labs/flux.2-klein-4b")
     calls = []
     pollinations.setattr(sr.requests, "get",
-                         lambda url, headers=None, params=None, timeout=None:
+                         lambda url, headers=None, params=None, timeout=None, stream=False:
                          (calls.append(params), _Resp(200, _png_bytes()))[1])
     _img, meta = sr.generate_image("hrad", return_metadata=True)
     assert calls[0]["model"] == "black-forest-labs/flux.2-klein-4b"
@@ -68,7 +70,7 @@ def test_model_z_env(pollinations):
 def test_402_je_tvrde_zastaveni_bez_retry(pollinations):
     calls = []
     pollinations.setattr(sr.requests, "get",
-                         lambda url, headers=None, params=None, timeout=None:
+                         lambda url, headers=None, params=None, timeout=None, stream=False:
                          (calls.append(1), _Resp(402, text="insufficient pollen"))[1])
     with pytest.raises(sr.PollinationsInsufficientBalance, match="nedostatek Pollen"):
         sr.generate_image("hrad")
@@ -80,7 +82,7 @@ def test_429_respektuje_retry_after(pollinations):
     pollinations.setattr(sr, "_wait_cancellable", lambda s: waits.append(s))
     responses = [_Resp(429, headers={"Retry-After": "37"}), _Resp(200, _png_bytes())]
     pollinations.setattr(sr.requests, "get",
-                         lambda url, headers=None, params=None, timeout=None: responses.pop(0))
+                         lambda url, headers=None, params=None, timeout=None, stream=False: responses.pop(0))
     assert sr.generate_image("hrad") is not None
     assert waits == [37.0]
 
@@ -88,14 +90,14 @@ def test_429_respektuje_retry_after(pollinations):
 def test_5xx_retry_pak_uspech(pollinations):
     responses = [_Resp(503), _Resp(200, _png_bytes())]
     pollinations.setattr(sr.requests, "get",
-                         lambda url, headers=None, params=None, timeout=None: responses.pop(0))
+                         lambda url, headers=None, params=None, timeout=None, stream=False: responses.pop(0))
     assert sr.generate_image("hrad") is not None
 
 
 def test_varianty_seedy_soubory_a_evidence(pollinations, tmp_path):
     seeds = []
 
-    def fake_get(url, headers=None, params=None, timeout=None):
+    def fake_get(url, headers=None, params=None, timeout=None, stream=False):
         seeds.append(params["seed"])
         return _Resp(200, _png_bytes())
 
@@ -126,7 +128,7 @@ def test_varianty_pocet_mimo_rozsah(pollinations, tmp_path):
 def test_varianty_402_zastavi_davku(pollinations, tmp_path):
     responses = [_Resp(200, _png_bytes()), _Resp(402)]
     pollinations.setattr(sr.requests, "get",
-                         lambda url, headers=None, params=None, timeout=None: responses.pop(0))
+                         lambda url, headers=None, params=None, timeout=None, stream=False: responses.pop(0))
     with pytest.raises(sr.PollinationsInsufficientBalance):
         sr.generate_image_variants("botanical", n=3, output_dir=str(tmp_path))
     assert len(list(tmp_path.glob("*.png"))) == 1  # hotová varianta zůstává

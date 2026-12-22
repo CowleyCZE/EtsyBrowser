@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from src.progress import check_cancel, report  # průběh/rušení úloh (mimo GUI fronta nic nedělají)
 
 from . import core
+from manager.atomic_json import atomic_write_json
 
 MAX_UPLOAD_BYTES = 80 * 1024 * 1024
 UPLOAD_EXTS = (".png", ".jpg", ".jpeg")
@@ -180,17 +181,31 @@ def sync_listings():
     return sync.run_sync(client)
 
 
+# Bod 106: konzervativní limit hromadné akce (ZIP i draft) — větší
+# dávku majitel rozdělí; limit chrání před omylem vybraným celým
+# skladem a před dlouhou úlohou blokující frontu.
+BULK_MAX_ITEMS = 20
+BULK_ACTIONS = ("zip", "draft")
+
+
 def bulk_action(items: List[str], action: str):
     """V-3: hromadná akce nad vybranými produkty ("kind|folder") jako jedna úloha.
 
     Chyba jednoho produktu nezastaví dávku; souhrn vrací zprávu, při úplném selhání
-    vyhodí výjimku (úloha skončí jako failed).
+    vyhodí výjimku (úloha skončí jako failed). Neplatná akce a dávka
+    nad limit (bod 106) se odmítnou rovnou; duplicitní výběr téhož
+    produktu se zpracuje jen jednou.
     """
     from . import products
 
     fn = {"zip": prepare_archive_zip, "draft": publish_draft}.get(action)
     if fn is None:
         raise RuntimeError(f"Neznámá hromadná akce: {action}")
+    items = list(dict.fromkeys(items))
+    if len(items) > BULK_MAX_ITEMS:
+        raise RuntimeError(
+            f"Hromadná akce je omezená na {BULK_MAX_ITEMS} produktů "
+            f"(vybráno {len(items)}); dávku rozděl.")
     total = len(items)
     ok, failed = 0, 0
     errors: List[str] = []
@@ -389,9 +404,7 @@ def save_topics_from_form(form) -> int:
             topics.pop(name, None)
     target = topics_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(topics, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(target)
+    atomic_write_json(target, topics, indent=2)
     return len(topics)
 
 
@@ -432,9 +445,7 @@ def load_queue_order() -> List[str]:
 def save_queue_order(names: List[str]) -> None:
     target = queue_order_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(list(names), ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(target)
+    atomic_write_json(target, list(names), indent=2)
 
 
 def move_queue_file(name: str, direction: str) -> bool:
@@ -560,9 +571,7 @@ def delete_queue_file(name: str) -> bool:
         topics.pop(rel, None)
         target = topics_path()
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(target.name + ".tmp")
-        tmp.write_text(json.dumps(topics, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(target)
+        atomic_write_json(target, topics, indent=2)
     parent = path.parent
     try:
         if parent != base.resolve() and parent.is_dir() and not any(parent.iterdir()):
@@ -646,7 +655,5 @@ def save_prompts_text(text: str) -> List[str]:
     if not isinstance(data, dict):
         return ["JSON musí být objekt, např. {\"bundles\": [...]}."]
     PROMPTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = PROMPTS_PATH.with_name(PROMPTS_PATH.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(PROMPTS_PATH)
+    atomic_write_json(PROMPTS_PATH, data, indent=2)
     return []

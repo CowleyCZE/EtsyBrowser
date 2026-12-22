@@ -8,6 +8,7 @@ src/fallback_log.py a nesmí používat stealth chování.
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -32,11 +33,18 @@ from src import progress
 from src.logger import emit, setup_logger, log_error_screenshot
 from src.fallback_log import record_fallback_use
 from src.fill_csv import read_products_csv
+from manager.atomic_json import atomic_write_json
 
 logger = setup_logger("uploader")
 
 
-# Výchozí selektory - použijí se pokud selectors.json neexistuje
+# Vestavěné selektory (záloha): použijí se, když v selectors.json
+# zaznamenaný selektor pro daný prvek chybí, je prázdný/neplatný,
+# nebo na stránce nic nenajde. Zaznamenané selektory ze
+# src/selectors.json (Selector Recorder) mají přednost (bod 105);
+# mapování klíčů recorderu na místa použití je v EtsyUploader
+# (_RECORDED_FORM_SELECTORS a login). publish_button se záměrně
+# nikdy nepoužije: Selenium fallback ukládá jen koncepty (bod 94).
 DEFAULT_SELECTORS = {
     "login_email": 'input[type="email"]',
     "login_password": 'input[type="password"]',
@@ -58,41 +66,119 @@ DEFAULT_SELECTORS = {
     "save_draft_button": "button#shop-manager--listing-save",
 }
 
+# Klíče recorderu, které uploader záměrně nepoužívá, a proč.
+# Ostatní zaznamenané klíče se použijí (viz _apply_recorded_selectors).
+IGNORED_RECORDED_SELECTORS = {
+    "publish_button": "Selenium fallback ukládá jen koncepty (bod 94)",
+    "add_listing": "formulář se otevírá přímou URL nového inzerátu",
+    "image_dropzone": "fotky se nahrávají přes file input (image_upload)",
+    "digital_checkbox": "digitální typ určuje zvolená kategorie",
+    "category_button": "kategorie se vybírá vyhledáváním/inline volbou",
+    "shop_section_select": "sekce obchodu se při uploadu nenastavuje",
+}
+
+
+def _valid_selector(value, *, xpath: bool = False) -> Optional[str]:
+    """Ověří jeden zaznamenaný selektor; neplatný vrací None.
+
+    Odmítá prázdné/neřetězcové hodnoty, řídicí znaky a jQuery
+    pseudo-třídu :contains(), kterou Selenium jako CSS odmítne.
+    XPath kandidát musí začínat // (nebo (//), CSS kandidát nesmí
+    začínat lomítkem.
+    """
+    if not isinstance(value, str):
+        return None
+    selector = value.strip()
+    if not selector or len(selector) > 1000:
+        return None
+    if any(ord(ch) < 32 for ch in selector):
+        return None
+    if ":contains(" in selector.lower():
+        return None
+    if xpath:
+        return selector if selector.startswith(("//", "(//")) else None
+    if selector.startswith("/"):
+        # XPath zapsaný do primary/fallback je použitelný kandidát,
+        # ale jen v absolutní podobě //..., kterou _find_any pozná.
+        return selector if selector.startswith("//") else None
+    return selector
+
+
+def _selector_candidates(value) -> list:
+    """Normalizuje záznam z selectors.json na seznam kandidátů.
+
+    Přijímá tvar recorderu {primary, fallback: [...], xpath},
+    prostý řetězec i seznam řetězců. Pořadí: primary, fallback,
+    xpath; duplicity a neplatné položky se vynechají.
+    """
+    raw: list = []
+    if isinstance(value, dict):
+        raw.append(value.get("primary"))
+        fallback = value.get("fallback")
+        if isinstance(fallback, (list, tuple)):
+            raw.extend(fallback)
+        # Jiný tvar fallbacku je rozbitý záznam, ne kandidát.
+        candidates = [s for s in (_valid_selector(v) for v in raw) if s]
+        xpath = _valid_selector(value.get("xpath"), xpath=True)
+        if xpath:
+            candidates.append(xpath)
+    elif isinstance(value, (list, tuple)):
+        candidates = [s for s in (_valid_selector(v) for v in value) if s]
+    else:
+        single = _valid_selector(value)
+        candidates = [single] if single else []
+    seen: set = set()
+    unique = []
+    for selector in candidates:
+        if selector not in seen:
+            seen.add(selector)
+            unique.append(selector)
+    return unique
+
 
 def load_selectors(selectors_file: str = "src/selectors.json") -> dict:
-    """Načte selektory z JSON souboru.
-    
-    Args:
-        selectors_file: Cesta k selectors.json
-        
-    Returns:
-        Slovník selektorů
+    """Načte zaznamenané selektory ze selectors.json (bod 105).
+
+    Vrací {klíč: [kandidáti v pořadí zkoušení]} jen pro klíče
+    s aspoň jedním platným selektorem. Chybějící soubor, neplatný
+    JSON i prázdné/neplatné záznamy znamenají prázdný výsledek
+    (resp. vynechaný klíč) a uploader jede na vestavěných
+    selektorech — nikdy nevyhodí výjimku.
     """
     selectors_path = Path(selectors_file)
-    
     if not selectors_path.exists():
-        logger.warning(f"Selektory soubor {selectors_file} nenalezen, používám výchozí")
-        return DEFAULT_SELECTORS
-    
+        logger.warning(
+            f"Selektory soubor {selectors_file} nenalezen, "
+            "používám vestavěné selektory")
+        return {}
     try:
-        with open(selectors_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        
-        # Filtrujeme metadata (položky začínající podtržítkem)
-        selectors = {k: v for k, v in data.items() if not k.startswith('_')}
-        
-        # Zkontrolujeme, zda máme platné selektory
-        empty_count = sum(1 for v in selectors.values() if not v.get('primary'))
-        
-        if empty_count > 0:
-            logger.info(f"{empty_count} selektorů v souboru je prázdných; upload používá vestavěné selektory")
-        
-        logger.info(f"Selektory načteny z {selectors_file}")
-        return selectors
-        
-    except Exception as e:
-        logger.error(f"Chyba při načítání selektorů: {e}")
-        return DEFAULT_SELECTORS
+        data = json.loads(selectors_path.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001 - fallback na vestavěné
+        logger.error(f"Chyba při načítání selektorů: {e}; "
+                     "používám vestavěné selektory")
+        return {}
+    if not isinstance(data, dict):
+        logger.error("selectors.json nemá tvar objektu; "
+                     "používám vestavěné selektory")
+        return {}
+    selectors: dict = {}
+    skipped = 0
+    for key, value in data.items():
+        if key.startswith("_"):  # metadata recorderu
+            continue
+        candidates = _selector_candidates(value)
+        if candidates:
+            selectors[key] = candidates
+        else:
+            skipped += 1
+    if skipped:
+        logger.info(
+            f"{skipped} zaznamenaných selektorů je prázdných/neplatných; "
+            "pro ně upload použije vestavěné selektory")
+    logger.info(
+        f"Zaznamenané selektory načteny z {selectors_file}: "
+        f"{len(selectors)} použitelných klíčů")
+    return selectors
 
 
 def check_publish_config(config: dict) -> None:
@@ -142,6 +228,26 @@ class EtsyUploader:
     """Etsy Browser Bulk Uploader class."""
 
     LOGIN_PAGE_MARKERS = ("/signin", "/login", "/join", "sign-in")
+
+    # Vestavěné selektory přihlášení; zaznamenané (login_email,
+    # login_password, login_button) se v __init__ předřadí (bod 105).
+    LOGIN_EMAIL_CSS = ['input[type="email"]', 'input[name="email"]',
+                       '#join_neu_email_field']
+    LOGIN_PASSWORD_CSS = ['input[type="password"]', 'input[name="password"]',
+                          '#join_neu_password_field']
+    LOGIN_BUTTON_CSS = ['button[type="submit"]']
+
+    # Mapování klíčů Selector Recorderu na seznamy kandidátů
+    # formuláře (F_*); zaznamenané kandidáty jdou před vestavěné.
+    _RECORDED_FORM_SELECTORS = {
+        "title_input": "F_TITLE",
+        "description_editor": "F_DESC",
+        "price_input": "F_PRICE",
+        "quantity_input": "F_QTY",
+        "tags_input": "F_TAGS",
+        "image_upload": "F_PHOTO_INPUT",
+        "save_draft_button": "F_SAVE_DRAFT",
+    }
     
     def __init__(self, config_path: str = "config.json", selectors_file: str = "src/selectors.json"):
         """Initialize uploader with configuration.
@@ -156,8 +262,40 @@ class EtsyUploader:
         self.success_count = 0
         self.failed_count = 0
         self.start_time = None
-        
-        logger.info(f"Inicializace uploaderu s {len(self.selectors)} selektory")
+        self._apply_recorded_selectors()
+
+        logger.info(
+            f"Inicializace uploaderu s {len(self.selectors)} "
+            "zaznamenanými selektory (vestavěné jako záloha)")
+
+    def _apply_recorded_selectors(self) -> None:
+        """Předřadí zaznamenané selektory před vestavěné (bod 105).
+
+        Platí pro přihlášení i formulář (F_* seznamy kandidátů pro
+        _find_any/_wait_any/_visible). Klíče z
+        IGNORED_RECORDED_SELECTORS se nepoužijí ani když jsou
+        zaznamenané (publish_button kvůli draft-only, ostatní
+        nemají v uploadu místo použití) a zaloguje se proč.
+        """
+        recorded = getattr(self, "selectors", None) or {}
+
+        def merged(key: str, builtin: list) -> list:
+            candidates = list(recorded.get(key) or [])
+            return candidates + [s for s in builtin
+                                 if s not in candidates]
+
+        self._login_email_css = merged("login_email", self.LOGIN_EMAIL_CSS)
+        self._login_password_css = merged(
+            "login_password", self.LOGIN_PASSWORD_CSS)
+        self._login_button_css = merged(
+            "login_button", self.LOGIN_BUTTON_CSS)
+        for key, attr in self._RECORDED_FORM_SELECTORS.items():
+            if recorded.get(key):
+                setattr(self, attr, merged(key, getattr(type(self), attr)))
+        for key, reason in IGNORED_RECORDED_SELECTORS.items():
+            if recorded.get(key):
+                logger.info(
+                    f"Zaznamenaný selektor {key} se nepoužije: {reason}.")
     
     def load_config(self, config_path: str) -> dict:
         """Load configuration from JSON file.
@@ -194,10 +332,11 @@ class EtsyUploader:
         }
     
     def _visible(self, css_list):
-        """První viditelný element z několika CSS selektorů, jinak None."""
+        """První viditelný element z kandidátů (CSS, // = XPath), jinak None."""
         for css in css_list:
+            by = "xpath" if css.startswith("//") else "css selector"
             try:
-                for el in self.driver.find_elements("css selector", css):
+                for el in self.driver.find_elements(by, css):
                     if el.is_displayed():
                         return el
             except WebDriverException:
@@ -238,8 +377,13 @@ class EtsyUploader:
         password = self.config.get("password") or os.getenv("ETSY_PASSWORD", "")
         headless = bool(self.config.get("headless", False))
         timeout = 60 if headless else 300
-        email_css = ['input[type="email"]', 'input[name="email"]', '#join_neu_email_field']
-        pass_css = ['input[type="password"]', 'input[name="password"]', '#join_neu_password_field']
+        # Zaznamenané selektory před vestavěnými (bod 105); getattr
+        # kvůli instancím bez __init__ (testy přes __new__).
+        email_css = getattr(self, "_login_email_css", self.LOGIN_EMAIL_CSS)
+        pass_css = getattr(self, "_login_password_css",
+                           self.LOGIN_PASSWORD_CSS)
+        button_css = getattr(self, "_login_button_css",
+                             self.LOGIN_BUTTON_CSS)
         try:
             login_url = validate_etsy_url(
                 self.config.get("login_url", "https://www.etsy.com/signin"),
@@ -270,7 +414,7 @@ class EtsyUploader:
                     password_done = True
                     logger.info("Heslo vyplněno")
                     polite_delay(1, 2)
-                    btn = self._visible(['button[type="submit"]'])
+                    btn = self._visible(button_css)
                     if btn:
                         safe_click(self.driver, btn)
                 elif email_el is not None and not email_done and email:
@@ -279,7 +423,7 @@ class EtsyUploader:
                     logger.info("E-mail vyplněn")
                     polite_delay(1, 2)
                     if self._visible(pass_css) is None:  # dvoukrokový formulář: nejdřív Continue
-                        btn = self._visible(['button[type="submit"]'])
+                        btn = self._visible(button_css)
                         if btn:
                             safe_click(self.driver, btn)
                 elif (email_done or password_done) and not manual_hint:
@@ -316,7 +460,7 @@ class EtsyUploader:
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             self._accept_cookies()
-            if self._visible(['#listing-title-input', 'textarea[name="title"]', 'input[name="title"]']):
+            if self._visible(list(self.F_TITLE) + ['input[name="title"]']):
                 return  # už je standardní formulář
             for xp in ("//button[contains(., 'Switch to standard list')]", "//a[contains(., 'Switch to standard list')]"):
                 for el in self.driver.find_elements("xpath", xp):
@@ -608,18 +752,6 @@ class EtsyUploader:
             time.sleep(1)
         logger.warning(f"Podtyp '{subtype}' pod kategorií nenalezen; vyber ho ručně (viz form_dump_after_category)")
 
-    def _choose_category_legacy(self) -> None:
-        inline_id = str(self.config.get("etsy_category_inline_id", "6844"))
-        cb = self._wait_any([f"#inline-category-{inline_id}"], 10, visible=False)
-        if cb is None:
-            logger.warning(f"Kategorie inline-category-{inline_id} nenalezena v návrzích; vyber kategorii ručně")
-            return
-        if not cb.is_selected():
-            self._js_click(cb)
-        logger.info(f"Kategorie vybrána: inline-category-{inline_id}")
-        if self._wait_any(["#field-digitalFiles"], 15, visible=False) is None:
-            logger.warning("Sekce digitálních souborů se neobjevila (kategorie není digitální?)")
-        polite_delay(1, 2)
 
     def _add_tags_v2(self, tags_string: str) -> None:
         seen, tags = set(), []
@@ -706,6 +838,46 @@ class EtsyUploader:
             time.sleep(1)
         return False
 
+    # --- Evidence zpracovaných řádků proti duplicitám (bod 108) ---
+    def _processed_path(self) -> Path:
+        configured = self.config.get("processed_rows_file")
+        if configured:
+            return Path(configured)
+        return Path(__file__).resolve().parent.parent / "data" / "uploader_processed.json"
+
+    @staticmethod
+    def _row_fingerprint(product: dict) -> str:
+        """Otisk řádku CSV (titulek/cena/obrázky/soubory) pro evidenci uploadu."""
+        basis = "|".join(str(product.get(k) or "").strip() for k in
+                         ("title", "price", "image_paths", "image_urls", "digital_files"))
+        return hashlib.sha256(basis.encode("utf-8")).hexdigest()
+
+    def _load_processed(self) -> dict:
+        try:
+            data = json.loads(self._processed_path().read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _record_processed(self, product: dict, *, success: bool) -> None:
+        """Zapíše výsledek řádku; úspěšný řádek se při dalším běhu přeskočí."""
+        path = self._processed_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            records = self._load_processed()
+            records[self._row_fingerprint(product)] = {
+                "title": str(product.get("title") or "")[:140],
+                "success": bool(success),
+                "at": datetime.now().isoformat(timespec="seconds"),
+            }
+            atomic_write_json(path, records)
+        except OSError as e:
+            logger.warning(f"Evidence zpracovaných řádků se nepodařila uložit: {e}")
+
+    def _already_uploaded(self, product: dict) -> bool:
+        record = self._load_processed().get(self._row_fingerprint(product))
+        return bool(isinstance(record, dict) and record.get("success"))
+
     def validate_products(self, products: list[dict]) -> dict:
         """Ověří produkty z CSV bez publikování (titulek, cena, tagy, obrázky).
 
@@ -757,6 +929,8 @@ class EtsyUploader:
             Dictionary with upload results
         """
         check_publish_config(self.config)
+        self.success_count = 0
+        self.failed_count = 0
         csv_path = csv_file or self.config.get("csv_file", "products.csv")
         
         logger.info(f"Spouštím hromadný upload z {csv_path}")
@@ -787,20 +961,35 @@ class EtsyUploader:
                 "issues": check["issues"],
             }
         
+        # Validace před každým skutečným uploadem, ne jen v dry-runu (bod 108):
+        # nevalidní CSV = 0 uploadů, prohlížeč se ani nespustí.
+        check = self.validate_products(products)
+        if not check["valid"]:
+            for issue in check["issues"]:
+                logger.error(f"Validace CSV: {issue}")
+            return {"success": 0, "failed": total, "total": total,
+                    "issues": check["issues"]}
         # Skutečné použití fallbacku se měří (bod 60); dry-run se nepočítá.
         record_fallback_use(
             "bulk_upload",
             reason=self.config.get("fallback_reason")
             or "ruční spuštění Selenium fallbacku z GUI/CLI")
         logger.warning("Selenium je jen fallback (bod 13); běžné úkony patří na Etsy API.")
-        # Vytvořit driver
+        # Vytvořit driver; quit vždy ve finally, i při výjimce/zrušení (bod 108)
         headless = self.config.get("headless", False)
         self.driver = create_driver(headless=headless)
-        
+        try:
+            return self._run_bulk_upload_logged_in(products, total)
+        finally:
+            try:
+                self.driver.quit()
+            except Exception:  # noqa: BLE001 - ukončení nesmí maskovat výsledek
+                pass
+
+    def _run_bulk_upload_logged_in(self, products, total) -> dict:
         # Přihlášení
         if not self.login():
             logger.error("Přihlášení selhalo, ukončuji")
-            self.driver.quit()
             return {"success": 0, "failed": total, "total": total}
         
         # Rate limiting: sliding window podle max_products_per_hour z configu
@@ -833,8 +1022,12 @@ class EtsyUploader:
                     while window and now_ts - window[0] >= 3600:
                         window.popleft()
 
+            if self._already_uploaded(product):
+                logger.info("Řádek už byl úspěšně nahrán dříve (evidence bodu 108), přeskakuji")
+                self.success_count += 1
+                continue
             success = self.upload_single_product(product)
-            
+            self._record_processed(product, success=success)
             if success:
                 self.success_count += 1
             else:
@@ -847,9 +1040,7 @@ class EtsyUploader:
             delay_max = self.config.get("delay_max", 10)
             polite_delay(delay_min, delay_max)
         
-        # Zavřít prohlížeč
-        self.driver.quit()
-        
+        # Prohlížeč zavře finally v run_bulk_upload (bod 108).
         # Vypočítat elapsed time
         elapsed = (datetime.now() - self.start_time).total_seconds()
         
@@ -902,6 +1093,17 @@ def run_single_upload(uploader, csv_file: str, product_id: int,
             + ("" if check["valid"] else " (upload by neproběhl)"))
         return 0 if check["valid"] else 1
 
+    # Validace před skutečným uploadem stejně jako bulk (bod 108).
+    check = uploader.validate_products([product])
+    if not check["valid"]:
+        for issue in check["issues"]:
+            logger.error(f"Validace CSV: {issue}")
+        return 1
+    if getattr(uploader, "_already_uploaded", lambda p: False)(product):
+        logger.info("Řádek už byl úspěšně nahrán dříve (evidence bodu 108), přeskakuji")
+        return 0
+    uploader.success_count = 0
+    uploader.failed_count = 0
     # Skutečné použití fallbacku se měří (bod 60); dry-run se nepočítá.
     record_fallback_use(
         "single_upload",
@@ -915,6 +1117,7 @@ def run_single_upload(uploader, csv_file: str, product_id: int,
             logger.error("Přihlášení selhalo")
             return 1
         success = uploader.upload_single_product(product)
+        getattr(uploader, "_record_processed", lambda p, success: None)(product, success=success)
     finally:
         uploader.driver.quit()
     if success:

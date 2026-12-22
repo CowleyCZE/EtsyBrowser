@@ -38,8 +38,12 @@ vrstvy:
   na téže stránce.
 - `/manager/monitoring` – offline provozní kontroly: databáze
   (existence/integrita), úlohy, čekající schválení, stáří zálohy, volné
-  místo na disku a přítomnost klíčů/tokenu (jen ano/ne, hodnoty se
-  nezobrazují). Monitoring nikdy nespadne na chybě prostředí – problém
+  místo na disku, přítomnost klíčů/tokenu (jen ano/ne, hodnoty se
+  nezobrazují; vč. OPENROUTER_API_KEY, ETSY_SHARED_SECRET a
+  ETSY_SHOP_ID) a stáří/ověření posledního cloud exportu zálohy
+  (starší než 7 dní nebo neověřitelný = varování). Diagnostika přes
+  MCP (`gui_diagnostics`) je výchozí offline; síťové kontroly klíčů
+  jsou jen negenerující a zapínají se výslovným parametrem. Monitoring nikdy nespadne na chybě prostředí – problém
   ukáže jako kritickou/varovnou kontrolu. Poškozená databáze se na
   stránkách `/manager*` ukáže jako srozumitelná chybová stránka, ne
   chyba serveru; neplatné období jako upozornění nad formulářem.
