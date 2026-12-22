@@ -840,22 +840,88 @@ def manager_price_calculate(price: float, country: str = "CZ",
 
 
 @mcp_tool("manager_cloud_backup")
-def manager_cloud_backup(export_dir: str = "data/cloud-export",
+def manager_cloud_backup(export_dir: str = "",
                          dry_run: bool = False,
                          idempotency_key: str = "") -> dict:
-    """Vytvoří ověřitelný ZIP balíček zálohy (DB + sklad) do exportní složky.
+    """Vytvoří lokální ověřitelný balíček zálohy DB, skladu a dat.
 
-    dry_run=True jen ověří exportní cestu, balíček nevytvoří.
+    Balíček obsahuje databázi, sklad, archiv, frontu, šablony mockupů,
+    výzkumy, registry a sanitizovanou konfiguraci. Je-li nastavený
+    veřejný klíč zálohy, výsledek je šifrovaný ``.zip.enc``; jinak
+    vznikne lokální ZIP a výsledek to výslovně označí. Nahrání na
+    Google Drive dělá ``manager_cloud_backup_run``.
     """
-    from manager import cloud_backup
+    from dataclasses import replace
 
-    target = _validate_allowed_path(export_dir, "data/cloud-export",
-                                    "Exportní složka zálohy")
+    from manager import cloud_backup, cloud_backup_sync
+
+    settings = cloud_backup_sync.backup_settings()
+    target = _validate_allowed_path(
+        export_dir, settings.export_dir, "Exportní složka zálohy")
+    settings = replace(settings, export_dir=target)
+    preview = cloud_backup_sync.local_backup_preview(settings)
     if dry_run:
         return {"dry_run": True, "action": "cloud_backup",
-                "export_dir": str(target)}
-    bundle = cloud_backup.create_export_bundle(export_dir=target)
-    return {"bundle_path": str(bundle)}
+                "export_dir": str(target), **preview}
+    sources = cloud_backup_sync.backup_sources(settings)
+    report = cloud_backup.create_export_bundle_with_report(
+        db_path=settings.db_path,
+        export_dir=target,
+        extra_items=[(item["source"], item["arc_prefix"])
+                     for item in sources["items"]],
+        generated_files=sources["generated_files"],
+        public_key_path=(settings.public_key_path
+                         if preview["public_key_configured"] else None),
+        manifest_metadata={
+            "sources": preview["sources"],
+            "missing_optional_sources":
+                preview["missing_optional_sources"],
+            "missing_required_sources":
+                preview["missing_required_sources"],
+            "complete": preview["complete"],
+        })
+    warnings = list(preview["blockers"])
+    if not preview["encrypted"]:
+        warnings.append(
+            "Balíček není šifrovaný, protože veřejný klíč zálohy "
+            "není nastavený; nenahrávej ho do cloudu.")
+    return {**report, "complete": preview["complete"],
+            "sources": preview["sources"], "warnings": warnings}
+
+
+@mcp_tool("manager_cloud_backup_status")
+def manager_cloud_backup_status() -> dict:
+    """Stav šifrované zálohy na Google Drive a testu obnovy (R).
+
+    Jen lokální kontrola: připravenost rclone a veřejného klíče,
+    poslední ověřené nahrání, selhání, retence a test obnovy.
+    Soukromý klíč ani OAuth token se nevrací.
+    """
+    from manager import cloud_backup_sync
+
+    return cloud_backup_sync.backup_status()
+
+
+@mcp_tool("manager_cloud_backup_run")
+def manager_cloud_backup_run(dry_run: bool = True,
+                             confirm_token: str = "",
+                             idempotency_key: str = "") -> dict:
+    """Nahraje šifrovanou zálohu na Google Drive (X, dvoufázově).
+
+    dry_run=True (výchozí) vrátí zdroje, velikost, cílovou složku,
+    retenci a blokery a vydá confirm_token. Živý běh vytvoří
+    šifrovaný balíček DB+skladu+dat, nahraje ho přes rclone,
+    porovná vzdálenou velikost a SHA-256 a až potom smaže starší
+    verze podle retence 8 týdenních + 6 měsíčních kotev.
+    """
+    from manager import cloud_backup_sync
+
+    settings = cloud_backup_sync.backup_settings()
+    if dry_run:
+        preview = cloud_backup_sync.preview_backup(settings)
+        return {"dry_run": True, "action": "manager_cloud_backup_run",
+                **preview}
+    return cloud_backup_sync.run_backup(settings)
 
 
 @mcp_tool("mockup_render_preview")
@@ -1725,6 +1791,8 @@ TOOLS: Dict[str, Callable] = {
     "manager_import_research_runs": manager_import_research_runs,
     "manager_price_calculate": manager_price_calculate,
     "manager_cloud_backup": manager_cloud_backup,
+    "manager_cloud_backup_status": manager_cloud_backup_status,
+    "manager_cloud_backup_run": manager_cloud_backup_run,
     "mockup_render_preview": mockup_render_preview,
     "mockup_save_to_product": mockup_save_to_product,
     "start_seo_generation": start_seo_generation,

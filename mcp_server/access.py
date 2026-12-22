@@ -88,6 +88,8 @@ TOOL_RISK: Dict[str, str] = {
     "manager_import_product_files": "W",
     "manager_import_research_runs": "W",
     "manager_cloud_backup": "W",
+    "manager_cloud_backup_status": "R",
+    "manager_cloud_backup_run": "X",
     "mockup_save_to_product": "W",
     "jobs_cancel": "W",
     "manager_request_approval": "W",
@@ -264,6 +266,7 @@ CONFIRM_TOOLS = frozenset({
     "queue_delete",
     "selenium_uploader_start",
     "etsybrowser_system_update",
+    "manager_cloud_backup_run",
 })
 
 # Nástroje sahající na síť / externí svět (openWorldHint).
@@ -293,6 +296,7 @@ OPEN_WORLD_TOOLS = frozenset({
     "research_start",
     "selenium_uploader_start",
     "etsybrowser_system_update",
+    "manager_cloud_backup_run",
 })
 
 CONFIRM_TTL_SECONDS = 300

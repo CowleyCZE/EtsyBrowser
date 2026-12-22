@@ -1,6 +1,6 @@
 # Provozní runbook (bod 73)
 
-Stav k 12. 12. 2026, lokálně bez pushe. Runbook popisuje skutečné chování
+Stav k 22. 12. 2026. Runbook popisuje skutečné chování
 kódu; zálohy databáze podrobněji řeší `docs/zalohovani-databaze.md`.
 Tajemství se nikdy neopisují do logů, dokumentace, gitu ani databáze.
 
@@ -15,10 +15,11 @@ Tajemství se nikdy neopisují do logů, dokumentace, gitu ani databáze.
 
   Záloha vznikne v `data/backups/` přes SQLite backup API a atomický zápis.
 - Automatická záloha vzniká před migrací existující databáze a před obnovou.
-- Produktový sklad a lokální zálohy se kopírují do cloudu (Google Drive,
-  případně OneDrive podle bodu 9). Pravidelný režim a ověření obnovy
-  z cloudu zatím čekají na body 19 a 76; do té doby cloudovou kopii
-  nepovažujte za ověřenou zálohu.
+- Šifrovaná záloha databáze, skladu a provozních dat na Google Drive
+  běží přes rclone podle `docs/cloudove-zalohy.md`: týdenní systemd
+  timer, ověření vzdálené velikosti/SHA-256, retence 8 + 6 měsíčních
+  kotev a test obnovy na kopii. Body 19/76 se uzavřou až po první
+  skutečné záloze a testu obnovy na notebooku majitele.
 - Do gitu patří jen kód a dokumentace. Databáze, zálohy, `.env`,
   `oauth/.env`, tokeny a `config.json` do repozitáře nepatří.
 

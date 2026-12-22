@@ -1,0 +1,19 @@
+# EtsyBrowser cloud záloha (body 19/76) — systemd user jednotka.
+# Placeholdery __REPO_DIR__ a __PYTHON__ dosadí
+# deploy/cloud-backup-setup.sh při instalaci do ~/.config/systemd/user/.
+# Služba vytvoří šifrovaný balíček, nahraje ho přes rclone na Google
+# Drive a ověří vzdálenou velikost i SHA-256. Soukromý klíč na
+# notebooku není; na notebooku je jen veřejný klíč a rclone token.
+[Unit]
+Description=EtsyBrowser sifrovana zaloha na Google Drive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__REPO_DIR__
+EnvironmentFile=-__REPO_DIR__/.env
+ExecStart=__PYTHON__ -m manager.cloud_backup_sync run
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle

@@ -72,8 +72,8 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - [ ] 18. [MANUÁLNĚ] Ověřit aktivaci/publikaci draftu přes Etsy API na jednom schváleném produktu (jen se souhlasem uživatele) | Priorita: P1 | Závislosti: 17 | Ověření: Listing je aktivní, nebo je zdokumentováno, že oprávnění aktivaci nedovoluje a zůstává ruční krok
   - Poznámka po dokončení:
 
-- [ ] 19. Nastavit zálohování produktových složek a konfigurace do cloudu (Google Drive, případně OneDrive dle bodu 9) a vyzkoušet obnovu na kopii | Priorita: P1 | Závislosti: 9 | Ověření: Obnova z zálohy ověřena na testovací kopii; postup v docs/
-  - Poznámka po dokončení:
+- [~] 19. Nastavit zálohování produktových složek a konfigurace do cloudu (Google Drive, případně OneDrive dle bodu 9) a vyzkoušet obnovu na kopii | Priorita: P1 | Závislosti: 9 | Ověření: Obnova z zálohy ověřena na testovací kopii; postup v docs/
+  - Poznámka 22. 12. 2026: implementace hotová — šifrovaný balíček DB+sklad+archiv/fronta/šablony/výzkumy/registry+sanitizovaná konfigurace, X25519 veřejný klíč na notebooku a soukromý mimo notebook, rclone scope drive.file do soukromé složky Projekty/EtsyBrowser/Zálohy, ověření vzdálené velikosti/SHA-256, retence 8 týdenních + 6 měsíčních kotev, monitoring a test obnovy na kopii; návod docs/cloudove-zalohy.md, testy tests/test_cloud_backup_sync.py. ZBÝVÁ MANUÁLNĚ: vlastní Google OAuth Client ID, rclone config, uložení soukromého klíče mimo notebook, první skutečná záloha a test obnovy; teprve potom bod uzavřít.
 
 - [ ] 20. [MANUÁLNĚ] Ručně proklikat nové části GUI (hromadné akce, watchdog, synchronizace, diagnostika, náhledy ořezů, editor šablon) | Priorita: P2 | Závislosti: žádné | Ověření: Zápis výsledku a nalezených chyb do opravy-todo.md jako nové body
   - Poznámka po dokončení:
@@ -91,7 +91,7 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 
 ## M. Nasazení a provoz
 - [~] 76. Pravidelný zálohovací režim databáze a souborů do cloudu (Google Drive, případně OneDrive dle bodu 9) včetně kontroly obnovy | Priorita: P1 | Závislosti: 19, 28 | Ověření: Záloha existuje a obnova byla vyzkoušena; záznam v docs/
-  - Poznámka po dokončení: 12. 12. 2026 lokálně, bez pushe: mechanismus hotový — manager/cloud_backup.py vytváří ověřitelný ZIP balíček (záloha DB + sklad + manifest se SHA-256, tajemství se vynechávají), verify_export_bundle kontroluje otisky i integritu DB, prune drží počet verzí, backup_due hlídá rytmus; postup v docs/cloudove-zalohy.md, testy offline. ZBÝVÁ NA MAJITELE: nastavit synchronizaci exportní složky v Google Drive/OneDrive a první kontrola stažení/obnovy z cloudu; kód sám nikam nenahrává.
+  - Poznámka 22. 12. 2026: pravidelný režim implementovaný — manager/cloud_backup_sync.py + CLI, systemd user služba/timer neděle 03:30 Persistent=true, MCP manager_cloud_backup_status (R) a manager_cloud_backup_run (X dvoufázově), monitoring poslední ověřené zálohy/selhání/retence/testu obnovy; postup docs/cloudove-zalohy.md. ZBÝVÁ MANUÁLNĚ: jednorázové přihlášení rclone, soukromý klíč mimo notebook, první záloha a test obnovy na kopii; teprve potom bod uzavřít.
 
 - [ ] 78. [MANUÁLNĚ] Zavést týdenní provozní rytmus: report, schválení, jeden experimentální krok | Priorita: P2 | Závislosti: 45 | Ověření: První týdenní report projednán a rozhodnutí zapsána
   - Poznámka po dokončení:

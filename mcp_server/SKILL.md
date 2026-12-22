@@ -39,7 +39,7 @@ REST + `/openapi.json`, `/health`). Přístup chrání Bearer token
   úlohy: `start_*` vrací `job_id`, stav a výsledek čti přes `job_result`.
 - Výstupy jsou čistý JSON bez tajemství. Citlivé údaje nikdy nepřeposílej
   do promptů třetích stran.
-- Celkem 169 nástrojů (R78/W67/X17/D7): výroba (výzkum, generování,
+- Celkem 173 nástrojů (R79/W69/X18/D7): výroba (výzkum, generování,
   fronta, prompty/témata), produkty/mockupy (úprava, bulk, delivery
   URL, editor šablon, render z explicitního zdroje), manager zápisy
   (CRUD, licenční evidence, lokalizace, verze/vazby, zálohy) a živý
@@ -48,7 +48,9 @@ REST + `/openapi.json`, `/health`). Přístup chrání Bearer token
   fronty/produktu/importů s karanténou a hashem, download
   s offset/limitem, JPEG náhledy; tajemství nikdy) a vzdálená
   aktualizace (`etsybrowser_system_update` dvoufázově, ff-only,
-  jen na výslovný pokyn majitele). Pokrytí GUI rout:
+  jen na výslovný pokyn majitele) a cloud záloha
+  (`manager_cloud_backup_status` R, `manager_cloud_backup_run`
+  X dvoufázově; soukromý klíč ani rclone token nikdy přes MCP). Pokrytí GUI rout:
   `docs/mcp-pokryti-gui.md`. Výjimky majitele: rozhodování schválení,
   OAuth, tajné hodnoty, Selector Recorder, schválení lokalizace.
 - Detailní dokumentace: `docs/mcp-a-ai-konektory.md` v repozitáři.

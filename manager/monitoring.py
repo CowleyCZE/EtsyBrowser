@@ -2,8 +2,8 @@
 
 Offline kontroly bez síťových volání: databáze (existence, integrita,
 verze schématu), volné místo na disku, stav úloh a čekajících schválení,
-stáří poslední zálohy i cloud exportu (vč. verify otisků posledního
-balíčku) a přítomnost klíčů/tokenu (jen ano/ne, hodnoty se nikdy
+stáří poslední zálohy, ověřené cloud zálohy na Google Drive a testu
+obnovy (body 19/76) a přítomnost klíčů/tokenu (jen ano/ne, hodnoty se nikdy
 nečtou do výstupu). Živé ověření klíčů dělá gui.diagnostics.
 
 Monitoring nikdy nevyhodí výjimku kvůli stavu prostředí: selhání
@@ -46,6 +46,9 @@ DEFAULT_ENV_FILES = (PROJECT_ROOT / "oauth" / ".env", PROJECT_ROOT / ".env")
 # Stejná výchozí složka jako manager.cloud_backup / MCP manager_cloud_backup.
 DEFAULT_CLOUD_EXPORT_DIR = PROJECT_ROOT / "data" / "cloud-export"
 CLOUD_EXPORT_WARN_DAYS = BACKUP_WARN_DAYS
+CLOUD_BACKUP_CRITICAL_DAYS = BACKUP_CRITICAL_DAYS
+RESTORE_TEST_WARN_DAYS = 90
+DEFAULT_CLOUD_BACKUP_STATE = PROJECT_ROOT / "data" / "cloud-backup-state.json"
 
 
 def _check(name: str, severity: str, detail: str, tip: str = "") -> dict:
@@ -192,7 +195,81 @@ def _backup_check(backup_dir: Path, now: datetime, db_exists: bool = True) -> di
                   "" if severity == OK else "Vytvoř novou zálohu a export do cloudu.")
 
 
-def _cloud_export_check(export_dir: Path, now: datetime) -> dict:
+
+def _parse_datetime(value) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _age_days(moment: datetime, now: datetime) -> float:
+    if moment.tzinfo is not None and now.tzinfo is None:
+        now = now.astimezone()
+    elif moment.tzinfo is None and now.tzinfo is not None:
+        moment = moment.astimezone()
+    return (now - moment).total_seconds() / 86400
+
+
+def _cloud_backup_state_check(state_path: Path, now: datetime) -> dict | None:
+    """Kontrola podle stavu rclone zálohy; None = zatím žádný záznam."""
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    success_at = _parse_datetime(state.get("last_success_at"))
+    failure_at = _parse_datetime(state.get("last_failure_at"))
+    restore_at = _parse_datetime(state.get("last_restore_test_at"))
+    if success_at is None and failure_at is None and restore_at is None:
+        return None
+    tip = ("Zkontroluj manager_cloud_backup_status a postup "
+           "v docs/cloudove-zalohy.md.")
+    if success_at is None:
+        detail = "Zatím není zaznamenaná žádná ověřená záloha na Google Drive."
+        if failure_at is not None:
+            detail += (f" Poslední pokus selhal před "
+                       f"{_age_days(failure_at, now):.1f} dny.")
+        return _check("Cloud export zálohy", WARN, detail, tip)
+
+    success_age = _age_days(success_at, now)
+    bundle = str(state.get("last_bundle") or "neznámý balíček")
+    remote_path = str(state.get("last_remote_path") or "")
+    detail = (f"Poslední ověřená záloha {bundle} před "
+              f"{success_age:.1f} dny")
+    if remote_path:
+        detail += f" (Google Drive: {remote_path})"
+    detail += "."
+    severity = OK
+    if success_age > CLOUD_BACKUP_CRITICAL_DAYS:
+        severity = CRITICAL
+    elif success_age > CLOUD_EXPORT_WARN_DAYS:
+        severity = WARN
+    if failure_at is not None and failure_at > success_at:
+        severity = CRITICAL if severity == CRITICAL else WARN
+        detail += (f" Novější pokus před {_age_days(failure_at, now):.1f} "
+                   "dny selhal.")
+    if state.get("last_retention_error"):
+        severity = CRITICAL if severity == CRITICAL else WARN
+        detail += " Retence starších záloh naposledy selhala."
+    if restore_at is None:
+        severity = CRITICAL if severity == CRITICAL else WARN
+        detail += " Test obnovy zatím není zaznamenaný."
+    else:
+        restore_age = _age_days(restore_at, now)
+        detail += f" Test obnovy před {restore_age:.1f} dny."
+        if restore_age > RESTORE_TEST_WARN_DAYS:
+            severity = CRITICAL if severity == CRITICAL else WARN
+            detail += " Test obnovy je starší než 90 dní."
+    return _check("Cloud export zálohy", severity, detail,
+                  "" if severity == OK else tip)
+
+
+def _cloud_export_check(export_dir: Path, now: datetime,
+                        state_path: Path | None = None) -> dict:
     """Stáří a verify posledního cloud export balíčku (bod 104).
 
     Chybějící, starý (nad CLOUD_EXPORT_WARN_DAYS) nebo neověřitelný
@@ -203,8 +280,13 @@ def _cloud_export_check(export_dir: Path, now: datetime) -> dict:
     """
     from manager import cloud_backup
 
-    tip = ("Vytvoř nový export (manager_cloud_backup) a nech ho "
-           "synchronizovat podle docs/cloudove-zalohy.md.")
+    if state_path is not None:
+        state_check = _cloud_backup_state_check(state_path, now)
+        if state_check is not None:
+            return state_check
+    tip = ("Nastav šifrovanou zálohu přes rclone podle "
+           "docs/cloudove-zalohy.md; lokální export sám o sobě "
+           "není ověřená cloud kopie.")
     try:
         bundles = sorted(
             list(export_dir.glob("etsybrowser-zaloha-*.zip"))
@@ -222,14 +304,13 @@ def _cloud_export_check(export_dir: Path, now: datetime) -> dict:
                       "nemusí být žádná kopie zálohy.", tip)
     latest = bundles[-1]
     if latest.name.endswith(".zip.enc"):
-        # Šifrovaný balíček (bod 107) monitoring bez hesla neověří;
-        # hlásí aspoň stáří z mtime a verify nechá na majiteli.
+        # Bez stavu rclone zálohy monitoring neví, zda lokální
+        # šifrovaný balíček vůbec dorazil na Google Drive.
         age_days = (now.timestamp() - latest.stat().st_mtime) / 86400
         return _check("Cloud export zálohy", WARN,
-                      f"Poslední export {latest.name} před {age_days:.1f} "
-                      "dny je šifrovaný; verify bez hesla nelze provést.",
-                      "Ověř balíček ručně s heslem podle "
-                      "docs/cloudove-zalohy.md.")
+                      f"Lokální šifrovaný export {latest.name} před "
+                      f"{age_days:.1f} dny existuje, ale ověřené nahrání "
+                      "na Google Drive není zaznamenané.", tip)
     try:
         verified = cloud_backup.verify_export_bundle(latest)
     except Exception:  # noqa: BLE001 - poškozený balíček = WARN, ne pád
@@ -345,7 +426,8 @@ def run_monitoring(db_path: str | Path | None = None,
                    token_file: str | Path | None = None,
                    now: datetime | None = None,
                    env_files: list[str | Path] | tuple | None = None,
-                   cloud_export_dir: str | Path | None = None) -> dict:
+                   cloud_export_dir: str | Path | None = None,
+                   cloud_backup_state_path: str | Path | None = None) -> dict:
     """Vrátí seznam kontrol a souhrn; nikdy nevyhodí výjimku kvůli stavu.
 
     Bez ``db_path`` použije ``manager.backup.manager_db_path()``
@@ -360,6 +442,31 @@ def run_monitoring(db_path: str | Path | None = None,
         resolved_db = db.DEFAULT_DB_PATH
     backup_path = Path(backup_dir) if backup_dir else resolved_db.parent / "backups"
     now = now or datetime.now()
+    try:
+        values = _collect_env(env, env_files)
+    except Exception:  # noqa: BLE001 - monitoring nesmí spadnout
+        logger.exception("Monitoring: prostředí/.env nelze přečíst")
+        values = {}
+
+    def _env_path(name: str, default: Path) -> Path:
+        raw = str(values.get(name, "") or "").strip()
+        if not raw:
+            return default
+        path = Path(raw).expanduser()
+        return path if path.is_absolute() else PROJECT_ROOT / path
+
+    resolved_cloud_export = (
+        Path(cloud_export_dir) if cloud_export_dir else _env_path(
+            "ETSYBROWSER_BACKUP_EXPORT_DIR", DEFAULT_CLOUD_EXPORT_DIR))
+    if cloud_backup_state_path:
+        resolved_cloud_state = Path(cloud_backup_state_path)
+    elif str(values.get("ETSYBROWSER_BACKUP_STATE_PATH", "")).strip():
+        resolved_cloud_state = _env_path(
+            "ETSYBROWSER_BACKUP_STATE_PATH", DEFAULT_CLOUD_BACKUP_STATE)
+    elif cloud_export_dir:
+        resolved_cloud_state = resolved_cloud_export.parent / "cloud-backup-state.json"
+    else:
+        resolved_cloud_state = DEFAULT_CLOUD_BACKUP_STATE
     checks: list[dict] = []
 
     for name, fn in (
@@ -367,8 +474,7 @@ def run_monitoring(db_path: str | Path | None = None,
         ("Volné místo na disku", lambda: [_disk_check(resolved_db)]),
         ("Záloha databáze", lambda: [_backup_check(backup_path, now, resolved_db.is_file())]),
         ("Cloud export zálohy", lambda: [_cloud_export_check(
-            Path(cloud_export_dir) if cloud_export_dir
-            else DEFAULT_CLOUD_EXPORT_DIR, now)]),
+            resolved_cloud_export, now, resolved_cloud_state)]),
     ):
         try:
             checks.extend(fn())
@@ -378,11 +484,6 @@ def run_monitoring(db_path: str | Path | None = None,
                                  "Kontrolu se nepodařilo provést.",
                                  "Podrobnosti jsou v logu GUI."))
 
-    try:
-        values = _collect_env(env, env_files)
-    except Exception:  # noqa: BLE001 - monitoring nesmí spadnout
-        logger.exception("Monitoring: prostředí/.env nelze přečíst")
-        values = {}
     for name in KEY_ENV_NAMES:
         present = bool(str(values.get(name, "")).strip())
         checks.append(_check(

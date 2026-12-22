@@ -1,0 +1,14 @@
+# Týdenní spuštění cloud zálohy EtsyBrowseru (body 19/76).
+# Persistent=true znamená: když byl notebook v neděli vypnutý,
+# záloha se spustí po dalším přihlášení/startu user služeb.
+[Unit]
+Description=Týdenní šifrovaná záloha EtsyBrowseru na Google Drive
+
+[Timer]
+OnCalendar=Sun 03:30
+Persistent=true
+RandomizedDelaySec=30m
+Unit=etsybrowser-cloud-backup.service
+
+[Install]
+WantedBy=timers.target

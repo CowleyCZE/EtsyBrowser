@@ -40,8 +40,9 @@ vrstvy:
   (existence/integrita), úlohy, čekající schválení, stáří zálohy, volné
   místo na disku, přítomnost klíčů/tokenu (jen ano/ne, hodnoty se
   nezobrazují; vč. OPENROUTER_API_KEY, ETSY_SHARED_SECRET a
-  ETSY_SHOP_ID) a stáří/ověření posledního cloud exportu zálohy
-  (starší než 7 dní nebo neověřitelný = varování). Diagnostika přes
+  ETSY_SHOP_ID), poslední ověřenou šifrovanou zálohu na Google
+  Drive a test obnovy (záloha starší než 7 dní, selhaný pokus nebo
+  test obnovy chybějící/starší než 90 dní = varování). Diagnostika přes
   MCP (`gui_diagnostics`) je výchozí offline; síťové kontroly klíčů
   jsou jen negenerující a zapínají se výslovným parametrem. Monitoring nikdy nespadne na chybě prostředí – problém
   ukáže jako kritickou/varovnou kontrolu. Poškozená databáze se na

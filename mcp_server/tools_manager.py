@@ -1984,8 +1984,9 @@ def manager_cloud_backup_verify(bundle_path: str) -> dict:
     """Ověří cloud export balíček: otisky, manifest a integritu DB (R).
 
     Cesta musí být uvnitř povolených kořenů. Šifrovaný balíček
-    (.zip.enc) přes MCP ověřit nelze — heslo se přes MCP neposílá,
-    ověř ho lokálně v GUI/CLI. Vytvoření balíčku: manager_cloud_backup.
+    (.zip.enc) přes MCP ověřit nelze — heslo ani soukromý klíč se
+    přes MCP neposílají; test obnovy běží lokálně přes CLI.
+    Vytvoření balíčku: manager_cloud_backup.
     """
     from manager import cloud_backup
 
@@ -1995,8 +1996,8 @@ def manager_cloud_backup_verify(bundle_path: str) -> dict:
     except Exception as exc:  # BadZipFile/JSON/chybějící manifest apod.
         if isinstance(exc, ValueError) and "šifrovan" in str(exc):
             raise ValueError(
-                f"{exc} Heslo přes MCP neposílej; balíček ověř "
-                "lokálně v GUI/CLI na notebooku.") from exc
+                f"{exc} Heslo ani soukromý klíč přes MCP neposílej; "
+                "balíček ověř lokálně přes CLI na notebooku.") from exc
         raise ValueError(
             f"Balíček {path} nelze ověřit: "
             f"{type(exc).__name__}: {exc}") from exc

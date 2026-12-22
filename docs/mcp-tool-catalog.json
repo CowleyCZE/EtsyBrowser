@@ -1087,7 +1087,44 @@
       "confirm_required": false,
       "dry_run": true,
       "idempotency_key": true,
-      "description": "Vytvoří ověřitelný ZIP balíček zálohy (DB + sklad) do exportní složky."
+      "description": "Vytvoří lokální ověřitelný balíček zálohy DB, skladu a dat."
+    },
+    {
+      "name": "manager_cloud_backup_run",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Nahraje šifrovanou zálohu na Google Drive (X, dvoufázově)."
+    },
+    {
+      "name": "manager_cloud_backup_status",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Stav šifrované zálohy na Google Drive a testu obnovy (R)."
     },
     {
       "name": "manager_cloud_backup_verify",

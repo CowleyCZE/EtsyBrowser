@@ -64,6 +64,13 @@ def no_real_local_evidence(monkeypatch, tmp_path):
     monkeypatch.setenv("MANAGER_WAREHOUSE_DIR", str(tmp_path / "warehouse"))
     monkeypatch.setenv("MANAGER_LISTING_REGISTRY_PATH",
                        str(tmp_path / "listing_registry.json"))
+    monkeypatch.setenv("ETSYBROWSER_BACKUP_PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setenv("ETSYBROWSER_BACKUP_EXPORT_DIR",
+                       str(tmp_path / "cloud-export"))
+    monkeypatch.setenv("ETSYBROWSER_BACKUP_STATE_PATH",
+                       str(tmp_path / "cloud-backup-state.json"))
+    monkeypatch.setenv("ETSYBROWSER_BACKUP_PUBLIC_KEY",
+                       str(tmp_path / "cloud-backup-public-key.pem"))
 
 
 @pytest.fixture(autouse=True)

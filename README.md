@@ -84,9 +84,10 @@ vypnout env proměnnou. Vystavení pro Muse jen cestou `/mcp` přes
 Tailscale Serve: `bash deploy/muse-setup.sh` a
 [docs/muse-ovladani-navod.md](./docs/muse-ovladani-navod.md); napojení
 dalších klientů: [docs/mcp-a-ai-konektory.md](./docs/mcp-a-ai-konektory.md).
-169 nástrojů (R78/W67/X17/D7) pokrývá výrobu, produkty/mockupy,
+173 nástrojů (R79/W69/X18/D7) pokrývá výrobu, produkty/mockupy,
 manager zápisy, živý Etsy, přenos souborů (chunk upload/download
-s hashem a karanténou) i vzdálenou aktualizaci; tabulka pokrytí
+s hashem a karanténou), šifrovanou zálohu na Google Drive
+i vzdálenou aktualizaci; tabulka pokrytí
 GUI rout a výjimek
 majitele je v [docs/mcp-pokryti-gui.md](./docs/mcp-pokryti-gui.md),
 katalog v `docs/mcp-tool-catalog.json`.
@@ -289,7 +290,7 @@ python -m src.uploader --mode single --product-id 1
 | [docs/testovaci-strategie.md](./docs/testovaci-strategie.md) | Offline testy a baseline |
 | [docs/changelog-systemu.md](./docs/changelog-systemu.md) | Verzování dokumentu systému |
 | [docs/audit-funkci-2026-12-22.md](./docs/audit-funkci-2026-12-22.md) | Audit funkcí GUI vs. MCP (body 91–119) |
-| [docs/cloudove-zalohy.md](./docs/cloudove-zalohy.md) | Cloud export záloh a ověření balíčků |
+| [docs/cloudove-zalohy.md](./docs/cloudove-zalohy.md) | Šifrovaná záloha na Google Drive přes rclone, retence a test obnovy |
 | [docs/nasazeni-a-monitoring.md](./docs/nasazeni-a-monitoring.md) | Nasazení a provozní monitoring |
 | [docs/limity-ai-tarifu-2026-12-17.md](./docs/limity-ai-tarifu-2026-12-17.md) | Limity AI tarifů a rozpočet 0 € |
 | [docs/pravidla-etsy-ai-disclosure-2026-12-17.md](./docs/pravidla-etsy-ai-disclosure-2026-12-17.md) | Etsy AI disclosure pravidla |
