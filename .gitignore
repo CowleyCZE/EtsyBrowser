@@ -128,3 +128,8 @@ data/uploader_processed.json
 # MCP audit a idempotence (lokální data, bod 110)
 data/mcp_audit.jsonl
 data/mcp_idempotency.json
+
+# MCP přenos souborů: karanténa uploadů, importy a výsledek aktualizace (bod 117/118)
+data/mcp-uploads/
+data/imports/
+data/system-update-result.json
