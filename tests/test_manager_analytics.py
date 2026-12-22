@@ -428,3 +428,32 @@ def test_sirsi_dashboard_nezdvoji_all_time_a_last_30_snapshot(conn):
     kpi = analytics.kpi_dashboard(conn, "2024-01-01", "2026-12-31")
     assert kpi["visits"] == 62 and kpi["views"] == 59
     assert kpi["traffic_incomplete"] is True
+
+
+def test_mcp_import_navstevnosti_migruje_starsi_databazi(tmp_path,
+                                                         monkeypatch):
+    """Regrese bodu 123: notebook po aktualizaci zůstal na schématu v9
+    a MCP import spadl na chybějícím sloupci dimension. Zápis přes
+    MCP musí nejdřív aplikovat čekající migrace jako GUI import."""
+    path = tmp_path / "manager.db"
+    db.migrate(path, migrations=db.MIGRATIONS[:9])
+    monkeypatch.setenv("MANAGER_DB_PATH", str(path))
+    from mcp_server import service_layer
+
+    result = service_layer.call_tool(
+        "manager_analytics_import_traffic",
+        {"records": [{
+            "period_start": "2026-11-23", "period_end": "2026-12-22",
+            "dimension": "shop_total", "visits": 7, "views": 6,
+            "favorites": 0, "orders_count": 0, "revenue_amount": 0,
+            "revenue_currency": "EUR",
+        }], "source": "shop_manager_stats_snapshot"})
+    assert result.ok, result.error
+    assert result.data["new"] == 1
+    conn = db.connect(path)
+    try:
+        assert db.current_version(conn) == 10
+        assert conn.execute(
+            "SELECT visits FROM traffic_analytics").fetchone()[0] == 7
+    finally:
+        conn.close()

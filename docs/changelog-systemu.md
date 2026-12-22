@@ -322,6 +322,10 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   postup a baseline jsou v `docs/navstevnost-analytika.md`.
 - Schválené body přímého generování 124–129 a volitelný bod 130
   pro denní API snapshoty views/favorites zapsané do `vyvoj.md`.
+- Oprava nasazení bodu 123: MCP zápisy do řídicí vrstvy předem
+  aplikují čekající migrace schématu jako GUI, takže import
+  návštěvnosti funguje i na databázi, která po aktualizaci kódu
+  zůstala ve schématu v9.
 
 ## Pravidla dalšího verzování
 

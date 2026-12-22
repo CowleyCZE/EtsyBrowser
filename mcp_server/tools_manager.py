@@ -61,9 +61,20 @@ _LISTINGS_MAX = 1_000
 def _write_conn():
     """Spojení na existující DB; commit po úspěchu, rollback při chybě.
 
-    Backend funkce si většinou commitují samy; závěrečný commit
-    pokrývá ty, které ho nechávají na volajícím (vazby listingů).
+    Před zápisem se aplikují čekající migrace schématu, stejně jako
+    v zápisových GUI routách. Bez toho by například import snapshotu
+    návštěvnosti po aktualizaci kódu selhal na databázi ve starším
+    schématu (v9), dokud by majitel ručně neotevřel import v GUI.
+    Chybějící/prázdná DB se nezakládá; odmítne ji
+    ``_connect_existing_db``. Backend funkce si většinou commitují
+    samy; závěrečný commit pokrývá ty, které ho nechávají na
+    volajícím (vazby listingů).
     """
+    path = Path(_db_path())
+    if path.is_file() and path.stat().st_size > 0:
+        from manager import db as manager_db
+
+        manager_db.migrate(path)
     conn = _connect_existing_db()
     try:
         yield conn
