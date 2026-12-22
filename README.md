@@ -296,11 +296,11 @@ python -m src.uploader --mode single --product-id 1
 
 ## 🔧 Technický stack
 
-- **Python 3.10+** (projektové instrukce uvádějí Python 3.12)
+- **Python 3.11+** (3.10 je EOL od října 2026 a opravený Pillow 13 pro něj neexistuje; notebook majitele má 3.12)
 - **FastAPI + Uvicorn + Jinja2** – lokální GUI (`python -m gui`, port 8080)
 - **SQLite** (standardní knihovna) – databáze řídicí vrstvy, verzované migrace
 - **Selenium 4.15.2 + WebDriver Manager 4.0.1** – jen fallback
-- **Pillow 10.1.0, NumPy 1.26.2** – obrázky a perspektiva mockupů
+- **Pillow 13.x, NumPy 1.26.2** – obrázky a perspektiva mockupů
 - **Requests, Groq SDK, python-dotenv** – API a konfigurace
 - **pytest + httpx, ruff** – offline testy a lint
 

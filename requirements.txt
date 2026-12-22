@@ -1,4 +1,5 @@
-# EtsyBrowser - produkční závislosti (Python 3.10+)
+# EtsyBrowser - produkční závislosti (Python 3.11+; 3.10 je EOL od 10/2026
+# a opravený Pillow 13 pro něj neexistuje, viz docs/aktualizace-zavislosti.md)
 # Dev nástroje (pytest, ruff, httpx, pip-audit) jsou v requirements-dev.txt.
 
 # Core (Selenium fallback)
@@ -6,7 +7,7 @@ selenium==4.15.2
 webdriver-manager==4.0.1
 
 # Obrázky a numerika (mockup perspektiva)
-pillow==10.1.0
+pillow>=13,<14  # 10.1.0 mělo 68 CVE, fix až 13.0.0 (pip-audit 12/2026)
 numpy==1.26.2
 
 # AI a HTTP
@@ -24,5 +25,5 @@ jinja2>=3.1,<4
 python-multipart>=0.0.9,<1
 
 # MCP/OpenAPI server pro AI klienty (mcp_server/)
-fastmcp>=2.12,<3
+fastmcp>=3.2,<4  # 2.x mělo PYSEC-2026-2475/2476, fix 3.2.0
 pydantic>=2.12,<3

@@ -1,6 +1,6 @@
 ## MCP/OpenAPI server (mcp_server/, port 8765)
 
-Hybridní server pro AI klienty (FastMCP `>=2.12,<3` dle requirements.txt): `/mcp` (Streamable HTTP), `/api/v1/*` REST
+Hybridní server pro AI klienty (FastMCP `>=3.2,<4` dle requirements.txt): `/mcp` (Streamable HTTP), `/api/v1/*` REST
 s `/openapi.json`, `/health`. Přístup chrání scopes R/W/X/D podle klíčů
 `MCP_READ_KEY`/`MCP_WRITE_KEY`/`MCP_ADMIN_KEY` v `.env` (legacy
 `MCP_API_TOKEN` = write; bez klíče 503, fail-closed; bod 110);

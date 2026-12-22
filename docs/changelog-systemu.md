@@ -161,6 +161,25 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   `allowed_use` nebo vazby na assety bude do doplnění publikaci
   blokovat. Testy 463 → 496 passed, ruff čistý.
 
+## v2.11 — oprava auditu závislostí a uzavření bodů 91/92/109/111/112 (22. 12. 2026, lokálně, bez pushe)
+
+- CI po ručním přidání `ci.yml` majitelem (9ec6dea) selhalo jen
+  v pip-auditu: pillow 10.1.0 (68 CVE, fix 13.0.0) a fastmcp
+  2.14.7 (PYSEC-2026-2475/2476, fix 3.2.0). Závislosti zvednuté na
+  `pillow>=13,<14` a `fastmcp>=3.2,<4`; kód MCP serveru je
+  s FastMCP 3 kompatibilní bez úprav a všechny brány/scopes
+  zachované (586 testů passed). Pillow 13 vyžaduje Python >= 3.11
+  a 3.10 je EOL, takže minimální Python je nově 3.11 (CI matice
+  3.11/3.12 v lokálním `ci.yml` k ručnímu přidání majitelem).
+  Jediné zbývající CVE-2026-137940 (Pillow ImageMath, bez vydané
+  opravy, ImageMath se nepoužívá) má cílenou výjimku v CI auditu.
+- Majitel smazal uniklý klíč geminigen.ai (bod 91) a živě se
+  ověřilo propojení Muse přes Tailscale Serve :8443 s write
+  klíčem: health ok (scope write, 51 nástrojů), list-tools přesně
+  R+W+X, D nástroj neviditelný i odmítnutý při přímém volání
+  (body 111 a 112). DB na notebooku je zatím schéma v8, migrace
+  v9 proběhne při importu/startu.
+
 ## v2.10 — bezpečnost MCP a vystavení pro Muse (22. 12. 2026, lokálně, bez pushe)
 
 - Body 110 a 111 (rozpracováno) z auditu funkcí 22. 12. 2026:

@@ -7,7 +7,7 @@ je oficiální API; Selenium je jen omezený fallback bez stealth chování.
 
 | Požadavek | Verze |
 |-----------|-------|
-| Python | 3.10+ (projektové instrukce uvádějí 3.12) |
+| Python | 3.11+ (3.10 EOL, viz docs/aktualizace-zavislosti.md) |
 | Google Chrome | jen pro Selenium fallback / Selector Recorder |
 | pip | Aktuální |
 

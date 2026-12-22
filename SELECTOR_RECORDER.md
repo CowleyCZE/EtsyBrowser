@@ -36,7 +36,7 @@ python -m src.uploader --mode bulk
 
 ### Požadavky
 
-- Python 3.10+
+- Python 3.11+
 - Google Chrome
 - pip
 

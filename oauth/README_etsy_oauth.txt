@@ -29,4 +29,4 @@ Výchozí ETSY_SCOPES zachovává původní nastavení: shops_r listings_r listi
 Pokud nepotřebuješ zapisovat nabídky, odeber listings_w. Oprávnění tokenu nelze později rozšířit pouhým refresh tokenem; pro jiné scopes je potřeba znovu autorizovat.
 
 POŽADAVKY
-Python 3.10 nebo novější.
+Python 3.11 nebo novější.
