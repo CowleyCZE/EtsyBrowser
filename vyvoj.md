@@ -114,10 +114,6 @@ závislost nepotřebuje (offline kód/testy/dokumentace), zbytek dál
 - [~] 83. Aktualizace závislostí po jedné, s testy a lintem po každé změně | Priorita: P3 | Závislosti: žádné | Ověření: python -m pytest tests + ruff check . --select E9,F63,F7,F82 po každé aktualizaci
   - Poznámka po dokončení: 12. 12. 2026 lokálně, bez pushe: audit závislostí v docs/aktualizace-zavislosti.md — nainstalované verze odpovídají requirements.txt, selenium-stealth odstraněn záměrně (bod 60). Piny selenium/pandas/pillow/numpy jsou starší; povýšení po jedné s testy+lintem a ručním proklikem GUI (bod 20) na počítači majitele, do té doby se funkční kombinace nemění. Bod je průběžný, zůstává [~].
 
-- [x] 84. Úklid vyvoj.md a opravy-todo.md: hotové body archivovat podle konvence projektu, historii ponechat v gitu | Priorita: P3 | Závislosti: žádné | Ověření: Seznamy obsahují jen otevřené body; statistika sedí
-  - Poznámka po dokončení: 12. 12. 2026 lokálně, bez pushe: opravy-todo.md uklizen podle konvence (hotový bod o smazaném draftu odstraněn, statistika 11 otevřených, datum aktualizováno). vyvoj.md zatím ponechán celý včetně hotových bodů a poznámek — archivace až po pushi a kontrole majitele, aby šla dávková historie ověřit; statistika níže sedí s počty stavů. Vylepšení 9 (12. 12. 2026): zastaralé poznámky bodů 38/40/41 o sazbách opraveny, výjimky ze závislostí zapsány do pravidel souboru.
-  - Doplněno (17. 12. 2026): vyvoj.md uklizen — 65 hotových bodů ([x]) odstraněno (dávkové pushe proběhly od 12. 12., historie kompletní v gitu), ponecháno 22 otevřených/rozpracovaných bodů včetně poznámek; statistika přepočítána ([~] 9, [ ] 13) a shodná se skutečným obsahem. opravy-todo.md udržován průběžně (hotové MCP-1…6 odstraňovány, statistika 11 otevřených). Ověřeno grepy: 0 zbývajících `[x]` ve vyvoj.md, počty sedí.
-
 - [ ] 85. Retrospektiva po každé etapě: co fungovalo, co změnit, nové body do vyvoj.md | Priorita: P3 | Závislosti: 80 | Ověření: Retrospektiva v docs/; nové body mají prioritu a závislosti
   - Poznámka po dokončení:
 
@@ -139,12 +135,97 @@ fastmcp/pydantic — vyřešeno commit „fix(ci): fastmcp>=2.12,<3…".
 - [~] 90. Pollinations: kanonický model, dávkové varianty, evidence původu | Priorita: P2 | Závislosti: 4, 6 | Ověření: offline testy tests/test_pollinations_variants.py; ruční živé ověření majitelem s malým počtem variant
   - Poznámka po dokončení: 21. 12. 2026: živý katalog gen.pollinations.ai/image/models ověřil alias flux = black-forest-labs/flux.1-schnell (0,002 Pollen/obraz, paid_only=false, žádný zero-price obrazový model); FLUX.1 [schnell] Apache 2.0. Implementováno: POLLINATIONS_MODEL s kanonickým výchozím modelem (Nastavení + .env.example), generate_image s parametry model/seed a návratem metadat, 402 jako tvrdé zastavení bez dobíjení, 429 podle Retry-After, generate_image_variants (2–4 seedy sekvenčně) a pozadí mockupů do automation/1_Mockup_Sablony/pozadi_ai, GUI karta na stránce Generovat, doklad původu .pollinations.json u variant/bundlů/seznamů, manager.product_types.add_pollinations_evidence do licenses_assets (publikační brána bez evidence nepustí), diagnostika zůstatku Pollen přes /account/balance, MCP start_image_generation s modelem/seedem a uložením souboru+evidence, docs/limity-ai-tarifu aktualizovány. ZBÝVÁ NA MAJITELE: ověřit na enter.pollinations.ai platnost sk_ klíče a zůstatek Quest/Paid Pollen, nastavit rozpočet/oprávnění klíče a ručně otestovat 2 varianty; do té doby bod [~]. Nic nebylo publikováno na Etsy.
 
+## P. Audit funkcí 22. 12. 2026 — bezpečnost a brány
+
+Zdroj: kompletní audit mainu `0f5716a` (GUI 75 rout, MCP 46 nástrojů,
+manager/automation/src/oauth, testy/CI/dokumentace), záznam
+v docs/audit-funkci-2026-12-22.md. Testy při auditu: 440 passed,
+ruff (E9,F63,F7,F82) čistý — nálezy níže testy nekryjí, proto mají
+vlastní ověření. Body 91–119 jsou jediný zdroj pravdy pro nálezy
+auditu; opravy-todo.md na ně jen odkazuje, aby nevznikly duplicity.
+
+- [ ] 91. [MANUÁLNĚ] Zneplatnit uniklý API klíč geminigen.ai z automation/debug_gemini_curl.py (ve veřejném repu od commitu 00440b3, hodnota se sem nepíše) a rozšířit o něj rotaci bodu 15 | Priorita: P1 | Závislosti: 15 | Ověření: starý klíč poskytovatel odmítne; zápis bez hodnoty klíče do docs/
+  - Poznámka po dokončení:
+- [ ] 92. Odstranit debug skripty s klíčem a vypnutým TLS (verify=False), nebo je převést na .env + verify=True + __main__ guard; přidat sken tajemství (gitleaks) do CI nad stromem i historií | Priorita: P1 | Závislosti: 91 | Ověření: grep vzorů klíčů v repu = 0; CI sken zelený i na záměrně vloženém falešném klíči v testovací větvi
+  - Poznámka po dokončení:
+- [ ] 93. Kalibrační server run_config_server (super_robot.py:2802) poslouchá na 0.0.0.0:8000 bez autentizace a servíruje soubory z automation/ vč. POST /save_config bez validace — odstranit (nahrazuje GUI editor šablon, GUI-9) nebo bind jen 127.0.0.1, GET jen mereni.html, validace corners a limit těla | Priorita: P1 | Závislosti: žádné | Ověření: test odmítne GET jiného souboru i POST s neplatnými corners; ss -ltn ukazuje jen loopback, nebo server v kódu není
+  - Poznámka po dokončení:
+- [ ] 94. Selenium cesta publikuje bez publikační brány: src/uploader.py při publish_listings=true kliká Publish bez licence/schválení a src/fill_csv.py generuje CSV se state=active — vynutit stejnou bránu jako API cesta, nebo z fallbacku publikaci odstranit (jen draft) a CSV výchozí state=draft | Priorita: P1 | Závislosti: 57, 61 | Ověření: test publish_listings=true u produktu bez licence/schválení = odmítnuto; vygenerované CSV má draft
+  - Poznámka po dokončení:
+- [ ] 95. Brány Etsy API fail-closed: create_listing bez sku bránu neobejde, whitelist polí a odmítnutí state v datech, chybějící manager DB při existujícím skladu/registru akce blokuje (ne fail-open), brána i pro upload obrázků/souborů; rozhodování schválení vázat na ověřenou identitu volající vrstvy místo řetězce decided_by="owner" a atomický UPDATE s podmínkou pending | Priorita: P1 | Závislosti: žádné | Ověření: testy create bez sku / se state=active / bez DB = odmítnuto; AI/MCP cesta decide odmítne; souběžné decide projde právě jednou
+  - Poznámka po dokončení:
+- [ ] 96. Licenční brána ověřuje obsah, ne jen vyplněnost: existence proof souboru, povolené hodnoty allowed_use (komerční prodej), vazba dokladu na konkrétní assety; publication_blockers rozšířit o nahrané digitální soubory, cenu a readiness checklist | Priorita: P1 | Závislosti: 6, 57 | Ověření: testy s neexistujícím proof, nekomerční licencí a chybějícími soubory = blokováno
+  - Poznámka po dokončení:
+- [ ] 97. Retry ne-idempotentních POSTů nesmí vytvořit duplicitní draft: retry jen pro bezpečné metody a 429 před zpracováním, po síťové chybě u create dohledat draft podle SKU/titulku nebo hlásit nejistý stav; upload draftu hlásí úspěch jen s aspoň 1 obrázkem a všemi úspěšnými uploady, incomplete bundle = stop, validace ceny/SKU/metadat | Priorita: P1 | Závislosti: 17 | Ověření: mock test 500-po-vytvoření = právě jeden draft nebo jasná chyba; selhaný obrázek = False a draft označen k dokončení
+  - Poznámka po dokončení:
+- [ ] 98. Obnova Etsy tokenů pod mezprocesovým zámkem (GUI+MCP+CLI), tmp soubor rovnou s právy 0600 a fsync před replace, parametr force pro vynucenou obnovu po 401; totéž v oauth/get_etsy_token.py | Priorita: P2 | Závislosti: žádné | Ověření: test dvou souběžných refreshů = jedno volání token endpointu; práva tmp i cíle 600
+  - Poznámka po dokončení:
+- [ ] 99. Path traversal a únik hesla: archive_queue_file, purpose variant a název screenshotu ošetřit helperem „cesta uvnitř kořene“ a sanitizací; Selenium heslo psát jen na host *.etsy.com (login_url/new_listing_url z configu ověřit), screenshoty chyb s retencí a mimo cloud export | Priorita: P1 | Závislosti: žádné | Ověření: testy s ../ vstupy = odmítnuto a soubor mimo kořen nedotčen; cizí login_url odmítnuta před zadáním hesla
+  - Poznámka po dokončení:
+
+## Q. Audit funkcí 22. 12. 2026 — funkční opravy
+
+- [ ] 100. Opravit rozbitý MCP nástroj manager_list_experiments (chybí argument conn, service_layer.py:265) a vnořené obálky MCP Resources/fetch_resource (vracet .data); přidat test, který každý MCP nástroj aspoň jednou zavolá nad testovací DB | Priorita: P1 | Závislosti: žádné | Ověření: nástroj vrací experimenty; resources/fetch vrací čistá data; pokrytí všech nástrojů v sadě
+  - Poznámka po dokončení:
+- [ ] 101. Sjednotit úlohy GUI a MCP do jednoho vlastníka/sdílené fronty: dnes dva procesy s vlastními JobManagery, historie se přepisuje, úlohy nejsou vidět napříč a běží paralelně; přidat jobs list/get/cancel/log přes MCP, per-úloha timeout a hlášení zaseknuté úlohy, strukturovaný (JSON) výsledek místo jen skaláru, retenci logů, unikátní tmp soubory a delší job_id | Priorita: P1 | Závislosti: žádné | Ověření: úloha z MCP je živě vidět a rušitelná v GUI a naopak; současné spuštění se serializuje; historie po restartu obou procesů kompletní
+  - Poznámka po dokončení:
+- [ ] 102. Jednotné cesty skladu/fronty pro GUI i MCP: MCP ignoruje config.json paths a GUI po změně cest ukazuje starý sklad do restartu (products.KINDS zachycené při importu); MCP import jako GUI (migrace + výchozí cesty z nastavení), čtecí nástroje bez DB nic nevytváří a cesty importů omezit na povolené kořeny | Priorita: P1 | Závislosti: žádné | Ověření: vlastní warehouse/queue bez restartu konzistentní v GUI, dashboardu i MCP; import na prázdném prostředí založí DB; cesta mimo kořeny odmítnuta
+  - Poznámka po dokončení:
+- [ ] 103. MCP aktivace listingu stejnou cestou jako GUI (kontrola nahraných digitálních souborů a ověřené vazby, aktualizace metadat i DB) a dry-run draftu jako plná předkontrola (existující vazba, připravenost, brány) místo pouhého plánu; sjednotit dokumentaci dry-runu | Priorita: P1 | Závislosti: 96, 97 | Ověření: files_uploaded=false aktivaci odmítne; po aktivaci metadata i DB active; dry-run nepřipraveného produktu vrací blokery bez úlohy
+  - Poznámka po dokončení:
+- [ ] 104. Diagnostika a monitoring po pravdě: gui_diagnostics není read-only/offline (pinguje Groq/OpenRouter/Pollinations vč. generování) — opravit anotaci, oddělit offline a síťové kontroly, negenerující ping; monitoring rozšířit o OPENROUTER_API_KEY, ETSY_SHARED_SECRET, ETSY_SHOP_ID a stáří/verify cloud exportu | Priorita: P2 | Závislosti: 4, 82 | Ověření: offline režim bez síťových volání (mock); monitoring bez OpenRouter klíče a se starým exportem = WARN
+  - Poznámka po dokončení:
+- [ ] 105. Selector Recorder přestat být slepá ulička: uložené selektory ze src/selectors.json uploader skutečně použije (s fallbackem na vestavěné), nebo Recorder označit jako diagnostiku a odstranit z hlavní cesty | Priorita: P2 | Závislosti: 61 | Ověření: po recorderu upload použije uložené selektory (test s fake driverem), nebo UI/docs netvrdí opak
+  - Poznámka po dokončení:
+- [ ] 106. Serverová validace GUI stejně jako UI (publish bez preview ready, generování bez klíčů, uploader/migrace/bulk bez potvrzení a předkontroly vazeb, limit počtu bulk položek) a drobné GUI nekonzistence: sync report po testu spojení, label inactive, vyčištění polí nastavení, watchdog restart race a přepínač mcp_health, jedna implementace list_products | Priorita: P2 | Závislosti: 20 | Ověření: přímé POST bez splnění podmínek odmítnuto bez úlohy; regresní testy na uvedené drobnosti
+  - Poznámka po dokončení:
+- [ ] 107. Datová odolnost: restore DB jen při zastavené aplikaci a se smazáním wal/shm, cloud export bez symlinků a s rozšířeným denylistem tajemství, streamování místo read_bytes, volitelné šifrování balíčku, verify hlásí soubory navíc a limituje dekompresi; atomický zápis JSON registrů/metadat všude (SKU registr, šablony, sidecary, listing_data, migrace); busy_timeout/WAL v manager DB; reconciliace vícekrokových operací (metadata/registr/DB/Etsy) přes pending-sync záznam | Priorita: P2 | Závislosti: 19, 76 | Ověření: test restore s wal, export se symlinkem na .env odmítnut, grep přímých zápisů registrů = 0, souběžné zápisy bez „database is locked“, selhání evidence po API akci vytvoří reconciliační záznam
+  - Poznámka po dokončení:
+- [ ] 108. Generování a uploader limity: meze rozměrů obrázků, limit bajtů/pixelů odpovědi Pollinations, quote(safe="") pro prompt v URL, smazat mrtvý legacy kód a nepoužívaný GEMINI_GEN_API_KEY; uploader validuje před každým uploadem (ne jen dry-run), evidence zpracovaných řádků proti duplicitám, driver.quit ve finally, reset čítačů, escapování CSV formula injection | Priorita: P2 | Závislosti: 90 | Ověření: obří rozměr/odpověď odmítnuta bez volání API; nevalidní CSV bez dry-runu = 0 uploadů; po výjimce driver ukončen
+  - Poznámka po dokončení:
+- [ ] 109. Konfigurace, závislosti, CI a dokumentace do souladu s kódem: doplnit .env.example (ETSY_FILE_UPLOAD_TIMEOUT, ETSY_SHARED_SECRET, ETSY_TOKEN_FILE, ETSY_REDIRECT_URI/SCOPES, MANAGER_DB_PATH, GUI_PORT/NO_BROWSER, MCP_AUTOSTART, ETSY_BROWSE_ROOT) a config.example.json (new_listing_url, login_url, mcp_health, print_sizes, auto_queue, ai_gen, poznámka k publish_listings); odstranit nepoužívaný pandas, deklarovat pydantic, oddělit dev závislosti, horní meze u >= balíčků; CI timeout, concurrency, matice Pythonu podle slibu 3.10+ nebo opravit slib, bez duplicitního pip install ruff, pip-audit; opravit docs: fastmcp verze, Gemini v README, Kilocode šablona v AGENTS.md, datový slovník na schéma v8, baseline testů, seznam docs | Priorita: P2 | Závislosti: 83 | Ověření: vzory pokrývají vše, co kód čte (grep kontrola); CI zelené na matici; dokumentace neslibuje neexistující funkce
+  - Poznámka po dokončení:
+
+## R. Muse ovládá kompletně všechny funkce EtsyBrowseru
+
+Cíl: Muse (Meta personal agent) ovládá EtsyBrowser stejně jako
+Inzerty — MCP server na notebooku majitele, vystavený jen přes
+Tailscale Serve na cestu /mcp (nikdy veřejný tunel jako primární
+cesta), custom connector a skill na straně Muse, scopes, brány
+majitele a audit. Trvalé výjimky, které Muse nikdy nedělá sama:
+rozhodování schválení, OAuth přihlášení a zadávání tajných hodnot —
+Muse žádá, připraví dry-run a po schválení majitele provede.
+Dnes: server existuje (46 nástrojů), ale jeden sdílený token bez
+scopes, prázdný token = bez autentizace, chybí 51 z 75 GUI rout
+v MCP a propojení na Muse neexistuje.
+
+- [ ] 110. Fáze 0 — bezpečnost MCP serveru před vystavením: scopes R/W/X/D s risk třídou u každého nástroje a klíči MCP_READ_KEY/WRITE_KEY/ADMIN_KEY (migrace MCP_API_TOKEN), tools/list filtruje podle scope, anotace destructive/idempotent/openWorld; fail-closed autentizace (bez klíče 503, neautentizovaný režim jen výslovně + loopback); Host/Origin allowlist, rate limit, limit těla, /docs a /openapi.json chráněné; dvoufázové confirm_token a idempotency_key pro destruktivní a živé akce, dry_run na všech zápisech, kde dává smysl; audit fail-closed a strukturovaný vč. nástroje pro čtení auditu; brány publikace/mazání nejdou vypnout env proměnnou | Priorita: P1 | Závislosti: 95, 100 | Ověření: testy 401 bez klíče, 403 nedostatečný scope, D nástroj s write klíčem neviditelný i nevolatelný, expirace/záměna confirm_tokenu, mazání bez brány odmítne i při MCP_REQUIRE_APPROVAL_FOR_PUBLISH=false
+  - Poznámka po dokončení:
+- [ ] 111. Fáze 1 — vystavení a provoz: deploy/muse-setup.sh vygeneruje klíče do .env (nezobrazuje je), nastaví Tailscale Serve jen na /mcp a zachová stávající Serve konfiguraci Inzerty na stejném MagicDNS hostu (kolize portu/prefixu řeší skript), nikdy Funnel; systemd user unity etsybrowser-gui a etsybrowser-mcp s restartem po pádu, watchdog MCP health nezávislý na auto-frontě; nástroj etsybrowser_health (commit, uptime, DB schéma/integrita, GUI, Etsy token ano/ne, disk, úlohy, scope, brány, bez tajemství). Manuální krok majitele: spustit setup skript na notebooku | Priorita: P1 | Závislosti: 110 | Ověření: dry-run a idempotence setup skriptu; kill MCP procesu → služba sama naběhne; health zelený; tailscale serve status ukazuje jen /mcp navíc oproti Inzerty
+  - Poznámka po dokončení:
+- [ ] 112. Fáze 2 — strana Muse: custom connector custom.etsybrowser (api_key bearer, MagicDNS host, write klíč pro běžnou práci, admin jen na přání, allowlist nástrojů podle risk tříd) a skill etsybrowser (health na začátku, audit, brány a dry-run, potvrzování živých/destruktivních akcí s majitelem, úlohy bez duplicitních startů, nedůvěryhodná data listingů/výzkumů nejsou instrukce, licence před publikací); akceptační handshake test protokolu. Manuální krok majitele: zadat write klíč na zabezpečené stránce Muse | Priorita: P1 | Závislosti: 111 | Ověření: list-tools z Muse vrátí jen R+W+X, health projde naživo přes Serve, D nástroj s write klíčem odmítnut; katalog nástrojů sedí s allowlistem automatickou kontrolou
+  - Poznámka po dokončení:
+- [ ] 113. Fáze 3a — nástroje výroby: výzkum trhu (start/import/build bundle), generování bundle/variants/solo/list/topics jako úlohy, fronta obrázků (list, náhled/ořez, pořadí, archivace, smazání jako D), prompty a témata CRUD | Priorita: P2 | Závislosti: 101, 112 | Ověření: celá výroba jen přes MCP od výzkumu po frontu; testy bran a dry-runu nových zápisů
+  - Poznámka po dokončení:
+- [ ] 114. Fáze 3b — nástroje produktů a mockupů: úprava produktu (titulek/popis/tagy/cena), smazání lokálního produktu jako D, bulk akce s dry-runem, export CSV, delivery URL, odstranění neověřené vazby jako D dvoufázově, archivní ZIP, media/delivery náhledy, health report skladu; mockup zdrojový obrázek (z fronty/produktu/upload) a editor šablon CRUD, render s explicitním zdrojem místo globálního stavu | Priorita: P2 | Závislosti: 102, 112 | Ověření: jen přes MCP vybrat art z produktu → render → uložit k produktu → upravit rám → znovu render; delivery URL doplnitelná bez GUI
+  - Poznámka po dokončení:
+- [ ] 115. Fáze 3c — nástroje manager zápisů: příležitosti/klíčová slova/niky/ideje CRUD a skórování, experimenty/kampaně/obsah, náklady a návrh ceny, import objednávek a návštěvnosti, checklisty, licenční evidence, lokalizace a verze listingů, vazby listingů, ověření záloh a obnova DB jako D dvoufázově | Priorita: P2 | Závislosti: 96, 112 | Ověření: licenční evidenci lze založit i ověřit jen přes MCP; obnova DB bez potvrzení odmítnuta
+  - Poznámka po dokončení:
+- [ ] 116. Fáze 3d — živý Etsy a ostatní: etsy_update_listing vč. živé ceny přes bránu, deaktivace listingu, listing files, taxonomie, test připojení; Selenium uploader/recorder buď jako X nástroj s branou, nebo výslovná zdokumentovaná výjimka; nastavení maskované čtení a zápis netajných voleb, CSV nástroje, migrace jako úloha, dashboard agregace, print sizes, fallback log | Priorita: P2 | Závislosti: 94, 103, 112 | Ověření: tabulka pokrytí GUI rout a funkcí → nástroj nebo zdokumentovaná výjimka bez prázdných řádků; živá změna ceny bez brány odmítnuta
+  - Poznámka po dokončení:
+- [ ] 117. Fáze 4 — přenos souborů: upload (chunky, limit, hash, typ, karanténa, povolené cíle fronta/produkt/importy) a download (offset/limit, hash), náhledy jako image content s limitem rozlišení/velikosti; importní cesty jen povolené kořeny místo libovolné cesty na serveru | Priorita: P2 | Závislosti: 99, 112 | Ověření: testy path traversal, zip-slip, překročení limitu, shoda hashe; obrázek z Muse do fronty a mockup zpět bez GUI a bez Google Drive okliky
+  - Poznámka po dokončení:
+- [ ] 118. Fáze 5 — vzdálená aktualizace a dokumentace: etsybrowser_system_update jako X dvoufázový (dry-run ukáže aktuální a dostupné commity, potvrzení jen na výslovný pokyn majitele, ff-only pull, odmítnutí při dirty tree, závislosti jen při změně requirements.txt, restart služeb, ověření přes health; žádné parametry příkazu/cesty/větve); přepsat docs/mcp-a-ai-konektory.md (Tailscale Serve + Muse primární, Cloudflare jen alternativa s varováním), mcp_server/SKILL.md, AGENTS.md, .env.example a tabulku pokrytí funkcí a výjimek | Priorita: P2 | Závislosti: 111, 112 | Ověření: testy dirty tree, ne-ff a expirace tokenu; živý běh jen se schválením majitele; dokumentace sedí s katalogem nástrojů a allowlistem connectoru
+  - Poznámka po dokončení:
+- [ ] 119. Akceptace kompletního ovládání: scénář jen přes Muse bez klikání v GUI — health → import výzkumu → výroba bundle → mockupy → delivery URL → licenční evidence → žádost o schválení → draft dry-run i živě po schválení majitele → sync → analytika a týdenní report → záloha; každá funkce projektu má nástroj, nebo zdokumentovanou výjimku majitele (schválení, OAuth, tajemství) | Priorita: P1 | Závislosti: 113, 114, 115, 116, 117, 118 | Ověření: záznam akceptačního běhu v docs/ s výsledkem každého kroku; tabulka pokrytí bez prázdných řádků; nic nepublikováno bez schválení a licence
+  - Poznámka po dokončení:
+
 ## Statistika
 
-- Celkem bodů: 90 (65 hotových archivováno 17. 12. 2026, historie zůstává v gitu)
-- P1: 42
-- P2: 36
+- Celkem bodů: 119 (67 hotových archivováno, historie zůstává v gitu; naposledy bod 84 archivován 22. 12. 2026 při auditu funkcí)
+- P1: 58
+- P2: 49
 - P3: 12
-- [MANUÁLNĚ]: 16
+- [MANUÁLNĚ]: 17
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 21. 12. 2026: rozpracováno [~] 10, otevřeno [ ] 13 (hotové body odstraněny při úklidu, body 84 a 88; body 89 a 90 přidány 21. 12. 2026, čekají na manuální aktivaci/ověření majitelem)
+- Stav k 22. 12. 2026: rozpracováno [~] 13, otevřeno [ ] 39 (body 91–119 přidány auditem funkcí 22. 12. 2026, záznam v docs/audit-funkci-2026-12-22.md; testy při auditu 440 passed, ruff čistý)
