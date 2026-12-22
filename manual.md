@@ -93,8 +93,8 @@ Apache 2.0). Aliasy, FLUX.2 [dev], nekomerční klein 9B i neuvedené modely
 se odmítnou před síťovým voláním. Klient posílá multipart prompt bez
 tichých doplňků, vrací ověřený obrázek a metadata původu bez Account ID
 a tokenu, opakuje jen bezpečné chyby a vyčerpanou denní kvótu neuronů
-neopakuje. Lokální kompozice a nastavení s kvótovým ledgerem následují
-v bodech 127–128;
+neopakuje. Lokální kompozice následuje v bodu 127 a nastavení s kvótovým
+ledgerem v bodu 128;
 bod 124 sám ještě nepřidává tlačítko do GUI a nic živě negeneruje.
 Token se vytváří v Cloudflare přes AI → Workers AI → Use REST API →
 Create a Workers AI API Token a patří jen do lokálního `.env`
@@ -119,6 +119,18 @@ funkce umí MCP nástroje `manager_generation_batch_*`,
 Nevybrané soubory se po retenci (výchozí 14 dní) mažou jen po
 náhledu a potvrzení majitele; vybrané, hashově změněné a soubory
 mimo povolené kořeny se nemažou a metadata/SHA-256 zůstávají.
+
+Bod 127 přidává lokální kompozici a tisk vybraného kandidáta v GUI
+`/manager/candidates` i přes MCP: registr licencovaných fontů
+(`data/font_registry.json`), text/okraje/pozadí/ořez/barvy, master
+(výchozí nejdelší strana 5400 px), prodejní tiskové velikosti JPEG
+sRGB 300 DPI, delivery ZIP, náhledy a vlastní syntetické mockupy
+nebo evidované externí šablony. Real-ESRGAN se použije jen
+s existující binárkou/modely a očekávanými SHA-256 v `config.json`;
+jinak kompozice použije poctivě označený Lanczos fallback. Font,
+upscaler a mockup evidence kryje SHA-256 finálních, resp.
+marketingových souborů a provenance se po výrobě exportuje znovu.
+Detail: [docs/lokalni-kompozice-tisk.md](./docs/lokalni-kompozice-tisk.md).
 
 ## Schvalovací brány a sazby
 

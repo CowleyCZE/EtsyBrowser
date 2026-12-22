@@ -2,9 +2,10 @@
 {% block title %}Kandidáti – EtsyBrowser{% endblock %}
 {% block content %}
 <h1>Kandidáti přímého generování</h1>
-<p class="muted">Kontaktní list dávek kandidátů, kontroly motivu a lidský výběr
-majitele. Výběr i zamítnutí se evidují s důvodem a požadovanými úpravami;
-nevybrané soubory se po retenci mažou, metadata a SHA-256 zůstávají.</p>
+<p class="muted">Kontaktní list dávek kandidátů, kontroly motivu, lidský výběr
+majitele a lokální kompozice/tisk vybraného kandidáta. Výběr i zamítnutí se
+evidují s důvodem a požadovanými úpravami; nevybrané soubory se po retenci
+mažou, metadata a SHA-256 zůstávají.</p>
 
 {% if not d.db_exists %}
 <p class="muted">Databáze řídicí vrstvy zatím neexistuje.
@@ -90,6 +91,66 @@ nevybrané soubory se po retenci mažou, metadata a SHA-256 zůstávají.</p>
     <button class="btn" type="submit">Založit dávku</button>
   </form>
 </details>
+
+<section class="card">
+  <h2>Lokální kompozice a tisk (bod 127)</h2>
+  {% if d.upscaler %}
+  <p class="muted">Upscaler:
+    {% if d.upscaler.verified %}
+      <span class="badge ok">Real-ESRGAN ověřený</span>
+      {{ d.upscaler.model }} · licence {{ d.upscaler.license }}
+    {% else %}
+      <span class="badge warn">Lanczos fallback</span>
+      Real-ESRGAN není ověřený, kompozice použije poctivě označený
+      Lanczos (ne AI upscale).
+    {% endif %}
+  </p>
+  {% if d.upscaler.blockers %}
+  <details><summary>Proč Real-ESRGAN není ověřený</summary>
+    <ul>{% for blocker in d.upscaler.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>
+    <p class="muted">Ověření vyžaduje binárku, soubory modelu
+    <code>.param/.bin</code> a očekávané SHA-256 v sekci
+    <code>image.upscaler_expected_sha256</code> v config.json.</p>
+  </details>
+  {% endif %}
+  {% endif %}
+  <p class="muted">Registrované licencované fonty: {{ d.fonts|length }}
+    {% for font in d.fonts %}· {{ font.name }} ({{ font.license }}){% endfor %}
+  </p>
+  {% for error in d.font_errors %}
+  <p class="flash bad">Font {{ error.id or "bez id" }}: {{ error.error }}</p>
+  {% endfor %}
+  <details>
+    <summary><strong>Zaregistrovat licencovaný font</strong></summary>
+    <p class="muted">Soubor fontu i doklad licence musí být ve skladu,
+    archivu nebo <code>data/</code> projektu. SHA-256 se spočítá a uloží.</p>
+    <form method="post" action="/manager/candidates/fonts">
+      <div class="candidate-form-row">
+        <label>ID fontu <input name="id" required placeholder="christmas-royale"></label>
+        <label>Název <input name="name" required placeholder="Christmas Royale"></label>
+      </div>
+      <label>Cesta k fontu <input name="path" required placeholder="data/fonts/font.ttf"></label>
+      <div class="candidate-form-row">
+        <label>Zdroj <input name="source" required placeholder="Creative Fabrica"></label>
+        <label>Autor <input name="author" placeholder="Dreamink"></label>
+      </div>
+      <div class="candidate-form-row">
+        <label>Licence <input name="license" required></label>
+        <label>URL licence <input name="license_url"></label>
+      </div>
+      <label>Doklad licence <input name="proof_path" required placeholder="data/fonts/license.txt"></label>
+      <div class="candidate-form-row">
+        <label>Povolené použití
+          <input name="allowed_use" required value="prodej digitálního wall-art produktu">
+        </label>
+        <label>Ověřeno dne <input name="verified_on" type="date"></label>
+      </div>
+      <label>Očekávaný SHA-256 (volitelně) <input name="sha256"></label>
+      <label>Omezení <input name="restrictions"></label>
+      <button class="btn" type="submit">Zaregistrovat font</button>
+    </form>
+  </details>
+</section>
 
 {% if d.batches %}
 <h2>Dávky</h2>
@@ -222,6 +283,129 @@ nevybrané soubory se po retenci mažou, metadata a SHA-256 zůstávají.</p>
         <p class="muted">Soubor byl retenčně smazán {{ c.deleted_at }}; evidence zůstává.</p>
         {% endif %}
       </form>
+
+      {% if c.status == "selected" %}
+      <details>
+        <summary><strong>Lokální kompozice a tisk</strong></summary>
+        {% if c.composition and c.composition.outputs %}
+        <p class="muted">Poslední kompozice:
+          {{ c.composition.checks.master_dimensions[0] }}×{{ c.composition.checks.master_dimensions[1] }},
+          {{ c.composition.checks.print_count }} tiskových velikostí,
+          upscale {{ c.composition.upscaler.label }}.
+          Výstupy: {% for output in c.composition.outputs %}{{ output.file_name }}{% if not loop.last %}, {% endif %}{% endfor %}
+        </p>
+        {% endif %}
+        <form method="post" action="/manager/candidates/{{ c.id }}/compose">
+          <input type="hidden" name="product_id" value="{{ selected_product or '' }}">
+          <input type="hidden" name="batch_id" value="{{ selected_batch or '' }}">
+          <input type="hidden" name="status" value="{{ selected_status }}">
+          <label>Nadpis (volitelně)
+            <input name="text_title" value="{{ c.composition.options.text_title if c.composition and c.composition.options else '' }}">
+          </label>
+          <label>Podnadpis (volitelně)
+            <input name="text_subtitle" value="{{ c.composition.options.text_subtitle if c.composition and c.composition.options else '' }}">
+          </label>
+          <label>Licencovaný font
+            <select name="font_id">
+              <option value="">Bez textu / nevybrán</option>
+              {% for font in d.fonts %}
+              <option value="{{ font.id }}">{{ font.name }} – {{ font.license }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <div class="candidate-form-row">
+            <label>Pozice textu
+              <select name="text_position">
+                <option value="bottom">dole</option>
+                <option value="top">nahoře</option>
+                <option value="center">uprostřed</option>
+              </select>
+            </label>
+            <label>Upscaler
+              <select name="upscaler_mode">
+                <option value="auto">auto (ověřený Real-ESRGAN, jinak Lanczos)</option>
+                <option value="lanczos">Lanczos</option>
+                <option value="realesrgan">jen ověřený Real-ESRGAN</option>
+              </select>
+            </label>
+          </div>
+          <div class="candidate-form-row">
+            <label>Barva textu <input type="color" name="text_color" value="#2f2a24"></label>
+            <label>Pozadí <input type="color" name="background_color" value="#f7f2e9"></label>
+            <label>Okraj <input type="color" name="border_color" value="#ffffff"></label>
+          </div>
+          <div class="candidate-form-row">
+            <label>Okraj (podíl) <input type="number" name="border_fraction" value="0.035" min="0" max="0.2" step="0.005"></label>
+            <label>Ohnisko X <input type="number" name="focal_x" value="0.5" min="0" max="1" step="0.05"></label>
+            <label>Ohnisko Y <input type="number" name="focal_y" value="0.5" min="0" max="1" step="0.05"></label>
+          </div>
+          <div class="candidate-form-row">
+            <label>Jas <input type="number" name="brightness" value="1" min="0.5" max="1.5" step="0.05"></label>
+            <label>Kontrast <input type="number" name="contrast" value="1" min="0.5" max="1.5" step="0.05"></label>
+            <label>Barva <input type="number" name="color" value="1" min="0.5" max="1.5" step="0.05"></label>
+            <label>Ostrost <input type="number" name="sharpness" value="1" min="0.5" max="2" step="0.05"></label>
+          </div>
+          <div class="candidate-form-row">
+            <label>Master šířka (prázdné = auto)
+              <input type="number" name="master_width" min="600" max="7200">
+            </label>
+            <label>Master výška
+              <input type="number" name="master_height" min="600" max="7200">
+            </label>
+          </div>
+          <fieldset>
+            <legend>Tiskové velikosti (prázdné = sada podle orientace/nastavení)</legend>
+            {% for item in d.print_sizes.catalogue %}
+            <label class="check">
+              <input type="checkbox" name="print_size_token" value="{{ item.token }}">
+              {{ item.token }} ({{ item.group }})
+            </label>
+            {% endfor %}
+          </fieldset>
+          <label class="check">
+            <input type="checkbox" name="mockups" checked>
+            Vytvořit náhledy a vlastní syntetické mockupy
+          </label>
+          <button class="btn" type="submit">Vyrobit master, tisky, ZIP a mockupy</button>
+        </form>
+      </details>
+      <details>
+        <summary><strong>Mockupy z masteru</strong></summary>
+        <form method="post" action="/manager/candidates/{{ c.id }}/mockups">
+          <input type="hidden" name="product_id" value="{{ selected_product or '' }}">
+          <input type="hidden" name="batch_id" value="{{ selected_batch or '' }}">
+          <input type="hidden" name="status" value="{{ selected_status }}">
+          <label class="check"><input type="checkbox" name="own_scenes" checked>
+            Vlastní syntetické scény (bez externích assetů)</label>
+          <label class="check"><input type="checkbox" name="replace_mockups">
+            Nahradit dosavadní mockupy</label>
+          <details>
+            <summary>Evidovaná externí šablona (volitelně)</summary>
+            <label>Cesta šablony <input name="template_path"></label>
+            <label>Config rámu JSON
+              <textarea name="template_config" rows="2" placeholder='{"x":100,"y":100,"w":600,"h":900}'></textarea>
+            </label>
+            <div class="candidate-form-row">
+              <label>Zdroj <input name="template_source"></label>
+              <label>Autor <input name="template_author"></label>
+            </div>
+            <div class="candidate-form-row">
+              <label>Licence <input name="template_license"></label>
+              <label>URL licence <input name="template_license_url"></label>
+            </div>
+            <label>Doklad licence <input name="template_proof_path"></label>
+            <div class="candidate-form-row">
+              <label>Povolené použití
+                <input name="template_allowed_use" value="prodej digitálního wall-art produktu">
+              </label>
+              <label>Ověřeno dne <input name="template_verified_on" type="date"></label>
+            </div>
+            <label>SHA-256 šablony (volitelně) <input name="template_sha256"></label>
+          </details>
+          <button class="btn secondary" type="submit">Vytvořit mockupy</button>
+        </form>
+      </details>
+      {% endif %}
     </div>
   </article>
   {% endfor %}

@@ -2064,6 +2064,123 @@ def manager_generation_retention_cleanup(
             actor="owner")
 
 
+@mcp_tool("manager_generation_fonts_list")
+def manager_generation_fonts_list() -> dict:
+    """Registr licencovaných fontů pro lokální sazbu (R, bod 127)."""
+    from manager import composition
+
+    return composition.list_fonts(allowed_roots=_allowed_roots())
+
+
+@mcp_tool("manager_generation_font_register")
+def manager_generation_font_register(
+        font: Dict[str, Any], dry_run: bool = False,
+        idempotency_key: str = "") -> dict:
+    """Zaregistruje font s dokladem licence (W, bod 127).
+
+    font má id, name, path, source, author, license, license_url,
+    proof_path, allowed_use, verified_on a volitelně sha256. Soubor
+    fontu i doklad musí existovat v povolených kořenech; SHA-256 se
+    spočítá a uloží do data/font_registry.json.
+    """
+    from manager import composition
+
+    validated = composition.validate_font_entry(
+        font, allowed_roots=_allowed_roots())
+    if dry_run:
+        return _plan("generation_font_register", [], font=validated)
+    return composition.register_font(
+        validated, allowed_roots=_allowed_roots())
+
+
+@mcp_tool("manager_generation_upscaler_diagnostics")
+def manager_generation_upscaler_diagnostics(
+        benchmark: bool = False) -> dict:
+    """Diagnostika Real-ESRGAN a Lanczos fallbacku (R, bod 127).
+
+    Ověřený je jen upscaler s existující binárkou, oběma soubory
+    modelu a očekávanými SHA-256 v config.json image sekci, které
+    sedí. Benchmark volitelně spustí 64x64 test jen pro ověřený
+    Real-ESRGAN a změří čas; nic negeneruje přes síť.
+    """
+    from gui import core
+    from manager import composition
+
+    return composition.upscaler_diagnostics(
+        core.read_config(), allowed_roots=_allowed_roots(),
+        benchmark=benchmark)
+
+
+@mcp_tool("manager_generation_compose_candidate")
+def manager_generation_compose_candidate(
+        candidate_id: int, options: Optional[Dict[str, Any]] = None,
+        dry_run: bool = False, idempotency_key: str = "") -> dict:
+    """Lokální kompozice a tisk vybraného kandidáta (W, bod 127).
+
+    options: text_title/text_subtitle + font_id z registru,
+    text_position/color, background/border, focal_x/y,
+    brightness/contrast/color/sharpness, master_width/height,
+    print_size_tokens, upscaler_mode auto/lanczos/realesrgan,
+    mockups a template_mockups s licenční evidencí. Vznikne master,
+    tiskové JPG sRGB 300 DPI, delivery ZIP, náhledy/vlastní mockupy,
+    product_files, licenční evidence kryjící hashe a provenance.
+    """
+    from gui import core
+    from manager import composition
+
+    if options is not None and not isinstance(options, dict):
+        raise ValueError("options musí být objekt voleb kompozice.")
+    if dry_run:
+        with _read_conn() as conn:
+            return composition.plan_composition(
+                conn, int(candidate_id), options or {},
+                image_config=core.read_config(),
+                allowed_roots=_allowed_roots())
+    with _write_conn() as conn:
+        return composition.compose_candidate(
+            conn, int(candidate_id), options or {},
+            image_config=core.read_config(),
+            allowed_roots=_allowed_roots())
+
+
+@mcp_tool("manager_generation_mockups_create")
+def manager_generation_mockups_create(
+        candidate_id: int, own_scenes: bool = True,
+        template_mockups: Optional[List[Dict[str, Any]]] = None,
+        replace_mockups: bool = False, dry_run: bool = False,
+        idempotency_key: str = "") -> dict:
+    """Přidá/nahradí mockupy z masteru kandidáta (W, bod 127).
+
+    Vlastní syntetické scény nemají externí assety. Externí šablona
+    musí mít template_path, config rámu, source/license/proof_path/
+    allowed_use a volitelně sha256; staré šablony neznámého původu
+    se pro přímé generování nepoužijí.
+    """
+    from manager import composition
+
+    if template_mockups is not None \
+            and not isinstance(template_mockups, list):
+        raise ValueError("template_mockups musí být seznam šablon.")
+    if dry_run:
+        # Validace šablon a existence kandidáta bez zápisu.
+        composition._normalize_options(
+            {"template_mockups": template_mockups or []},
+            allowed_roots=_allowed_roots())
+        return _plan(
+            "generation_mockups_create",
+            _ref_blockers([("generation_candidates", candidate_id,
+                            "Kandidát")]),
+            candidate_id=int(candidate_id), own_scenes=own_scenes,
+            template_count=len(template_mockups or []),
+            replace_mockups=replace_mockups)
+    with _write_conn() as conn:
+        return composition.create_candidate_mockups(
+            conn, int(candidate_id), own_scenes=own_scenes,
+            template_mockups=template_mockups or [],
+            replace_mockups=replace_mockups,
+            allowed_roots=_allowed_roots())
+
+
 # ---------------------------------------------------------------------------
 # Lokalizace a verze listingů
 # ---------------------------------------------------------------------------
@@ -2710,6 +2827,15 @@ TOOLS_115: Dict[str, Callable] = {
         manager_generation_retention_preview,
     "manager_generation_retention_cleanup":
         manager_generation_retention_cleanup,
+    "manager_generation_fonts_list": manager_generation_fonts_list,
+    "manager_generation_font_register":
+        manager_generation_font_register,
+    "manager_generation_upscaler_diagnostics":
+        manager_generation_upscaler_diagnostics,
+    "manager_generation_compose_candidate":
+        manager_generation_compose_candidate,
+    "manager_generation_mockups_create":
+        manager_generation_mockups_create,
     "manager_localization_create": manager_localization_create,
     "manager_localization_human_review": manager_localization_human_review,
     "manager_listing_versions_list": manager_listing_versions_list,
@@ -2745,6 +2871,8 @@ RISK_115: Dict[str, str] = {
     "manager_generation_candidate_detail": "R",
     "manager_generation_candidate_thumbnail": "R",
     "manager_generation_retention_preview": "R",
+    "manager_generation_fonts_list": "R",
+    "manager_generation_upscaler_diagnostics": "R",
     "manager_listing_versions_list": "R",
     "manager_listing_links_list": "R",
     "manager_backup_verify": "R",
@@ -2789,6 +2917,9 @@ RISK_115: Dict[str, str] = {
     "manager_generation_candidate_checks_set": "W",
     "manager_generation_contact_sheet_create": "W",
     "manager_generation_retention_cleanup": "W",
+    "manager_generation_font_register": "W",
+    "manager_generation_compose_candidate": "W",
+    "manager_generation_mockups_create": "W",
     "manager_localization_create": "W",
     "manager_localization_human_review": "W",
     "manager_listing_version_update": "W",

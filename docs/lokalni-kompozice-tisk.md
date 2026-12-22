@@ -1,0 +1,143 @@
+# Lokální kompozice, tisk a mockupy (bod 127)
+
+Bod 127 navazuje na evidenci kandidátů bodů 125–126. Z kandidáta,
+kterého majitel výslovně vybral a jehož soubor stále sedí evidovanému
+SHA-256, vyrobí lokálně bez Canvy:
+
+- master PNG (výchozí nejdelší strana 5400 px; pro poměr 2:3 tedy
+  3600×5400 px),
+- prodejní tiskové velikosti jako JPEG sRGB, 300 DPI, kvalita 95,
+- deterministický delivery ZIP s tiskovými soubory a README včetně
+  AI disclosure,
+- hlavní a detailní náhled ze skutečného masteru,
+- vlastní syntetické mockupy (světlá a tmavá místnost) vykreslené
+  kódem EtsyBrowseru, nebo mockup z externí šablony s licenční
+  evidencí.
+
+Všechny výstupy se atomicky zapisují do složky produktu, registrují
+do `product_files` s SHA-256 a po výrobě se znovu exportuje
+`03_Metadata/provenance.json`. Opakování se stejnými volbami a
+nezměněnými výstupy je idempotentní. Staré výstupy předchozí
+kompozice téhož kandidáta se odstraní jen tehdy, když byly evidované
+v předchozí kompozici, leží ve složce produktu a jejich SHA-256 se
+nezměnil.
+
+## Text a registr fontů
+
+Text se sází lokálně přes Pillow. Systémový font se nikdy nepoužije
+jen proto, že existuje: nadpis/podnadpis vyžaduje font z registru
+`data/font_registry.json`, nebo inline font se stejnou evidencí.
+
+Záznam fontu obsahuje:
+
+- `id`, `name`, cestu k TTF/OTF/TTC souboru,
+- `source`, `author`, `license`, `license_url`,
+- existující `proof_path` s dokladem licence,
+- `allowed_use` pro komerční prodej,
+- `verified_on` a SHA-256 souboru fontu.
+
+Soubor fontu i doklad musí být v povolených kořenech (sklad, archiv,
+fronta nebo `data/` projektu). Registrace ověří, že Pillow font
+načte, a uloží jeho aktuální SHA-256. Kompozice podporuje pozici
+textu dole/nahoře/uprostřed, barvy textu/pozadí/okraje, podíl okraje,
+ohnisko ořezu a úpravy jasu/kontrastu/barvy/ostrosti.
+
+## Upscale: ověřený Real-ESRGAN nebo Lanczos
+
+Režimy kompozice:
+
+- `auto`: použije Real-ESRGAN jen tehdy, když je ověřený; jinak
+  Lanczos a důvod fallbacku se zapíše do kompozice i licence.
+- `lanczos`: vždy Lanczos (Pillow), poctivě označený jako
+  „ne AI upscale“.
+- `realesrgan`: neověřený Real-ESRGAN odmítne, místo aby předstíral
+  AI upscale.
+
+Real-ESRGAN je ověřený jen když:
+
+1. binárka `realesrgan-ncnn-vulkan` existuje a je spustitelná,
+2. soubory modelu `<model>.param` a `<model>.bin` existují,
+3. `config.json` v sekci `image` obsahuje očekávané SHA-256 obou
+   souborů modelu a aktuální hashe sedí,
+4. cesty jsou v povolených kořenech nebo v `tools/` projektu.
+
+Příklad konfigurace:
+
+```json
+{
+  "image": {
+    "upscaler": "realesrgan",
+    "upscaler_model": "realesrgan-x4plus",
+    "upscaler_path": "tools/realesrgan/realesrgan-ncnn-vulkan",
+    "upscaler_expected_sha256": {
+      "realesrgan-x4plus.param": "<sha256>",
+      "realesrgan-x4plus.bin": "<sha256>"
+    },
+    "upscaler_license_proof_path": "tools/realesrgan/LICENSE.txt",
+    "upscaler_timeout": 900
+  }
+}
+```
+
+Licence upstream projektu Real-ESRGAN byla 22. 12. 2026 ověřená jako
+BSD-3-Clause. To samo nedokládá identitu binárky/modelu na konkrétním
+notebooku; proto jsou povinné hashe. Diagnostika umí volitelný
+benchmark 64×64 jen pro ověřený Real-ESRGAN a změří čas; paměť
+neměří a hlásí velikosti binárky/modelu. EtsyBrowser Real-ESRGAN
+nestahuje ani neinstaluje bez rozhodnutí majitele.
+
+## Tiskové velikosti a kontroly
+
+Výchozí sada se řídí orientací masteru a nastavením
+`print_sizes` v `config.json`; volitelně lze zadat přesné tokeny
+např. `12x18`, `11x14`. Token mimo orientaci masteru se odmítne,
+místo tichého fallbacku na jinou sadu. U každé velikosti se eviduje
+rozměr, DPI, sRGB, SHA-256 a podíl ztráty ořezu; ztráta nad 30 %
+vytvoří varování. Kontroly kompozice obsahují rozměry/režim masteru,
+sRGB, DPI, metriku ostrosti, počty výstupů, členy ZIPu a varování.
+
+## Mockupy
+
+Vlastní syntetické scény nemají externí assety: stěna, podlaha, rám,
+pasparta, stín a rostlina jsou vykreslené lokálně přes Pillow.
+Starých 13 šablon z `automation/1_Mockup_Sablony/` se přímé
+generování nedotýká, protože jejich původ/licence nejsou doložené.
+
+Externí šablona se použije jen s explicitní evidencí: cesta šablony,
+config rámu (`x/y/w/h` nebo čtyři `corners`), zdroj, autor, licence,
+doklad, povolené použití, datum ověření a SHA-256 šablony. Mockupy
+lze z existujícího masteru přidat nebo nahradit bez nové kompozice.
+
+## Licenční evidence a brána
+
+Po výrobě vzniknou/aktualizují se záznamy `licenses_assets`:
+
+- `generated_image`: automaticky z provenance, kryje finální hashe,
+- `font`: kryje SHA-256 finálních i marketingových souborů,
+- `upscaler`: kryje SHA-256 finálních i marketingových souborů;
+  u Lanczosu je dokladem `composition-candidate-<id>.json` a metoda
+  je označená jako ne-AI,
+- `mockup`: kryje SHA-256 marketingových souborů; externí šablona
+  má navíc vlastní záznam s hashem šablony.
+
+Brána bodu 127 už nekontroluje jen existenci záznamu druhu assetu.
+Font a upscaler musí krýt aktuální hashe finálních souborů, mockup
+aktuální hashe marketingových souborů a provenance musí krýt obě
+sady hashů. Změna finálního nebo marketingového souboru po evidenci
+bránu znovu zavře.
+
+## GUI a MCP
+
+GUI: `/manager/candidates` ukazuje stav upscaleru, registr fontů,
+formulář registrace fontu a u vybraného kandidáta formuláře
+kompozice/tisku a mockupů.
+
+MCP nástroje bodu 127:
+
+- `manager_generation_fonts_list` (R),
+- `manager_generation_font_register` (W, dry-run),
+- `manager_generation_upscaler_diagnostics` (R, volitelný benchmark),
+- `manager_generation_compose_candidate` (W, dry-run plán),
+- `manager_generation_mockups_create` (W, dry-run).
+
+Celkem 195 nástrojů (R88/W82/X18/D7); write klíč vidí 188.

@@ -121,7 +121,14 @@ def _proof_exists(proof_path: str, product_folder: str | None) -> bool:
         return candidate.is_file()
     bases = []
     if product_folder:
-        bases.append(Path(product_folder))
+        folder = Path(product_folder)
+        bases.append(folder)
+        # Uložená cesta může být relativní ke kořeni skladu
+        # (Singles/<produkt>/...), i když sklad není na výchozí
+        # cestě projektu.
+        if folder.parent.name in {"Singles", "Bundles"}:
+            bases.append(folder.parent.parent)
+        bases.append(folder.parent)
     bases.append(_PROJECT_ROOT)
     bases.append(Path.cwd())
     return any((base / candidate).is_file() for base in bases)
@@ -169,7 +176,11 @@ def resolve_asset_path(raw, product_folder: str | None = None) -> Path | None:
         return candidate if candidate.is_file() else None
     bases = []
     if product_folder:
-        bases.append(Path(product_folder))
+        folder = Path(product_folder)
+        bases.append(folder)
+        if folder.parent.name in {"Singles", "Bundles"}:
+            bases.append(folder.parent.parent)
+        bases.append(folder.parent)
     bases.extend([
         _PROJECT_ROOT / "automation" / "02_Warehouse",
         _PROJECT_ROOT,
@@ -252,6 +263,52 @@ def final_asset_details(conn: sqlite3.Connection, product_id: int,
     return details
 
 
+def marketing_asset_details(conn: sqlite3.Connection, product_id: int,
+                            product_folder: str | None = None) -> list[dict]:
+    """Marketingové/mockup soubory s aktuálním SHA-256 (bod 127)."""
+    columns = {row[1] for row in conn.execute(
+        "PRAGMA table_info(product_files)")}
+    sha_expr = "sha256" if "sha256" in columns else "NULL"
+    try:
+        rows = conn.execute(
+            "SELECT path, file_name, size_bytes, "
+            f"{sha_expr} FROM product_files "
+            "WHERE product_id = ? AND file_type = 'marketing' "
+            "ORDER BY path", (product_id,)).fetchall()
+    except sqlite3.Error:
+        return []
+    details = []
+    for path, file_name, size_bytes, stored_sha in rows:
+        stored_path = str(path or file_name or "")
+        if not stored_path:
+            continue
+        resolved = resolve_asset_path(stored_path, product_folder)
+        computed_sha = None
+        actual_size = None
+        if resolved is not None:
+            try:
+                computed_sha = sha256_file(resolved)
+                actual_size = resolved.stat().st_size
+            except OSError:
+                computed_sha = None
+        normalized_stored = str(stored_sha or "").strip().lower()
+        if not _SHA256_RE.fullmatch(normalized_stored):
+            normalized_stored = None
+        details.append({
+            "path": stored_path,
+            "file_name": file_name,
+            "resolved_path": str(resolved) if resolved else None,
+            "exists": resolved is not None,
+            "size_bytes": actual_size if actual_size is not None else size_bytes,
+            "stored_sha256": normalized_stored,
+            "sha256": computed_sha or normalized_stored,
+            "hash_matches_stored": (
+                computed_sha == normalized_stored
+                if computed_sha and normalized_stored else None),
+        })
+    return details
+
+
 def _final_assets(conn: sqlite3.Connection, product_id: int) -> list[str]:
     """Finální soubory produktu (is_final=1), které musí licence krýt."""
     try:
@@ -288,6 +345,10 @@ def license_evidence_status(conn: sqlite3.Connection, product_id: int) -> dict:
     final_assets = [item["path"] for item in final_details]
     final_hashes = [item["sha256"] for item in final_details
                     if item["sha256"]]
+    marketing_details = marketing_asset_details(
+        conn, product_id, product_folder)
+    marketing_hashes = [item["sha256"] for item in marketing_details
+                        if item["sha256"]]
     columns = {row[1] for row in conn.execute(
         "PRAGMA table_info(licenses_assets)")}
     covered_expr = "covered_assets" if "covered_assets" in columns else "NULL"
@@ -315,13 +376,17 @@ def license_evidence_status(conn: sqlite3.Connection, product_id: int) -> dict:
                 "uncovered_hashes": final_hashes,
                 "hash_coverage_complete": False,
                 "direct_generation_required": direct_required,
-                "valid_asset_kinds": []}
+                "valid_asset_kinds": [],
+                "valid_asset_hashes": {},
+                "marketing_assets": marketing_details,
+                "marketing_hashes": marketing_hashes}
     problems: list[str] = []
     missing: set[str] = set()
     covered: set[str] = set()
     covered_hashes: set[str] = set()
     generated_image_hashes: set[str] = set()
     valid_kinds: set[str] = set()
+    valid_asset_hashes: dict[str, set[str]] = {}
     valid_records = 0
     for (source, license_name, proof_path, allowed_use, covered_raw,
          covered_sha_raw, asset_kind) in rows:
@@ -359,6 +424,8 @@ def license_evidence_status(conn: sqlite3.Connection, product_id: int) -> dict:
             covered.add(_asset_key(Path(asset).name))
         hashes = parse_covered_sha256(covered_sha_raw)
         covered_hashes.update(hashes)
+        if kind:
+            valid_asset_hashes.setdefault(kind, set()).update(hashes)
         if kind == "generated_image":
             generated_image_hashes.update(hashes)
     uncovered = []
@@ -434,7 +501,12 @@ def license_evidence_status(conn: sqlite3.Connection, product_id: int) -> dict:
             "uncovered_hashes": uncovered_hashes,
             "hash_coverage_complete": hash_coverage_complete,
             "direct_generation_required": direct_required,
-            "valid_asset_kinds": sorted(valid_kinds)}
+            "valid_asset_kinds": sorted(valid_kinds),
+            "valid_asset_hashes": {
+                kind: sorted(hashes)
+                for kind, hashes in sorted(valid_asset_hashes.items())},
+            "marketing_assets": marketing_details,
+            "marketing_hashes": marketing_hashes}
 
 def _available_publication_approval(conn: sqlite3.Connection,
                                     listing_id: int) -> int | None:

@@ -1,6 +1,6 @@
 # Evidence přímého generování, kandidáti a licenční brána
 
-Body 125–126 navazují na registr modelů a Cloudflare klienta bodu 124.
+Body 125–127 navazují na registr modelů a Cloudflare klienta bodu 124.
 Samotné vygenerování obrázku nestačí: publikovatelný draft přímého
 generování musí mít úplný původ, výběr majitele, licenční evidenci
 kryjící hashe finálních souborů a AI disclosure v popisu.
@@ -108,10 +108,12 @@ publikace jen když:
 - soubor vybraného kandidáta existuje a hash se nezměnil;
 - finální soubory existují, mají známý aktuální SHA-256 a záznam
   `generated_image` kryje každý z nich;
-- kompozice s textem vyžaduje evidenci fontu, použitý upscaler
-  evidenci upscaleru a marketingové soubory/mockupy evidenci mockupu;
+- kompozice s textem vyžaduje evidenci fontu kryjící hashe
+  finálních souborů, použitý upscaler evidenci upscaleru kryjící
+  hashe finálních souborů a marketingové soubory/mockupy evidenci
+  mockupu kryjící hashe marketingových souborů (bod 127);
 - provenance.json existuje, patří produktu a kryje vybrané
-  kandidáty i aktuální hashe finálních souborů;
+  kandidáty i aktuální hashe finálních a marketingových souborů;
 - popis listingu obsahuje přesné AI disclosure:
 
 > This artwork was created with an AI image tool from my original
@@ -156,5 +158,15 @@ i když zatím není podmínkou úplnosti.
 - `manager_generation_retention_cleanup` (W): dvoufázový retenční
   úklid po výslovném potvrzení majitele.
 
-Lokální kompozice následuje v bodu 127 a kvótový
-ledger/nastavení v bodu 128.
+- `manager_generation_fonts_list` (R) a
+  `manager_generation_font_register` (W): registr licencovaných
+  fontů pro lokální sazbu (bod 127).
+- `manager_generation_upscaler_diagnostics` (R): ověření
+  Real-ESRGAN binárky/modelů/hashů a Lanczos fallbacku.
+- `manager_generation_compose_candidate` (W): master, tiskové
+  velikosti, ZIP, náhledy/mockupy a licenční evidence.
+- `manager_generation_mockups_create` (W): mockupy z masteru,
+  vlastní scény nebo evidované šablony.
+
+Detail lokální kompozice: `docs/lokalni-kompozice-tisk.md`.
+Kvótový ledger/nastavení následuje v bodu 128.

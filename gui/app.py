@@ -312,12 +312,23 @@ def _candidates_redirect(product_id=None, batch_id=None, status="",
 def manager_candidates_page(request: Request, product_id: str = "",
                             batch_id: str = "", status: str = ""):
     """Kontaktní list kandidátů a lidský výběr majitele (bod 126)."""
-    from manager import db as manager_db, generation_evidence
+    from manager import composition, db as manager_db, generation_evidence
     from manager import queries as manager_queries
 
     data = {"db_exists": False, "schema_ready": False, "products": [],
             "batches": [], "candidates": [], "retention": None,
+            "fonts": [], "font_errors": [], "upscaler": None,
+            "print_sizes": core.print_sizes_settings(core.read_config()),
             "db_error": "", "period_error": ""}
+    try:
+        font_registry = composition.list_fonts(
+            allowed_roots=_candidate_roots())
+        data["fonts"] = font_registry["fonts"]
+        data["font_errors"] = font_registry["errors"]
+        data["upscaler"] = composition.upscaler_diagnostics(
+            core.read_config(), allowed_roots=_candidate_roots())
+    except Exception:  # noqa: BLE001 - stránka nesmí spadnout
+        logger.exception("Diagnostika kompozice selhala")
     try:
         selected_product = _optional_int(product_id)
         selected_batch = _optional_int(batch_id)
@@ -512,6 +523,171 @@ async def manager_candidates_retention_cleanup(request: Request):
         product_id, batch_id, status,
         f"Retenční úklid smazal {result['deleted_count']} souborů "
         f"({result['deleted_bytes']} B); metadata a hashe zůstaly.")
+
+
+@app.post("/manager/candidates/fonts")
+async def manager_candidate_font_register(request: Request):
+    """Registrace licencovaného fontu z GUI (bod 127)."""
+    from manager import composition
+
+    form = await request.form()
+    entry = {
+        key: str(form.get(key, "")).strip()
+        for key in ("id", "name", "path", "source", "author", "license",
+                    "license_url", "proof_path", "allowed_use",
+                    "verified_on", "sha256", "restrictions")
+    }
+    try:
+        result = composition.register_font(
+            entry, allowed_roots=_candidate_roots())
+    except (ValueError, PermissionError) as exc:
+        return _candidates_redirect(msg=str(exc), kind="bad")
+    except Exception:  # noqa: BLE001
+        logger.exception("Registrace fontu selhala")
+        return _candidates_redirect(msg=_MANAGER_DB_ERROR, kind="bad")
+    return _candidates_redirect(
+        msg=f"Font {result['font']['name']} byl zaregistrován "
+            f"(SHA-256 {result['font']['sha256'][:12]}…).")
+
+
+def _form_float(form, name, default):
+    raw = str(form.get(name, "")).strip()
+    return float(raw) if raw else default
+
+
+def _form_int_or_none(form, name):
+    raw = str(form.get(name, "")).strip()
+    return int(raw) if raw else None
+
+
+@app.post("/manager/candidates/{candidate_id}/compose")
+async def manager_candidate_compose(request: Request, candidate_id: int):
+    """Lokální kompozice/tisk vybraného kandidáta z GUI (bod 127)."""
+    from manager import composition, db as manager_db
+    from manager import queries as manager_queries
+
+    form = await request.form()
+    try:
+        product_id = _optional_int(form.get("product_id"))
+        batch_id = _optional_int(form.get("batch_id"))
+    except ValueError:
+        product_id = batch_id = None
+    status = str(form.get("status", "")).strip().lower()
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return redirect("/manager", "Databáze zatím neexistuje.", "bad")
+    try:
+        options = {
+            "text_title": str(form.get("text_title", "")).strip(),
+            "text_subtitle": str(form.get("text_subtitle", "")).strip(),
+            "font_id": str(form.get("font_id", "")).strip() or None,
+            "text_position": str(form.get("text_position", "bottom")),
+            "text_color": str(form.get("text_color", "#2f2a24")),
+            "background_color": str(
+                form.get("background_color", "#f7f2e9")),
+            "border_fraction": _form_float(form, "border_fraction", 0.035),
+            "border_color": str(form.get("border_color", "#ffffff")),
+            "focal_x": _form_float(form, "focal_x", 0.5),
+            "focal_y": _form_float(form, "focal_y", 0.5),
+            "brightness": _form_float(form, "brightness", 1.0),
+            "contrast": _form_float(form, "contrast", 1.0),
+            "color": _form_float(form, "color", 1.0),
+            "sharpness": _form_float(form, "sharpness", 1.0),
+            "master_width": _form_int_or_none(form, "master_width"),
+            "master_height": _form_int_or_none(form, "master_height"),
+            "print_size_tokens": [
+                str(value) for value in form.getlist("print_size_token")],
+            "upscaler_mode": str(form.get("upscaler_mode", "auto")),
+            "mockups": form.get("mockups") == "on",
+        }
+        if not options["print_size_tokens"]:
+            options["print_size_tokens"] = None
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            result = composition.compose_candidate(
+                conn, candidate_id, options,
+                image_config=core.read_config(),
+                allowed_roots=_candidate_roots())
+        finally:
+            conn.close()
+    except (TypeError, ValueError, PermissionError) as exc:
+        return _candidates_redirect(product_id, batch_id, status,
+                                    str(exc), "bad")
+    except Exception:  # noqa: BLE001
+        logger.exception("Kompozice kandidáta %s selhala", candidate_id)
+        return _candidates_redirect(product_id, batch_id, status,
+                                    _MANAGER_DB_ERROR, "bad")
+    comp = result["composition"]
+    return _candidates_redirect(
+        product_id, batch_id, status,
+        f"Kompozice kandidáta #{candidate_id} hotová: "
+        f"{comp['checks']['master_dimensions'][0]}×"
+        f"{comp['checks']['master_dimensions'][1]}, "
+        f"{comp['checks']['print_count']} tiskových velikostí, "
+        f"upscale {comp['upscaler']['label']}.")
+
+
+@app.post("/manager/candidates/{candidate_id}/mockups")
+async def manager_candidate_mockups(request: Request, candidate_id: int):
+    """Mockupy z masteru kandidáta z GUI (bod 127)."""
+    import json as _json
+
+    from manager import composition, db as manager_db
+    from manager import queries as manager_queries
+
+    form = await request.form()
+    try:
+        product_id = _optional_int(form.get("product_id"))
+        batch_id = _optional_int(form.get("batch_id"))
+    except ValueError:
+        product_id = batch_id = None
+    status = str(form.get("status", "")).strip().lower()
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return redirect("/manager", "Databáze zatím neexistuje.", "bad")
+    try:
+        templates = []
+        if str(form.get("template_path", "")).strip():
+            config_raw = str(form.get("template_config", "")).strip()
+            templates.append({
+                "template_path": str(form.get("template_path", "")).strip(),
+                "config": _json.loads(config_raw) if config_raw else {},
+                "source": str(form.get("template_source", "")).strip(),
+                "author": str(form.get("template_author", "")).strip(),
+                "license": str(form.get("template_license", "")).strip(),
+                "license_url": str(
+                    form.get("template_license_url", "")).strip(),
+                "proof_path": str(
+                    form.get("template_proof_path", "")).strip(),
+                "allowed_use": str(
+                    form.get("template_allowed_use", "")).strip(),
+                "verified_on": str(
+                    form.get("template_verified_on", "")).strip(),
+                "sha256": str(form.get("template_sha256", "")).strip(),
+            })
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            result = composition.create_candidate_mockups(
+                conn, candidate_id,
+                own_scenes=form.get("own_scenes") == "on",
+                template_mockups=templates,
+                replace_mockups=form.get("replace_mockups") == "on",
+                allowed_roots=_candidate_roots())
+        finally:
+            conn.close()
+    except (TypeError, ValueError, PermissionError) as exc:
+        return _candidates_redirect(product_id, batch_id, status,
+                                    str(exc), "bad")
+    except Exception:  # noqa: BLE001
+        logger.exception("Mockupy kandidáta %s selhaly", candidate_id)
+        return _candidates_redirect(product_id, batch_id, status,
+                                    _MANAGER_DB_ERROR, "bad")
+    return _candidates_redirect(
+        product_id, batch_id, status,
+        f"Mockupy kandidáta #{candidate_id} hotové: "
+        f"{len(result['mockups'])} souborů s licenční evidencí.")
 
 
 @app.get("/manager/candidates/{candidate_id}/thumbnail")

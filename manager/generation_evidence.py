@@ -1604,7 +1604,9 @@ def add_asset_evidence(conn: sqlite3.Connection, product_id: int, *,
                        author: str | None = None,
                        restrictions: str | None = None,
                        license_url: str | None = None,
-                       verified_on: str | None = None) -> dict:
+                       verified_on: str | None = None,
+                       evidence_key: str | None = None,
+                       generation_candidate_id: int | None = None) -> dict:
     """Doloží font/upscaler/mockup/jiný asset včetně hashů.
 
     proof_path musí existovat. Když covered_sha256 chybí, spočítá se
@@ -1632,20 +1634,27 @@ def add_asset_evidence(conn: sqlite3.Connection, product_id: int, *,
                 raise ValueError(
                     f"Krytý asset neexistuje, hash nelze spočítat: {asset}")
             hashes.append(publication.sha256_file(resolved))
-    key_material = json.dumps({
-        "product_id": int(product_id), "kind": kind, "source": source,
-        "license": license_name, "proof": str(proof),
-        "assets": assets,
-    }, ensure_ascii=False, sort_keys=True)
-    evidence_key = "asset:" + hashlib.sha256(
-        key_material.encode("utf-8")).hexdigest()
+    if not _clean(evidence_key):
+        key_material = json.dumps({
+            "product_id": int(product_id), "kind": kind, "source": source,
+            "license": license_name, "proof": str(proof),
+            "assets": assets,
+        }, ensure_ascii=False, sort_keys=True)
+        evidence_key = "asset:" + hashlib.sha256(
+            key_material.encode("utf-8")).hexdigest()
+    candidate_run_id = None
+    if generation_candidate_id is not None:
+        candidate_run_id = int(_candidate(
+            conn, int(generation_candidate_id))["run_id"])
     evidence_id = product_types.add_license_evidence(
         conn, int(product_id), source=source, author=author,
         license_name=license_name, proof_path=str(proof),
         allowed_use=allowed_use, restrictions=restrictions,
         covered_assets=assets, covered_sha256=hashes,
         asset_kind=kind, license_url=license_url,
-        verified_on=verified_on, evidence_key=evidence_key)
+        verified_on=verified_on, evidence_key=_clean(evidence_key),
+        generation_run_id=candidate_run_id,
+        generation_candidate_id=generation_candidate_id)
     result = {"evidence_id": evidence_id, "product_id": int(product_id),
               "asset_kind": kind, "covered_sha256": hashes}
     if product.get("product_folder_path"):
@@ -1916,6 +1925,32 @@ def generation_evidence_status(
         blockers.append(
             "chybí platná licenční evidence assetů: "
             + ", ".join(missing_kinds))
+    # Bod 127: nestačí existence záznamu druhu assetu. Font a
+    # upscaler musí krýt SHA-256 finálních souborů, mockup evidence
+    # SHA-256 marketingových souborů; jinak by změna finálního
+    # souboru po evidenci prošla bránou.
+    valid_asset_hashes = {
+        kind: set(hashes) for kind, hashes in (
+            license_status.get("valid_asset_hashes") or {}).items()}
+    final_hash_set = set(license_status.get("final_hashes") or [])
+    marketing_hash_set = set(
+        license_status.get("marketing_hashes") or [])
+    for kind in sorted(required_kinds - {"generated_image"}):
+        target_hashes = (
+            marketing_hash_set if kind == "mockup" else final_hash_set)
+        if kind == "mockup" and not marketing_hash_set:
+            blockers.append(
+                "mockupy jsou požadované, ale chybí evidované "
+                "marketingové soubory s SHA-256")
+            continue
+        uncovered_kind_hashes = sorted(
+            target_hashes - valid_asset_hashes.get(kind, set()))
+        if uncovered_kind_hashes:
+            label = ("marketingových" if kind == "mockup"
+                     else "finálních")
+            blockers.append(
+                f"licenční evidence {kind} nekryje SHA-256 {label} "
+                "souborů: " + ", ".join(uncovered_kind_hashes))
 
     provenance_path = None
     provenance = None
@@ -1963,6 +1998,15 @@ def generation_evidence_status(
             blockers.append(
                 "provenance.json nekryje aktuální SHA-256 finálních "
                 "souborů; exportuj ho znovu po výrobě finálních souborů")
+        prov_marketing_hashes = {
+            item.get("sha256")
+            for item in provenance.get("marketing_files") or []
+            if isinstance(item, dict) and item.get("sha256")}
+        if prov_marketing_hashes != marketing_hash_set:
+            blockers.append(
+                "provenance.json nekryje aktuální SHA-256 "
+                "marketingových/mockup souborů; exportuj ho znovu "
+                "po výrobě mockupů")
 
     descriptions = []
     if description is not None:

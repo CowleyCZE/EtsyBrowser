@@ -1585,6 +1585,24 @@
       "description": "Kandidáti pro kontaktní list a lidský výběr (R, bod 126)."
     },
     {
+      "name": "manager_generation_compose_candidate",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Lokální kompozice a tisk vybraného kandidáta (W, bod 127)."
+    },
+    {
       "name": "manager_generation_contact_sheet_create",
       "risk": "W",
       "scopes": [
@@ -1640,6 +1658,61 @@
       "description": "Ověří úplnost původu přímého generování produktu (R, bod 125)."
     },
     {
+      "name": "manager_generation_font_register",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zaregistruje font s dokladem licence (W, bod 127)."
+    },
+    {
+      "name": "manager_generation_fonts_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Registr licencovaných fontů pro lokální sazbu (R, bod 127)."
+    },
+    {
+      "name": "manager_generation_mockups_create",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Přidá/nahradí mockupy z masteru kandidáta (W, bod 127)."
+    },
+    {
       "name": "manager_generation_provenance_export",
       "risk": "W",
       "scopes": [
@@ -1693,6 +1766,25 @@
       "dry_run": false,
       "idempotency_key": false,
       "description": "Náhled retenčního úklidu bez mazání (R, bod 126)."
+    },
+    {
+      "name": "manager_generation_upscaler_diagnostics",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Diagnostika Real-ESRGAN a Lanczos fallbacku (R, bod 127)."
     },
     {
       "name": "manager_idea_create",

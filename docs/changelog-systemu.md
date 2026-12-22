@@ -389,6 +389,28 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   katalog přegenerován. Retenční úklid je dvoufázový a vyžaduje
   výslovné potvrzení majitele.
 
+## v2.20 — lokální kompozice a tisk, bod 127 (22. 12. 2026)
+
+- `manager/composition.py`: z vybraného kandidáta vyrobí master
+  (výchozí nejdelší strana 5400 px), prodejní tiskové velikosti JPEG
+  sRGB 300 DPI, deterministický delivery ZIP, hlavní/detailní
+  náhled a vlastní syntetické mockupy nebo evidované externí
+  šablony. Text se sází jen fontem z registru
+  `data/font_registry.json` s dokladem licence a SHA-256.
+- Real-ESRGAN se použije jen s existující binárkou, oběma soubory
+  modelu a očekávanými SHA-256 v `config.json`; jinak kompozice
+  použije poctivě označený Lanczos fallback a režim `realesrgan`
+  neověřený upscaler odmítne. Diagnostika umí benchmark ověřeného
+  Real-ESRGANu.
+- Výstupy se registrují do `product_files`; font/upscaler evidence
+  kryje hashe finálních souborů, mockup evidence hashe
+  marketingových souborů a provenance kryje obě sady. Změna souboru
+  po evidenci bránu znovu zavře.
+- GUI `/manager/candidates` má registr fontů, diagnostiku upscaleru
+  a formuláře kompozice/mockupů. Pět nových MCP nástrojů (celkem
+  195, R88/W82/X18/D7; write klíč vidí 188), katalog přegenerován.
+  Detail: `docs/lokalni-kompozice-tisk.md`.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

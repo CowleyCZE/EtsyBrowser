@@ -39,10 +39,10 @@ REST + `/openapi.json`, `/health`). Přístup chrání Bearer token
   úlohy: `start_*` vrací `job_id`, stav a výsledek čti přes `job_result`.
 - Výstupy jsou čistý JSON bez tajemství. Citlivé údaje nikdy nepřeposílej
   do promptů třetích stran.
-- Celkem 190 nástrojů (R86/W79/X18/D7): výroba (výzkum, generování,
+- Celkem 195 nástrojů (R88/W82/X18/D7): výroba (výzkum, generování,
   fronta, prompty/témata), produkty/mockupy (úprava, bulk, delivery
   URL, editor šablon, render z explicitního zdroje), manager zápisy
-  (CRUD, licenční evidence, evidence přímého generování/provenance, dávky/kandidáti/kontaktní list/retence, lokalizace, verze/vazby, zálohy) a živý
+  (CRUD, licenční evidence, evidence přímého generování/provenance, dávky/kandidáti/kontaktní list/retence, lokální kompozice/tisk/mockupy, lokalizace, verze/vazby, zálohy) a živý
   Etsy/ostatní (update/deaktivace, taxonomie, nastavení netajných
   voleb, CSV, migrace, dashboard), přenos souborů (chunk upload do
   fronty/produktu/importů s karanténou a hashem, download
