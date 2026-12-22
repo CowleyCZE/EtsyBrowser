@@ -7,9 +7,10 @@ zadávání tajných hodnot (klíče jen lokálně do `.env`).
 
 Automatizovaná verze scénáře s mocky běží v testech
 (`tests/test_audit_batch_117_119.py`, celý tok v dočasném prostředí,
-nic živého). Živý běh níže proběhne až po pushi dávky 117–118,
-restartu služeb na notebooku a výslovném schválení majitele; do té
-doby je bod 119 ve `vyvoj.md` označený `[~]`.
+nic živého). Živý běh proběhl částečně 2026-12-22 (kroky 1, 4, 8–14, viz záznam
+níže). Kroky 2, 3, 5, 6, 7 čekají na rozhodnutí/dodání majitele
+(téma a kvóta generování, delivery URL, doklad licence), proto je
+bod 119 ve `vyvoj.md` dál `[~]`.
 
 ## Předpoklady živého běhu
 
@@ -48,20 +49,20 @@ listing_id, commit), žádné tajemství.
 
 | # | Krok | Datum a čas | Výsledek | Důkaz / poznámka |
 |---|---|---|---|---|
-| 1 | Health | | | |
+| 1 | Health | 2026-12-22 14:12 | OK | commit ae05483, 162 nástrojů, write scope |
 | 2 | Import výzkumu | | | |
 | 3 | Výroba bundle | | | |
-| 4 | Přenos souboru | | | |
+| 4 | Přenos souboru | 2026-12-22 13:47 | OK | chunk upload do imports/muse-test, download shoda SHA-256 |
 | 5 | Mockupy | | | |
 | 6 | Delivery URL | | | |
 | 7 | Licenční evidence | | | |
-| 8 | Žádost o schválení | | | |
-| 9 | Draft dry-run | | | |
-| 10 | Draft živě | | | |
-| 11 | Sync | | | |
-| 12 | Analytika a report | | | |
-| 13 | Záloha | | | |
-| 14 | Vzdálená aktualizace | | | |
+| 8 | Žádost o schválení | 2026-12-22 14:17 | OK | žádost č. 1 (publication, listings/1), majitel schválil v GUI 14:21; předtím oprava 582c129 zpřístupnila interní ID v overview |
+| 9 | Draft dry-run | 2026-12-22 14:14 | OK | Melnik: před schválením jediný bloker schválení, po schválení ready bez blockerů |
+| 10 | Draft živě | 2026-12-22 14:22 | OK | listing_id 4646215119, stav draft, 5,90 EUR, množství 999, 8 obrázků + digitální soubory, job 261222-142208-120b6232a4d7; nepublikováno |
+| 11 | Sync | 2026-12-22 14:22 | OK | job 261222-142249-885623cd6b17; Etsy 5 listingů, 4 spárované, remote-only aktivní 4644057214, neověřené vazby hlášeny |
+| 12 | Analytika a report | 2026-12-22 14:12 | OK | KPI + týdenní report vrácené, objednávky 0, návštěvnost neznámá |
+| 13 | Záloha | 2026-12-22 14:12 | OK | manager-20261222-141256.db, verify integrita OK |
+| 14 | Vzdálená aktualizace | 2026-12-22 14:06 a 14:17 | OK | 8a265fe→ae05483 a ae05483→582c129, restart + health OK |
 
 ## Kritéria splnění
 
