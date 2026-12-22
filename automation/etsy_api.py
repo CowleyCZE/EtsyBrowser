@@ -237,6 +237,16 @@ def _draft_approval_ok(conn, listing_id, product_id, idea_id) -> bool:
             entity_type="listings", entity_id=listing_id)))
 
 
+def _generation_draft_blockers(conn, product_id, description=None) -> list:
+    """Blokery publikovatelného draftu přímého generování (bod 125)."""
+    if conn is None or product_id is None:
+        return []
+    from manager import generation_evidence
+
+    return generation_evidence.publishable_draft_blockers(
+        conn, product_id, description=description)
+
+
 def _record_pending_sync(action: str, detail: dict, error) -> None:
     """Reconciliační záznam po úspěšné API akci a selhané evidenci (107).
 
@@ -695,6 +705,15 @@ class EtsyClient:
                             f"produkt {sku} je evidován a chybí platné "
                             "schválení výroby/publikace majitelem")
                         return None
+                    generation_blockers = _generation_draft_blockers(
+                        conn, product_id, data.get("description"))
+                    if generation_blockers:
+                        _gate_blocked(
+                            "Vytvoření draftu",
+                            "publikovatelný draft přímého generování "
+                            "nemá úplnou evidenci: "
+                            + "; ".join(generation_blockers))
+                        return None
                 else:
                     evidence = _local_evidence(sku=sku)
                     if evidence is not None:
@@ -803,6 +822,21 @@ class EtsyClient:
                         f"produkt {product_sku or sku} je evidován a chybí "
                         "platné schválení výroby/publikace majitelem "
                         "(po publikaci je potřeba nové schválení)")
+                    return False
+                description = None
+                if internal_id is not None:
+                    row = conn.execute(
+                        "SELECT description FROM listings WHERE id = ?",
+                        (internal_id,)).fetchone()
+                    description = row[0] if row else None
+                generation_blockers = _generation_draft_blockers(
+                    conn, product_id, description)
+                if generation_blockers:
+                    _gate_blocked(
+                        action,
+                        "publikovatelný draft přímého generování nemá "
+                        "úplnou evidenci: "
+                        + "; ".join(generation_blockers))
                     return False
                 return True
             evidence = _local_evidence(sku=sku, etsy_listing_id=listing_id)

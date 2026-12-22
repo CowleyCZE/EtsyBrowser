@@ -1243,7 +1243,7 @@ def manager_apply_price_change(listing_id: int, approval_id: int,
 
 
 def _draft_blockers(kind: str, folder: str, product: dict) -> list:
-    """Plná předkontrola draftu (bod 103): vazba, připravenost, brány.
+    """Plná předkontrola draftu (body 103 a 125): vazba, připravenost, brány.
 
     Stejné kontroly, jaké pak vynutí GUI cesta a brána v etsy_api,
     aby dry-run i živé spuštění hlásily blokery předem, ne až jako
@@ -1302,6 +1302,18 @@ def _draft_blockers(kind: str, folder: str, product: dict) -> list:
                 "chybí platné schválení výroby/publikace majitelem "
                 "(žádost přes manager_request_approval, rozhodnutí "
                 "jen majitel v GUI)")
+        # Bod 125: publikovatelný draft přímého generování vyžaduje
+        # úplný původ, výběr majitele, kryté hashe a AI disclosure
+        # v popisu. Legacy explicitní draft se tím nemění.
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if {"generation_runs", "generation_candidates"} <= tables:
+            from manager import generation_evidence
+
+            blockers.extend(
+                generation_evidence.publishable_draft_blockers(
+                    conn, product_id,
+                    description=product.get("description")))
     finally:
         conn.close()
     return blockers

@@ -1,5 +1,5 @@
 # Datový slovník řídicí vrstvy (bod 72)
-Stav k 22. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py` (migrace v1–v10; v8 vazby listingů, v9 licenční assety a files_uploaded z bodu 96, v10 snapshot návštěvnosti z bodu 123); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
+Stav k 22. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py` (migrace v1–v11; v8 vazby listingů, v9 licenční assety a files_uploaded z bodu 96, v10 snapshot návštěvnosti z bodu 123, v11 evidence přímého generování z bodu 125); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
 ## Typy informací
 | `info_type` | Význam | Pravidlo |
 |---|---|---|
@@ -10,7 +10,7 @@ Stav k 22. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py
 | `hypothesis` | hypotéza | bez podkladů je doporučení vždy hypotéza |
 | `unknown` | neznámé | chybějící data se nevymýšlejí; skóre může být `NULL` |
 Recenze konkurence nejsou prodeje a interní prodeje/konverze konkurence nejsou známé. Tržní cena z pozorování a interní doporučená cena z nákladů/marže se vedou odděleně.
-## Tabulky (30)
+## Tabulky (32)
 ### `ai_recommendations`
 Zdroj plnění: AI doporučení s podklady, předpoklady a jistotou.
 | Pole | Typ | Povinné | Vazba / poznámka |
@@ -195,6 +195,53 @@ Zdroj plnění: úlohy řídicí vrstvy (výroba apod.).
 | `created_at` | TEXT | ano | výchozí datetime('now') |
 | `updated_at` | TEXT | ano | výchozí datetime('now') |
 
+### `generation_candidates`
+Zdroj plnění: evidence kandidátů přímého generování (`manager.generation_evidence`, v11 bod 125).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `run_id` | INTEGER | ano | → generation_runs.id |
+| `product_id` | INTEGER | ne | → products.id |
+| `file_path` | TEXT | ano | soubor kandidáta |
+| `sha256` | TEXT | ano | SHA-256 kandidáta; jedinečné v rámci běhu |
+| `image_format` | TEXT | ne | PNG/JPEG/WebP |
+| `width` / `height` | INTEGER | ne | skutečné rozměry |
+| `size_bytes` | INTEGER | ne | velikost souboru |
+| `status` | TEXT | ano | pending/selected/rejected/deleted |
+| `checks_json` | TEXT | ano | brand/character/text/similarity kontroly |
+| `selection_note` | TEXT | ne | poznámka výběru nebo důvod zamítnutí |
+| `edits_note` | TEXT | ne | lokální úpravy |
+| `selected_by` / `selected_at` | TEXT | ne | výběr majitele |
+| `composition_json` | TEXT | ano | kompozice a požadované assety |
+| `created_at` / `updated_at` | TEXT | ano | výchozí datetime('now') |
+
+### `generation_runs`
+Zdroj plnění: evidence běhů přímého generování (`manager.generation_evidence`, v11 bod 125).
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `product_id` | INTEGER | ne | → products.id |
+| `provider` / `provider_id` | TEXT | ano | poskytovatel z registru modelu |
+| `model_id` | TEXT | ano | přesné ID povoleného modelu |
+| `registry_version` | INTEGER | ano | verze registru bodu 124 |
+| `license_name` / `license_url` | TEXT | ano | licence modelu |
+| `model_card_url` | TEXT | ano | model card |
+| `provider_terms_url` / `provider_data_usage_url` | TEXT | ano | podmínky poskytovatele |
+| `terms_verified_on` | TEXT | ano | datum ověření podmínek |
+| `original_prompt` / `submitted_prompt` | TEXT | ano | původní a přesně odeslaný prompt |
+| `negative_prompt` | TEXT | ne | negativní prompt, je-li evidovaný |
+| `seed` | INTEGER | ano | seed generování |
+| `guidance` | REAL | ne | guidance, je-li použitá |
+| `steps` | INTEGER | ano | pevné kroky modelu |
+| `width` / `height` | INTEGER | ano | požadované rozměry |
+| `estimated_neurons` | REAL | ano | odhad spotřeby |
+| `actual_neurons` | REAL | ne | skutečná spotřeba, je-li známá |
+| `status` | TEXT | ano | planned/running/succeeded/failed |
+| `generated_at` | TEXT | ne | čas generování UTC |
+| `error_code` / `error_message` | TEXT | ne | sanitizovaná chyba |
+| `idempotency_key` | TEXT | ne | jedinečný klíč zápisu běhu |
+| `created_at` / `updated_at` | TEXT | ano | výchozí datetime('now') |
+
 ### `keywords`
 Zdroj plnění: evidence klíčových slov (`add_keyword`); měření jen se zdrojem a datem.
 | Pole | Typ | Povinné | Vazba / poznámka |
@@ -227,6 +274,13 @@ Zdroj plnění: licenční evidence (`manager.product_types.add_license_evidence
 | `allowed_use` | TEXT | ne | jen povolené hodnoty komerčního prodeje (bod 96) |
 | `covered_assets` | TEXT | ne | JSON seznam assetů krytých dokladem (migrace v9, bod 96); prázdné = doklad nic nekryje |
 | `restrictions` | TEXT | ne | — |
+| `asset_kind` | TEXT | ne | generated_image/font/upscaler/mockup/other (v11, bod 125) |
+| `covered_sha256` | TEXT | ne | JSON seznam SHA-256 krytých dokladem (v11, bod 125) |
+| `license_url` | TEXT | ne | URL licence (v11, bod 125) |
+| `verified_on` | TEXT | ne | datum ověření licence/podmínek (v11, bod 125) |
+| `evidence_key` | TEXT | ne | jedinečný klíč automatického záznamu (v11, bod 125) |
+| `generation_run_id` | INTEGER | ne | → generation_runs.id (v11, bod 125) |
+| `generation_candidate_id` | INTEGER | ne | → generation_candidates.id (v11, bod 125) |
 | `created_at` | TEXT | ano | výchozí datetime('now') |
 | `updated_at` | TEXT | ano | výchozí datetime('now') |
 
@@ -367,6 +421,7 @@ Zdroj plnění: sken souborů produktových složek (`import_product_files`).
 | `is_final` | INTEGER | ano | výchozí 0 |
 | `created_at` | TEXT | ano | výchozí datetime('now') |
 | `updated_at` | TEXT | ano | výchozí datetime('now') |
+| `sha256` | TEXT | ne | SHA-256 finálních/marketingových/master souborů (v11, bod 125) |
 
 ### `product_ideas`
 Zdroj plnění: fronta příležitostí a skórování (`create_idea`, `score_idea`, seed testovacích produktů).
@@ -426,6 +481,7 @@ Zdroj plnění: import složek skladu podle SKU (`import_products`) / evidence p
 | `completed_at` | TEXT | ne | — |
 | `created_at` | TEXT | ano | výchozí datetime('now') |
 | `updated_at` | TEXT | ano | výchozí datetime('now') |
+| `evidence_profile` | TEXT | ano | legacy/direct_generation (v11, bod 125) |
 
 ### `research_runs`
 Zdroj plnění: import uložených výzkumů (`import_research_runs`).
@@ -524,6 +580,7 @@ Zdroj plnění: snapshot návštěvnosti z Etsy Stats (`import_traffic[_csv]`, b
 - `listings.etsy_listing_id` je jedinečné (prevence duplicitních draftů), listing patří produktu.
 - `product_files` je jedinečné podle `(product_id, path)`; `research_runs` podle `(result_file_path, run_at)`.
 - `traffic_analytics` je jedinečné podle dimenze, listingu/Etsy ID/titulu, období, zdroje dat, zdroje návštěvnosti a fráze; `order_items.external_key` je jedinečný, je-li vyplněn.
+- `generation_candidates` je jedinečné podle `(run_id, sha256)`; `generation_runs.idempotency_key` a `licenses_assets.evidence_key` jsou jedinečné, jsou-li vyplněné (v11, bod 125).
 - `approvals` povoluje jen typy `production`, `publication`, `price_change`, `deletion` a rozhodnutí `pending`/`approved`/`rejected`; schválení platí 30 dní (`expires_at`) a je jednorázové (`consumed_at`).
 - Migrace v7 přidává CHECK constrainty (nezáporné ceny/skóre/metriky, rozsahy skóre a jistoty, `valid_to >= valid_from`, období) a unikátní indexy identity klíčových slov, nik, příležitostí, sazeb, návštěvnosti (včetně NULL listingu), výzkumů a snapshotů konkurence.
 - Checklist je jedinečný podle `(product_id, product_type)`, lokalizace podle `(listing_id, language)`, verze listingu podle `(listing_id, version)`, sezónní událost podle `(name, country, event_date)`.

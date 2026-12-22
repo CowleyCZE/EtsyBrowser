@@ -36,7 +36,7 @@ server (MCP-2).
   Selector Recorder (interaktivní), schválení lokalizace. Živé Etsy
   nástroje a destruktivní akce mají dvoufázové potvrzení (dry-run s blokery
   vydá jednorázový `confirm_token`); ostatní zápisy mají volitelný
-  `dry_run` a `idempotency_key`. Katalog všech 173 nástrojů (R79/W69/X18/D7) s risk
+  `dry_run` a `idempotency_key`. Katalog všech 179 nástrojů (R80/W74/X18/D7) s risk
   třídami R/W/X/D je v `docs/mcp-tool-catalog.json`.
 - **Povinné nástroje pro ChatGPT Deep Research:** `search` (prohledá katalog
   produktů, výzkumy a nástroje) a `fetch_resource` (načte produkt, výzkum,

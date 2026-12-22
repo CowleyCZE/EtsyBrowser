@@ -27,7 +27,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from manager import listing_links
+from manager import listing_links, publication
 
 SKU_RE = re.compile(r"^(SP-\d{6}-\d{2}-[SB])(?:_(.*))?$")
 _KIND_DIRS = (("Singles", "single"), ("Bundles", "bundle"))
@@ -400,22 +400,51 @@ def import_product_files(conn: sqlite3.Connection, warehouse_root: str | Path) -
             kind = _classify_file(relative_to_product)
             version_match = _VERSION_RE.search(file_path.stem)
             version = version_match.group(1) if version_match else "1"
+            # Bod 125: SHA-256 finálních, marketingových a master
+            # souborů, aby licenční evidence kryla konkrétní obsah,
+            # ne jen cestu. Metadata se nehashují (mění se často).
+            sha256 = None
+            if kind in _FINAL_KINDS or kind in {"master", "marketing"}:
+                try:
+                    sha256 = publication.sha256_file(file_path)
+                except OSError as exc:
+                    _issue(report, "file_hash_failed", stored_path,
+                           f"SHA-256 souboru {stored_path} nelze spočítat: {exc}")
             values = (file_path.name, kind, file_path.stat().st_size, version,
-                      1 if kind in _FINAL_KINDS else 0)
+                      1 if kind in _FINAL_KINDS else 0, sha256)
             existing = conn.execute(
                 "SELECT id FROM product_files WHERE product_id = ? AND path = ?",
                 (product_id, stored_path)).fetchone()
+            columns = {row[1] for row in conn.execute(
+                "PRAGMA table_info(product_files)")}
             if existing:
-                conn.execute(
-                    "UPDATE product_files SET file_name = ?, file_type = ?, size_bytes = ?, "
-                    "version = ?, is_final = ?, updated_at = datetime('now') WHERE id = ?",
-                    (*values, existing[0]))
+                if "sha256" in columns:
+                    conn.execute(
+                        "UPDATE product_files SET file_name = ?, file_type = ?, "
+                        "size_bytes = ?, version = ?, is_final = ?, sha256 = ?, "
+                        "updated_at = datetime('now') WHERE id = ?",
+                        (*values, existing[0]))
+                else:
+                    conn.execute(
+                        "UPDATE product_files SET file_name = ?, file_type = ?, "
+                        "size_bytes = ?, version = ?, is_final = ?, "
+                        "updated_at = datetime('now') WHERE id = ?",
+                        (*values[:5], existing[0]))
                 report["updated"] += 1
+            elif "sha256" in columns:
+                conn.execute(
+                    "INSERT INTO product_files (product_id, file_name, file_type, "
+                    "path, size_bytes, version, is_final, sha256) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (product_id, values[0], values[1], stored_path, values[2],
+                     values[3], values[4], values[5]))
+                report["created"] += 1
             else:
                 conn.execute(
                     "INSERT INTO product_files (product_id, file_name, file_type, path, "
                     "size_bytes, version, is_final) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (product_id, values[0], values[1], stored_path, values[2], values[3], values[4]))
+                    (product_id, values[0], values[1], stored_path, values[2],
+                     values[3], values[4]))
                 report["created"] += 1
         stale = conn.execute(
             "SELECT path FROM product_files WHERE product_id = ?", (product_id,)).fetchall()

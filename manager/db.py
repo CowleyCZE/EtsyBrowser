@@ -1057,6 +1057,96 @@ CREATE INDEX idx_traffic_period_dimension
     ON traffic_analytics(period_start, period_end, dimension);
 """
 
+# v11 (22. 12. 2026, bod 125): evidence přímého generování.
+# generation_runs/candidates nesou přesný model, prompt, seed,
+# licenci/podmínky, kvótu, kontroly motivu a výběr majitele.
+# products.evidence_profile odlišuje legacy produkty od přímého
+# generování, u kterého brána vyžaduje úplný původ a pokrytí hashů
+# finálních souborů. licenses_assets proto dostává druh assetu,
+# kryté SHA-256, URL/datum ověření licence a idempotentní klíč
+# automatických záznamů; product_files eviduje SHA-256 souboru.
+_SCHEMA_V11 = """
+ALTER TABLE products ADD COLUMN evidence_profile TEXT
+    NOT NULL DEFAULT 'legacy'
+    CHECK (evidence_profile IN ('legacy', 'direct_generation'));
+CREATE TABLE generation_runs (
+    id INTEGER PRIMARY KEY,
+    product_id INTEGER REFERENCES products(id),
+    provider TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    registry_version INTEGER NOT NULL CHECK (registry_version > 0),
+    license_name TEXT NOT NULL,
+    license_url TEXT NOT NULL,
+    model_card_url TEXT NOT NULL,
+    provider_terms_url TEXT NOT NULL,
+    provider_data_usage_url TEXT NOT NULL,
+    terms_verified_on TEXT NOT NULL,
+    original_prompt TEXT NOT NULL,
+    submitted_prompt TEXT NOT NULL,
+    negative_prompt TEXT,
+    seed INTEGER NOT NULL CHECK (seed >= 0),
+    guidance REAL CHECK (guidance IS NULL OR guidance > 0),
+    steps INTEGER NOT NULL CHECK (steps > 0),
+    width INTEGER NOT NULL CHECK (width > 0),
+    height INTEGER NOT NULL CHECK (height > 0),
+    estimated_neurons REAL NOT NULL CHECK (estimated_neurons >= 0),
+    actual_neurons REAL CHECK (actual_neurons IS NULL OR actual_neurons >= 0),
+    status TEXT NOT NULL DEFAULT 'succeeded'
+        CHECK (status IN ('planned', 'running', 'succeeded', 'failed')),
+    generated_at TEXT,
+    error_code TEXT,
+    error_message TEXT,
+    idempotency_key TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE generation_candidates (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES generation_runs(id),
+    product_id INTEGER REFERENCES products(id),
+    file_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+    image_format TEXT,
+    width INTEGER CHECK (width IS NULL OR width > 0),
+    height INTEGER CHECK (height IS NULL OR height > 0),
+    size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'selected', 'rejected', 'deleted')),
+    checks_json TEXT NOT NULL DEFAULT '{}',
+    selection_note TEXT,
+    edits_note TEXT,
+    selected_by TEXT,
+    selected_at TEXT,
+    composition_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (run_id, sha256)
+);
+ALTER TABLE product_files ADD COLUMN sha256 TEXT
+    CHECK (sha256 IS NULL OR length(sha256) = 64);
+ALTER TABLE licenses_assets ADD COLUMN asset_kind TEXT;
+ALTER TABLE licenses_assets ADD COLUMN covered_sha256 TEXT;
+ALTER TABLE licenses_assets ADD COLUMN license_url TEXT;
+ALTER TABLE licenses_assets ADD COLUMN verified_on TEXT;
+ALTER TABLE licenses_assets ADD COLUMN evidence_key TEXT;
+ALTER TABLE licenses_assets ADD COLUMN generation_run_id INTEGER
+    REFERENCES generation_runs(id);
+ALTER TABLE licenses_assets ADD COLUMN generation_candidate_id INTEGER
+    REFERENCES generation_candidates(id);
+CREATE INDEX idx_generation_runs_product ON generation_runs(product_id);
+CREATE INDEX idx_generation_candidates_product
+    ON generation_candidates(product_id, status);
+CREATE INDEX idx_generation_candidates_run
+    ON generation_candidates(run_id);
+CREATE UNIQUE INDEX idx_generation_runs_idempotency
+    ON generation_runs(idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+CREATE UNIQUE INDEX idx_licenses_evidence_key
+    ON licenses_assets(evidence_key)
+    WHERE evidence_key IS NOT NULL;
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
@@ -1070,6 +1160,7 @@ MIGRATIONS: list[tuple[int, str]] = [
     (8, _SCHEMA_V8),
     (9, _SCHEMA_V9),
     (10, _SCHEMA_V10),
+    (11, _SCHEMA_V11),
 ]
 
 

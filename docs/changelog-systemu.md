@@ -347,6 +347,26 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   v bodech 125–128. Postup nastavení tokenu a limity:
   `docs/prime-generovani-cloudflare.md`.
 
+## v2.18 — evidence generování a licenční brána, bod 125 (22. 12. 2026)
+
+- Migrace v11: `generation_runs`, `generation_candidates`,
+  `products.evidence_profile`, `product_files.sha256` a rozšíření
+  `licenses_assets` o druh assetu, kryté SHA-256, URL/datum ověření,
+  idempotentní klíč a vazbu na běh/kandidáta.
+- `manager/generation_evidence.py`: zápis kandidáta ověřený proti
+  registru bodu 124 a souboru, kontroly motivu, výběr/zamítnutí
+  majitelem, font/upscaler/mockup evidence, atomický export
+  `03_Metadata/provenance.json` a automatické `generated_image`
+  licenční záznamy kryjící hashe finálních souborů.
+- Brána publikovatelného draftu i publikace pro přímé generování
+  vyžaduje úplný původ, výběr majitele, pass kontroly, provenance,
+  kryté hashe a AI disclosure; vynucuje se v MCP předkontrole,
+  Etsy API create/upload cestě i publikační bráně. Legacy explicitní
+  draft se nemění.
+- Šest nových MCP nástrojů evidence generování (celkem 179,
+  R80/W74/X18/D7; write klíč vidí 172), katalog přegenerován.
+  Detail: `docs/evidence-generovani.md`.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

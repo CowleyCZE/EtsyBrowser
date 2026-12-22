@@ -1,4 +1,4 @@
-"""MCP nástroje manager zápisů (bod 115): příležitosti, plánování, ceny,
+"""MCP nástroje manager zápisů (body 115 a 125): příležitosti, plánování, ceny,
 analytika, checklisty, licenční evidence, lokalizace, verze a vazby
 listingů, ověření záloh a obnova databáze.
 
@@ -50,6 +50,7 @@ _REF_TABLES = frozenset({
     "keywords", "niches", "research_runs", "product_ideas", "products",
     "listings", "experiments", "campaigns", "content_items",
     "production_checklists", "listing_localizations",
+    "generation_candidates",
 })
 
 _CSV_MAX_CHARS = 2_000_000
@@ -1452,9 +1453,13 @@ def manager_license_evidence_add(product_id: int, source: str,
                                  covered_assets: List[str],
                                  author: Optional[str] = None,
                                  restrictions: Optional[str] = None,
+                                 covered_sha256: Optional[List[str]] = None,
+                                 asset_kind: Optional[str] = None,
+                                 license_url: Optional[str] = None,
+                                 verified_on: Optional[str] = None,
                                  dry_run: bool = False,
                                  idempotency_key: str = "") -> dict:
-    """Zapíše doklad o licenci vázaný na konkrétní assety (bod 96).
+    """Zapíše doklad o licenci vázaný na assety a hashe (body 96, 125).
 
     proof_path musí být existující soubor v povolených kořenech
     (sklad/datová složka/složka DB), allowed_use jen povolená hodnota
@@ -1472,15 +1477,21 @@ def manager_license_evidence_add(product_id: int, source: str,
                      _ref_blockers([("products", product_id, "Produkt")]),
                      product_id=int(product_id), source=source,
                      license=license_name, proof_path=str(proof),
-                     allowed_use=allowed_use, covered_assets=assets)
+                     allowed_use=allowed_use, covered_assets=assets,
+                     covered_sha256=covered_sha256 or [],
+                     asset_kind=asset_kind)
     with _write_conn() as conn:
         evidence_id = product_types.add_license_evidence(
             conn, int(product_id), source=source,
             license_name=license_name, proof_path=str(proof),
             allowed_use=allowed_use, author=author,
-            restrictions=restrictions, covered_assets=assets)
+            restrictions=restrictions, covered_assets=assets,
+            covered_sha256=covered_sha256, asset_kind=asset_kind,
+            license_url=license_url, verified_on=verified_on)
     return {"evidence_id": evidence_id, "product_id": int(product_id),
-            "proof_path": str(proof), "covered_assets": assets}
+            "proof_path": str(proof), "covered_assets": assets,
+            "covered_sha256": covered_sha256 or [],
+            "asset_kind": asset_kind}
 
 
 @mcp_tool("manager_license_evidence_add_pollinations")
@@ -1528,8 +1539,9 @@ def manager_license_evidence_verify(product_id: int) -> dict:
 
     Rozšiřuje manager_license_status o detail záznamů: u každého
     dokladu existence proof souboru na disku, zda je v povolených
-    kořenech, povolené allowed_use a vazba na assety. complete=True
-    jen když platné doklady kryjí všechny finální soubory (bod 96).
+    kořenech, povolené allowed_use, vazba na assety a kryté SHA-256.
+    complete=True jen když platné doklady kryjí finální soubory a u
+    přímého generování i jejich hashe (body 96 a 125).
     """
     from manager import publication
 
@@ -1545,9 +1557,16 @@ def manager_license_evidence_verify(product_id: int) -> dict:
             "PRAGMA table_info(licenses_assets)")}
         covered_expr = "covered_assets" if "covered_assets" in columns \
             else "NULL"
+        sha_expr = ("covered_sha256" if "covered_sha256" in columns
+                    else "NULL")
+        kind_expr = "asset_kind" if "asset_kind" in columns else "NULL"
+        url_expr = "license_url" if "license_url" in columns else "NULL"
+        verified_expr = ("verified_on" if "verified_on" in columns
+                         else "NULL")
         rows = conn.execute(
             "SELECT id, source, author, license, proof_path, "
-            f"allowed_use, restrictions, {covered_expr} "
+            f"allowed_use, restrictions, {covered_expr}, {sha_expr}, "
+            f"{kind_expr}, {url_expr}, {verified_expr} "
             "FROM licenses_assets WHERE product_id = ? ORDER BY id",
             (int(product_id),)).fetchall()
     records = []
@@ -1577,9 +1596,179 @@ def manager_license_evidence_verify(product_id: int) -> dict:
             "allowed_use_ok": publication.allowed_use_ok(row[5]),
             "restrictions": row[6],
             "covered_assets": publication.parse_covered_assets(row[7]),
+            "covered_sha256": publication.parse_covered_sha256(row[8]),
+            "asset_kind": row[9],
+            "license_url": row[10],
+            "verified_on": row[11],
         })
     return {"product_id": int(product_id), **status,
             "evidence_records": records}
+
+
+# ---------------------------------------------------------------------------
+# Evidence přímého generování (bod 125)
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_generation_evidence_record")
+def manager_generation_evidence_record(
+        metadata: Dict[str, Any], candidate_path: str,
+        product_id: Optional[int] = None,
+        original_prompt: Optional[str] = None,
+        negative_prompt: Optional[str] = None,
+        checks: Optional[Dict[str, Any]] = None,
+        actual_neurons: Optional[float] = None,
+        dry_run: bool = False,
+        idempotency_key: str = "") -> dict:
+    """Zapíše běh a kandidáta Cloudflare generování (W, bod 125).
+
+    metadata musí být výstup Cloudflare klienta bodu 124; model,
+    licence a podmínky se ověří proti registru a SHA-256/formát/
+    rozměry proti souboru kandidáta v povolených kořenech. Samotné
+    generování nástroj nespouští a kvótu nespotřebovává.
+    """
+    from manager import generation_evidence
+
+    if not isinstance(metadata, dict) or not metadata:
+        raise ValueError("metadata musí být doklad z Cloudflare klienta.")
+    candidate = _allowed_file(candidate_path, "Soubor kandidáta")
+    _validate_nonnegative(actual_neurons, "actual_neurons")
+    if dry_run:
+        return _plan(
+            "generation_evidence_record",
+            _ref_blockers([("products", product_id, "Produkt")]),
+            product_id=product_id, candidate_path=str(candidate),
+            model=metadata.get("model"),
+            image_sha256=metadata.get("image_sha256"))
+    with _write_conn() as conn:
+        return generation_evidence.record_generation_candidate(
+            conn, metadata=metadata, candidate_path=str(candidate),
+            product_id=product_id, original_prompt=original_prompt,
+            negative_prompt=negative_prompt, checks=checks,
+            actual_neurons=actual_neurons,
+            idempotency_key=idempotency_key or None)
+
+
+@mcp_tool("manager_generation_candidate_select")
+def manager_generation_candidate_select(
+        candidate_id: int, note: str, owner_confirmed: bool = False,
+        edits_note: Optional[str] = None,
+        dry_run: bool = False, idempotency_key: str = "") -> dict:
+    """Zaznamená výběr kandidáta majitelem (W, bod 125).
+
+    owner_confirmed=True smí volající nastavit jen po výslovném
+    výběru majitele v GUI/chatu; nástroj výběr nenahrazuje. Kontroly
+    značek/postav/textu/podobnosti musí být všechny pass.
+    """
+    from manager import generation_evidence
+
+    _require_text(note, "Poznámka výběru majitele")
+    if not owner_confirmed:
+        raise PermissionError(
+            "Výběr kandidáta vyžaduje výslovné potvrzení majitele.")
+    if dry_run:
+        return _plan(
+            "generation_candidate_select",
+            _ref_blockers([("generation_candidates", candidate_id,
+                            "Kandidát")]),
+            candidate_id=int(candidate_id), note=note)
+    with _write_conn() as conn:
+        return generation_evidence.select_candidate(
+            conn, int(candidate_id), note=note, edits_note=edits_note,
+            actor="owner")
+
+
+@mcp_tool("manager_generation_candidate_reject")
+def manager_generation_candidate_reject(
+        candidate_id: int, reason: str, owner_confirmed: bool = False,
+        dry_run: bool = False, idempotency_key: str = "") -> dict:
+    """Zaznamená zamítnutí kandidáta majitelem s důvodem (W, bod 125)."""
+    from manager import generation_evidence
+
+    _require_text(reason, "Důvod zamítnutí")
+    if not owner_confirmed:
+        raise PermissionError(
+            "Zamítnutí kandidáta vyžaduje výslovné potvrzení majitele.")
+    if dry_run:
+        return _plan(
+            "generation_candidate_reject",
+            _ref_blockers([("generation_candidates", candidate_id,
+                            "Kandidát")]),
+            candidate_id=int(candidate_id), reason=reason)
+    with _write_conn() as conn:
+        return generation_evidence.reject_candidate(
+            conn, int(candidate_id), reason=reason, actor="owner")
+
+
+@mcp_tool("manager_generation_asset_evidence_add")
+def manager_generation_asset_evidence_add(
+        product_id: int, asset_kind: str, source: str,
+        license_name: str, proof_path: str, allowed_use: str,
+        covered_assets: List[str],
+        covered_sha256: Optional[List[str]] = None,
+        author: Optional[str] = None,
+        restrictions: Optional[str] = None,
+        license_url: Optional[str] = None,
+        verified_on: Optional[str] = None,
+        dry_run: bool = False, idempotency_key: str = "") -> dict:
+    """Doloží font/upscaler/mockup asset včetně hashů (W, bod 125)."""
+    from manager import generation_evidence
+
+    proof, assets = _validate_license_input(
+        product_id, source, license_name, proof_path, allowed_use,
+        covered_assets)
+    if dry_run:
+        return _plan(
+            "generation_asset_evidence_add",
+            _ref_blockers([("products", product_id, "Produkt")]),
+            product_id=int(product_id), asset_kind=asset_kind,
+            source=source, license=license_name, proof_path=str(proof),
+            covered_assets=assets,
+            covered_sha256=covered_sha256 or [])
+    with _write_conn() as conn:
+        return generation_evidence.add_asset_evidence(
+            conn, int(product_id), asset_kind=asset_kind, source=source,
+            license_name=license_name, proof_path=str(proof),
+            allowed_use=allowed_use, covered_assets=assets,
+            covered_sha256=covered_sha256, author=author,
+            restrictions=restrictions, license_url=license_url,
+            verified_on=verified_on)
+
+
+@mcp_tool("manager_generation_provenance_export")
+def manager_generation_provenance_export(
+        product_id: int, dry_run: bool = False,
+        idempotency_key: str = "") -> dict:
+    """Exportuje provenance.json a synchronizuje licence (W, bod 125)."""
+    from manager import generation_evidence
+
+    if dry_run:
+        return _plan(
+            "generation_provenance_export",
+            _ref_blockers([("products", product_id, "Produkt")]),
+            product_id=int(product_id))
+    with _write_conn() as conn:
+        result = generation_evidence.export_provenance(
+            conn, int(product_id))
+        result["evidence"] = generation_evidence.generation_evidence_status(
+            conn, int(product_id))
+        return result
+
+
+@mcp_tool("manager_generation_evidence_verify")
+def manager_generation_evidence_verify(product_id: int) -> dict:
+    """Ověří úplnost původu přímého generování produktu (R, bod 125)."""
+    from manager import generation_evidence
+
+    with _read_conn() as conn:
+        try:
+            return generation_evidence.generation_evidence_status(
+                conn, int(product_id))
+        except ValueError as exc:
+            if "schéma bodu 125" not in str(exc):
+                raise
+            return {"required": False, "complete": False,
+                    "product_id": int(product_id),
+                    "blockers": [str(exc)]}
 
 
 # ---------------------------------------------------------------------------
@@ -2198,6 +2387,18 @@ TOOLS_115: Dict[str, Callable] = {
     "manager_license_evidence_add_pollinations":
         manager_license_evidence_add_pollinations,
     "manager_license_evidence_verify": manager_license_evidence_verify,
+    "manager_generation_evidence_record":
+        manager_generation_evidence_record,
+    "manager_generation_candidate_select":
+        manager_generation_candidate_select,
+    "manager_generation_candidate_reject":
+        manager_generation_candidate_reject,
+    "manager_generation_asset_evidence_add":
+        manager_generation_asset_evidence_add,
+    "manager_generation_provenance_export":
+        manager_generation_provenance_export,
+    "manager_generation_evidence_verify":
+        manager_generation_evidence_verify,
     "manager_localization_create": manager_localization_create,
     "manager_localization_human_review": manager_localization_human_review,
     "manager_listing_versions_list": manager_listing_versions_list,
@@ -2226,6 +2427,7 @@ RISK_115: Dict[str, str] = {
     "manager_price_simulate": "R",
     "manager_checklist_get": "R",
     "manager_license_evidence_verify": "R",
+    "manager_generation_evidence_verify": "R",
     "manager_listing_versions_list": "R",
     "manager_listing_links_list": "R",
     "manager_backup_verify": "R",
@@ -2260,6 +2462,11 @@ RISK_115: Dict[str, str] = {
     "manager_checklist_mark_ready": "W",
     "manager_license_evidence_add": "W",
     "manager_license_evidence_add_pollinations": "W",
+    "manager_generation_evidence_record": "W",
+    "manager_generation_candidate_select": "W",
+    "manager_generation_candidate_reject": "W",
+    "manager_generation_asset_evidence_add": "W",
+    "manager_generation_provenance_export": "W",
     "manager_localization_create": "W",
     "manager_localization_human_review": "W",
     "manager_listing_version_update": "W",

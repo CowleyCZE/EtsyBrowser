@@ -157,14 +157,23 @@ def add_license_evidence(conn: sqlite3.Connection, product_id: int, *,
                          source: str, license_name: str, proof_path: str,
                          allowed_use: str, author: str | None = None,
                          restrictions: str | None = None,
-                         covered_assets=None) -> int:
-    """Zapíše doklad o licenci vázaný na konkrétní assety (bod 96).
+                         covered_assets=None, covered_sha256=None,
+                         asset_kind: str | None = None,
+                         license_url: str | None = None,
+                         verified_on: str | None = None,
+                         evidence_key: str | None = None,
+                         generation_run_id: int | None = None,
+                         generation_candidate_id: int | None = None) -> int:
+    """Zapíše/aktualizuje doklad o licenci vázaný na assety (body 96, 125).
 
     Bez zdroje, licence, dokladu, povoleného komerčního použití
     (publication.ALLOWED_USE_VALUES) a vazby na assety záznam
     nevznikne (licence se nevymýšlí). Existenci proof souboru na disku
     ověřuje až publikační brána, takže evidenci lze zapsat před
     synchronizací dokladu, publikace ale bez souboru neprojde.
+
+    ``evidence_key`` dělá automatické záznamy idempotentní: opakovaný
+    zápis téhož klíče aktualizuje kryté assety/hashe místo duplicity.
     """
     _product(conn, product_id)
     missing = [name for name, value in (
@@ -174,6 +183,10 @@ def add_license_evidence(conn: sqlite3.Connection, product_id: int, *,
     assets = publication.parse_covered_assets(covered_assets)
     if not assets:
         missing.append("vazba na assety (covered_assets)")
+    hashes = publication.parse_covered_sha256(covered_sha256)
+    raw_hashes = publication.parse_covered_assets(covered_sha256)
+    if raw_hashes and len(hashes) != len(raw_hashes):
+        raise ValueError("covered_sha256 musí obsahovat jen platné SHA-256.")
     if missing:
         raise ValueError(f"Licenční evidence chybí: {', '.join(missing)}.")
     if not publication.allowed_use_ok(allowed_use):
@@ -183,22 +196,53 @@ def add_license_evidence(conn: sqlite3.Connection, product_id: int, *,
             f"ne {allowed_use!r}.")
     columns = {row[1] for row in conn.execute(
         "PRAGMA table_info(licenses_assets)")}
-    if "covered_assets" in columns:
-        cursor = conn.execute(
-            "INSERT INTO licenses_assets (product_id, source, author, license, "
-            "proof_path, allowed_use, restrictions, covered_assets) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (product_id, source, author, license_name, proof_path,
-             allowed_use, restrictions, json.dumps(assets, ensure_ascii=False)))
-    else:  # starší schéma bez migrace v9: vazbu nelze uložit, brána blokuje
-        cursor = conn.execute(
-            "INSERT INTO licenses_assets (product_id, source, author, license, "
-            "proof_path, allowed_use, restrictions) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (product_id, source, author, license_name, proof_path,
-             allowed_use, restrictions))
+    values = {
+        "product_id": product_id,
+        "source": source,
+        "author": author,
+        "license": license_name,
+        "proof_path": proof_path,
+        "allowed_use": allowed_use,
+        "restrictions": restrictions,
+        "covered_assets": json.dumps(assets, ensure_ascii=False),
+        "asset_kind": _clean(asset_kind) or None,
+        "covered_sha256": json.dumps(hashes, ensure_ascii=False),
+        "license_url": _clean(license_url) or None,
+        "verified_on": _clean(verified_on) or None,
+        "evidence_key": _clean(evidence_key) or None,
+        "generation_run_id": generation_run_id,
+        "generation_candidate_id": generation_candidate_id,
+    }
+    values = {key: value for key, value in values.items() if key in columns}
+    existing_id = None
+    if values.get("evidence_key") and "evidence_key" in columns:
+        row = conn.execute(
+            "SELECT id, product_id FROM licenses_assets "
+            "WHERE evidence_key = ?", (values["evidence_key"],)).fetchone()
+        if row:
+            if int(row[1]) != int(product_id):
+                raise ValueError(
+                    "evidence_key už patří jinému produktu; záznam se "
+                    "nepřepíše.")
+            existing_id = int(row[0])
+    if existing_id is not None:
+        assignments = ", ".join(
+            f"{key} = ?" for key in values if key != "product_id")
+        params = [value for key, value in values.items()
+                  if key != "product_id"]
+        conn.execute(
+            f"UPDATE licenses_assets SET {assignments}, "
+            "updated_at = datetime('now') WHERE id = ?",
+            (*params, existing_id))
+        conn.commit()
+        return existing_id
+    keys = list(values)
+    cursor = conn.execute(
+        f"INSERT INTO licenses_assets ({', '.join(keys)}) "
+        f"VALUES ({', '.join('?' for _ in keys)})",
+        [values[key] for key in keys])
     conn.commit()
     return cursor.lastrowid
-
 
 def add_pollinations_evidence(conn: sqlite3.Connection, product_id: int, *,
                               metadata: dict, proof_path: str) -> int:

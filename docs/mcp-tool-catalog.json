@@ -1382,6 +1382,115 @@
       "description": "Zapíše sazbu poplatku se zdrojem a datem účinnosti (bod 37)."
     },
     {
+      "name": "manager_generation_asset_evidence_add",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Doloží font/upscaler/mockup asset včetně hashů (W, bod 125)."
+    },
+    {
+      "name": "manager_generation_candidate_reject",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zaznamená zamítnutí kandidáta majitelem s důvodem (W, bod 125)."
+    },
+    {
+      "name": "manager_generation_candidate_select",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zaznamená výběr kandidáta majitelem (W, bod 125)."
+    },
+    {
+      "name": "manager_generation_evidence_record",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zapíše běh a kandidáta Cloudflare generování (W, bod 125)."
+    },
+    {
+      "name": "manager_generation_evidence_verify",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Ověří úplnost původu přímého generování produktu (R, bod 125)."
+    },
+    {
+      "name": "manager_generation_provenance_export",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Exportuje provenance.json a synchronizuje licence (W, bod 125)."
+    },
+    {
       "name": "manager_idea_create",
       "risk": "W",
       "scopes": [
@@ -1559,7 +1668,7 @@
       "confirm_required": false,
       "dry_run": true,
       "idempotency_key": true,
-      "description": "Zapíše doklad o licenci vázaný na konkrétní assety (bod 96)."
+      "description": "Zapíše doklad o licenci vázaný na assety a hashe (body 96, 125)."
     },
     {
       "name": "manager_license_evidence_add_pollinations",

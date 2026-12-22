@@ -85,7 +85,7 @@ nemění: úloha skončí původní chybou Groqu. Když selžou oba poskytovatel
 podmínky použitého modelu znovu ověřte; publikace dál vyžaduje schválení
 a licenční evidenci jako dosud.
 
-## Přímé generování přes Cloudflare (bod 124)
+## Přímé generování přes Cloudflare (body 124–125)
 
 V kódu je registr povolených modelů a klient Cloudflare Workers AI pro
 přesný model `@cf/black-forest-labs/flux-2-klein-4b` (FLUX.2 [klein] 4B,
@@ -101,6 +101,14 @@ Create a Workers AI API Token a patří jen do lokálního `.env`
 (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`), nikdy do chatu ani
 GitHubu. Účet nech na Workers Free. Detail:
 [docs/prime-generovani-cloudflare.md](./docs/prime-generovani-cloudflare.md).
+
+Bod 125 přidává evidenci běhů/kandidátů v DB (migrace v11),
+`03_Metadata/provenance.json` a automatické licenční záznamy kryjící
+SHA-256 finálních souborů. Publikovatelný draft přímého generování
+bez výběru majitele, pass kontrol značek/postav/textu/podobnosti,
+úplné licence, provenance a AI disclosure v popisu neprojde ani přes
+MCP, ani přes GUI/API cestu. Font, upscaler a mockup se dokládají
+samostatně. Detail: [docs/evidence-generovani.md](./docs/evidence-generovani.md).
 
 ## Schvalovací brány a sazby
 
