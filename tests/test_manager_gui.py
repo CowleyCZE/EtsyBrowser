@@ -221,7 +221,7 @@ def test_gui_aktivace_vyzaduje_publikacni_branou(client, tmp_path, monkeypatch):
     approval_id = audit.request_approval(
         conn, approval_type="publication", entity_type="listings",
         entity_id=listing_id)
-    audit.decide_approval(conn, approval_id, decision="approved")
+    audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority())
     conn.close()
 
     response = client.post(url, data={"confirm": "on"},
@@ -262,7 +262,7 @@ def test_gui_mazani_evidovaneho_produktu_vyzaduje_schvaleni(
     approval_id = audit.request_approval(
         conn, approval_type="deletion", entity_type="products",
         entity_id=product_id)
-    audit.decide_approval(conn, approval_id, decision="approved")
+    audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority())
     conn.close()
 
     response = client.post(url, data={"confirm": "on"},

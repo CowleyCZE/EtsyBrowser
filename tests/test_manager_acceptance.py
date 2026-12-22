@@ -55,7 +55,7 @@ def test_akceptacni_tok_vyzkum_skore_schvaleni_vyroba_draft_mereni(conn):
     approval_id = audit.request_approval(
         conn, approval_type="production", entity_type="product_ideas",
         entity_id=idea_id)
-    audit.decide_approval(conn, approval_id, decision="approved")
+    audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority())
     result = opp.transition_idea_to_production(conn, idea_id)
     again = opp.transition_idea_to_production(conn, idea_id)
     assert result["created"] is True and again["created"] is False
@@ -82,7 +82,7 @@ def test_akceptacni_tok_vyzkum_skore_schvaleni_vyroba_draft_mereni(conn):
     pub_id = audit.request_approval(
         conn, approval_type="publication", entity_type="listings",
         entity_id=listing_id)
-    audit.decide_approval(conn, pub_id, decision="approved")
+    audit.decide_approval(conn, pub_id, decision="approved", authority=audit.owner_authority())
     published = publication.mark_listing_published(conn, listing_id)
     assert published["state"] == "published"
 

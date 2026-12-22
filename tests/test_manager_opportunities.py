@@ -49,7 +49,7 @@ def test_klicove_slovo_bez_dat_je_neznamy_a_crud(conn):
     approval_id = audit.request_approval(
         conn, approval_type="deletion", entity_type="keywords",
         entity_id=keyword_id)
-    audit.decide_approval(conn, approval_id, decision="approved")
+    audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority())
     opp.delete_keyword(conn, keyword_id, approval_id=approval_id)
     assert opp.list_keywords(conn) == []
 
@@ -150,7 +150,7 @@ def test_fronta_serazena_podle_skore_a_brana_vyroby(conn):
 
     approval_id = audit.request_approval(
         conn, approval_type="production", entity_type="product_ideas", entity_id=high)
-    audit.decide_approval(conn, approval_id, decision="approved")
+    audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority())
     result = opp.transition_idea_to_production(conn, high)
     assert result["created"] is True
     status = conn.execute(
@@ -220,7 +220,7 @@ def test_delete_keyword_vyzaduje_schvaleni_a_audit(conn):
     approval_id = audit.request_approval(
         conn, approval_type="deletion", entity_type="keywords",
         entity_id=keyword_id)
-    audit.decide_approval(conn, approval_id, decision="approved")
+    audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority())
     opp.delete_keyword(conn, keyword_id)
     assert opp.list_keywords(conn) == []
     log = conn.execute(

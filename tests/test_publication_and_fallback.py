@@ -35,7 +35,7 @@ def _approve(conn, listing_id):
     approval_id = audit.request_approval(
         conn, approval_type="publication", entity_type="listings",
         entity_id=listing_id)
-    audit.decide_approval(conn, approval_id, decision="approved")
+    audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority())
 
 
 def test_product_without_license_does_not_pass_publication_gate(conn):

@@ -367,9 +367,13 @@ a mazání produktu evidovaného v databázi vyžaduje schválení typu
 deletion. Brány ověřují i přímé API cesty v `automation/etsy_api.py`
 (aktivace, mazání draftu, změna ceny, draft evidovaného produktu;
 neevidovaná položka projde s varováním, nečitelná databáze blokuje).
-Schválení platí 30 dní a je jednorázové. Selenium uploader
-s `publish_listings: true` bránu technicky neověřuje – takové použití
-je zakázané pravidly projektu a vyžaduje výslovné potvrzení majitele.
+Schválení platí 30 dní a je jednorázové. Selenium fallback publikaci
+neumí: `publish_listings: true` se odmítne před spuštěním prohlížeče
+a ukládá se vždy jen koncept (bod 94); CSV má výchozí `state=draft`.
+Brány Etsy API jsou fail-closed (bod 95): vytvoření draftu vyžaduje
+SKU a whitelist polí (bez `state`), chybějící databáze při existujícím
+skladu/registru akce blokuje a brána platí i pro upload obrázků/souborů.
+O schváleních rozhoduje jen majitel v GUI.
 POST akce GUI chrání CSRF token vedle kontroly Host/Origin.
 Co čeká na majitele, eviduje `vyvoj.md` jako manuální body (mimo jiné
 zneplatnění uniklého klíče, rotace údajů a živá ověření na Etsy).
@@ -379,7 +383,7 @@ zneplatnění uniklého klíče, rotace údajů a živá ověření na Etsy).
 ## 📝 Poznámky
 
 - **Kvalita tisku**: Generátor automaticky vytváří soubory s vysokým rozlišením (300 DPI) vhodné pro velkoformátový tisk
-- **Mockupy**: Šablony se nacházejí v `automation/1_Mockup_Sablony`. Jejich koordináty lze ladit přes Kalibrační Server
+- **Mockupy**: Šablony se nacházejí v `automation/1_Mockup_Sablony`. Jejich koordináty lze ladit v GUI editoru šablon (`/mockups/editor`); starý kalibrační server byl odstraněn (bod 93)
 - **Konfigurace**: Hlavní konfigurace je v `config.json` (Selenium) a `.env` (Auto Etsy)
 
 ---

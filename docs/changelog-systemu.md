@@ -121,6 +121,23 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   a AI-INSTRUKCE.md. Vzdálený tunel zatím nezprovozněn — čeká na majitele
   (Cloudflare Tunnel + token, viz dokumentace).
 
+## v2.7 — bezpečnost a brány z auditu funkcí (22. 12. 2026, lokálně, bez pushe)
+
+- Body 92–95 a 100–101 z auditu funkcí 22. 12. 2026: debug skripty
+  bez klíče v kódu (jen .env, verify=True, __main__ guard) a gitleaks
+  sken stromu i historie v CI (historické nálezy přesným fingerprint
+  allowlistem do rotace bodu 91); kalibrační server odstraněn (GUI
+  editor šablon); Selenium fallback ukládá jen koncepty
+  (`publish_listings=true` odmítnuto, CSV `state=draft`); brány Etsy
+  API fail-closed (SKU povinné, whitelist polí bez `state`, chybějící
+  DB při skladu/registru blokuje, brána i pro uploady, decide jen
+  autorita majitele z GUI a atomicky); MCP `manager_list_experiments`
+  opraven, Resources/fetch bez vnořených obálek a test volá každý
+  MCP nástroj; úlohy GUI+MCP sdílené přes SQLite (`data/jobs.db`,
+  zámek, cancel, heartbeat/timeout, strukturovaný výsledek, retence
+  logů, MCP jobs list/get/cancel/log). Testy 440 → 463 passed,
+  ruff čistý. Manuálně dál zbývá bod 91 (zneplatnění uniklého klíče).
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

@@ -45,7 +45,7 @@ def test_pdf_planner_flow_research_score_approval_production_qc(conn):
     approval_id = audit.request_approval(
         conn, approval_type="production", entity_type="product_ideas",
         entity_id=idea_id)
-    audit.decide_approval(conn, approval_id, decision="approved")
+    audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority())
     assert opportunities.transition_idea_to_production(conn, idea_id)["created"]
 
     product_id = _product(conn, name="Budget Planner")

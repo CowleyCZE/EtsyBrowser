@@ -95,9 +95,16 @@ aktivace evidovaného listingu projde publikační bránou, mazání draftu
 vyžaduje schválení mazání, změna ceny schválení přesné ceny a tvorba
 draftu evidovaného produktu schválení výroby/publikace; neevidovaná
 položka projde s varováním do logu, nečitelná databáze akci zablokuje.
-Schválení platí 30 dní a je jednorázové. Selenium uploader
-s `publish_listings: true` bránu technicky neověřuje; pravidla
-projektu ho bez výslovného potvrzení majitele zakazují. POST akce GUI
+Schválení platí 30 dní a je jednorázové. Selenium fallback publikaci
+neumí: `publish_listings: true` se odmítne před spuštěním prohlížeče
+a ukládá se vždy jen koncept (bod 94); generované CSV má výchozí
+`state=draft`. Brány Etsy API jsou fail-closed (bod 95): vytvoření
+draftu vyžaduje SKU a whitelist polí (bez `state`), chybějící databáze
+při existujícím skladu/registru akce blokuje, brána platí i pro upload
+obrázků/souborů a o schváleních rozhoduje jen majitel v GUI.
+Úlohy GUI a MCP sdílejí jednu frontu v SQLite (`data/jobs.db`, bod 101):
+úloha z MCP je vidět a rušitelná v GUI a naopak, běh se serializuje
+napříč procesy a historie se drží i v `data/jobs_history.json`. POST akce GUI
 chrání CSRF token (double-submit cookie) vedle kontroly Host/Origin;
 GET stránky migraci databáze nespouští, migrace běží při zápisových
 akcích.

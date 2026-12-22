@@ -1,0 +1,29 @@
+# Sken tajemství (bod 92): výchozí pravidla gitleaks + vlastní pravidlo
+# pro tvrdě zapsané API klíče, které výchozí sada v tomto repu minula
+# (x-api-key v automation/debug_gemini_curl.py, viz bod 91).
+# Historické nálezy uniklých klíčů jsou přesně vyjmenované
+# v .gitleaksignore (fingerprint = commit:soubor:pravidlo:řádek);
+# nový klíč kdekoli jinde CI zastaví. Po rotaci klíčů (bod 91/15)
+# fingerprinty z .gitleaksignore odstranit jen spolu s přepsáním
+# historie, jinak by sken historie byl trvale červený bez užitku.
+
+title = "EtsyBrowser gitleaks"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "hardcoded-api-key-assignment"
+description = "Tvrdě zapsaný API klíč v kódu (x-api-key / api_key = \"...\")"
+regex = '''(?i)(?:x-api-key|api[_-]?key|client[_-]?secret|access[_-]?token)["']?\s*[:=]\s*["'][A-Za-z0-9_\-\.]{16,}["']'''
+keywords = ["x-api-key", "api_key", "api-key", "client_secret", "access_token"]
+
+[[rules.allowlists]]
+description = "Placeholdery v příkladech a testech nejsou tajemství"
+regexes = [
+    '''(?i)your[_-]''',
+    '''(?i)example''',
+    '''(?i)placeholder''',
+    '''(?i)test[-_]''',
+    '''(?i)fake[_-]?(key|token|secret)''',
+]

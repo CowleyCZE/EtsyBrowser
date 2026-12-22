@@ -1,0 +1,9 @@
+# Historické nálezy uniklých klíčů (bod 91/92): přesné fingerprinty,
+# aby CI nebylo trvale červené, ale nový klíč kdekoli jinde zastavilo.
+# Klíč geminigen.ai z automation/debug_gemini_curl.py (commit 00440b3)
+# musí majitel zneplatnit (bod 91); po rotaci a případném přepsání
+# historie tyto řádky odstranit.
+00440b383b860b1becd07c2df994b9c563ac8386:automation/debug_gemini_curl.py:hardcoded-api-key-assignment:9
+00440b383b860b1becd07c2df994b9c563ac8386:automation/debug_gemini_curl.py:hardcoded-api-key-assignment:15
+# Falešná testovací hodnota tokenu (není tajemství), přejmenována na test-*.
+dc48149a9798511563f05fbfe9a54dc62c69dfcc:tests/test_token_refresh.py:hardcoded-api-key-assignment:65

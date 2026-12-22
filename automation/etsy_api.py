@@ -83,51 +83,155 @@ def _read_env_file(path: Path) -> Dict[str, str]:
 # položka projde s varováním do logu (evidence k ní neexistuje);
 # existující, ale nečitelná databáze akci zablokuje (fail closed).
 def _manager_db_path() -> Path:
-    raw = os.getenv("MANAGER_DB_PATH")
+    raw = (os.getenv("MANAGER_DB_PATH") or "").strip()
     return Path(raw) if raw else PROJECT_ROOT / "data" / "manager.db"
 
 
-def _manager_lookup(etsy_listing_id=None, sku=None):
-    """(conn, listing_id, product_id, idea_id) nebo (None, ...) bez DB.
+def _evidence_paths():
+    """(sklad, registr) pro detekci evidence mimo DB (bod 95).
 
-    conn volající zavírá. Výjimku při nečitelné existující DB
-    propouští výš — volající akci zablokuje.
+    Přepisy MANAGER_WAREHOUSE_DIR / MANAGER_LISTING_REGISTRY_PATH
+    (hermetické testy), jinak config.json paths.warehouse relativně
+    k PROJECT_ROOT, výchozí automation/02_Warehouse a
+    data/listing_registry.json.
+    """
+    warehouse_raw = (os.getenv("MANAGER_WAREHOUSE_DIR") or "").strip()
+    if warehouse_raw:
+        warehouse = Path(warehouse_raw)
+    else:
+        warehouse = PROJECT_ROOT / "automation" / "02_Warehouse"
+        try:
+            cfg = json.loads(
+                (PROJECT_ROOT / "config.json").read_text(encoding="utf-8"))
+            raw = str((cfg.get("paths") or {}).get("warehouse") or "").strip()
+            if raw:
+                candidate = Path(raw)
+                warehouse = (candidate if candidate.is_absolute()
+                             else PROJECT_ROOT / candidate)
+        except (OSError, ValueError, AttributeError):
+            pass
+    registry_raw = (os.getenv("MANAGER_LISTING_REGISTRY_PATH") or "").strip()
+    registry = (Path(registry_raw) if registry_raw
+                else PROJECT_ROOT / "data" / "listing_registry.json")
+    return warehouse, registry
+
+
+def _local_evidence(sku=None, etsy_listing_id=None):
+    """Důvod, proč produkt/listing existuje mimo DB, nebo None.
+
+    Registr: klíč SKU nebo záznam s daným listing_id; poškozený
+    registr je evidence (blokovat, ne hádat). Sklad: produktová
+    složka Singles/Bundles se jménem SKU nebo SKU_*; bez SKU
+    libovolná složka s 03_Metadata/listing_data.json. Prázdné
+    Singles/Bundles evidencí nejsou (čerstvá instalace).
+    """
+    warehouse, registry_path = _evidence_paths()
+    if registry_path.is_file():
+        try:
+            registry = json.loads(registry_path.read_text(encoding="utf-8"))
+            listings = registry.get("listings") if isinstance(registry, dict) else None
+            if not isinstance(listings, dict):
+                return f"registr {registry_path.name} má neočekávaný formát"
+            if sku and str(sku) in listings:
+                return f"SKU {sku} je v registru {registry_path.name}"
+            if etsy_listing_id is not None:
+                for entry in listings.values():
+                    if isinstance(entry, dict) and str(
+                            entry.get("listing_id")) == str(etsy_listing_id):
+                        return (f"listing {etsy_listing_id} je v registru "
+                                f"{registry_path.name}")
+            if sku is None and etsy_listing_id is None and listings:
+                return f"registr {registry_path.name} není prázdný"
+        except (OSError, ValueError):
+            return f"registr {registry_path.name} nelze přečíst"
+    for kind in ("Singles", "Bundles"):
+        base = warehouse / kind
+        if not base.is_dir():
+            continue
+        try:
+            folders = [d for d in base.iterdir() if d.is_dir()]
+        except OSError:
+            return f"sklad {base} nelze přečíst"
+        for folder in folders:
+            if sku and (folder.name == str(sku)
+                        or folder.name.startswith(f"{sku}_")):
+                return f"SKU {sku} je ve skladu ({kind}/{folder.name})"
+            if sku is None and etsy_listing_id is None and (
+                    folder / "03_Metadata" / "listing_data.json").is_file():
+                return f"sklad obsahuje produkt {kind}/{folder.name}"
+    return None
+
+
+def _manager_lookup(etsy_listing_id=None, sku=None):
+    """(conn, listing_id, product_id, idea_id, product_sku).
+
+    Bez DB (nebo s prázdnou DB) a bez lokální evidence vrací
+    (None, ...) — neevidovaná položka projde s varováním volajícího.
+    Chybějící/prázdná DB při existujícím skladu/registru vyhodí
+    PermissionError (fail closed, bod 95): smazání DB nesmí tiše
+    vypnout brány. Nečitelná existující DB výjimku propouští výš.
+    conn volající zavírá.
     """
     db_path = _manager_db_path()
-    if not db_path.is_file():
-        return None, None, None, None
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        evidence = _local_evidence(sku=sku, etsy_listing_id=etsy_listing_id)
+        if evidence is None and sku is None and etsy_listing_id is None:
+            evidence = _local_evidence()
+        if evidence is not None:
+            raise PermissionError(
+                f"databáze řídicí vrstvy chybí ({db_path}), ale {evidence}; "
+                "akce je zablokována — nejdřív importuj produkty do "
+                "řídicí vrstvy nebo zkontroluj MANAGER_DB_PATH")
+        return None, None, None, None, None
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
     from manager import db as manager_db
     manager_db.migrate(db_path)
     conn = manager_db.connect(db_path)
     try:
-        listing_id = product_id = idea_id = None
+        listing_id = product_id = idea_id = product_sku = None
         if etsy_listing_id is not None:
             try:
                 row = conn.execute(
-                    "SELECT l.id, l.product_id, p.idea_id FROM listings l "
-                    "JOIN products p ON p.id = l.product_id "
+                    "SELECT l.id, l.product_id, p.idea_id, p.sku "
+                    "FROM listings l JOIN products p ON p.id = l.product_id "
                     "WHERE l.etsy_listing_id = ?",
                     (int(etsy_listing_id),)).fetchone()
             except (TypeError, ValueError):
                 row = None
             if row:
-                listing_id, product_id, idea_id = row[0], row[1], row[2]
+                listing_id, product_id, idea_id, product_sku = row
         if product_id is None and sku:
             row = conn.execute(
-                "SELECT id, idea_id FROM products WHERE sku = ?",
+                "SELECT id, idea_id, sku FROM products WHERE sku = ?",
                 (str(sku),)).fetchone()
             if row:
-                product_id, idea_id = row[0], row[1]
+                product_id, idea_id, product_sku = row
                 found = conn.execute(
                     "SELECT id FROM listings WHERE product_id = ? "
                     "ORDER BY id LIMIT 1", (product_id,)).fetchone()
                 listing_id = found[0] if found else None
-        return conn, listing_id, product_id, idea_id
+        return conn, listing_id, product_id, idea_id, product_sku
     except Exception:
         conn.close()
         raise
+
+
+def _draft_approval_ok(conn, listing_id, product_id, idea_id) -> bool:
+    """Schválení výroby/publikace pro draft a jeho uploady.
+
+    Při create/upload se nespotřebovává (spotřebuje ho až publikace),
+    proto legitimní tok create → upload souborů/obrázků projde
+    opakovaně po celou platnost schválení.
+    """
+    from manager import audit
+    return bool(
+        (idea_id is not None and audit.has_approval(
+            conn, approval_type="production",
+            entity_type="product_ideas", entity_id=idea_id))
+        or (listing_id is not None and audit.has_approval(
+            conn, approval_type="publication",
+            entity_type="listings", entity_id=listing_id)))
 
 
 def _gate_blocked(action: str, reason: str) -> None:
@@ -346,21 +450,50 @@ class EtsyClient:
             emit("etsy_api", logging.ERROR, f"❌ Chyba při komunikaci s Etsy: {e}")
             return None
 
+    # Pole, která smí vytvoření draftu poslat na Etsy (bod 95).
+    # state sem nepatří: draft vzniká vždy jako draft a aktivace
+    # jde výhradně přes update_listing_state a publikační bránu.
+    CREATABLE_LISTING_FIELDS = (
+        "quantity", "title", "description", "price", "who_made",
+        "when_made", "taxonomy_id", "type", "is_supply", "tags",
+        "materials", "shop_section_id", "should_auto_renew",
+    )
+
     def create_listing(self, data: Dict[str, Any],
                        sku: Optional[str] = None) -> Optional[str]:
-        """Vytvoří nový listing jako draft.
+        """Vytvoří nový listing jako draft (fail closed, bod 95).
 
-        Args:
-            data: Slovník s daty (quantity, title, description, price, who_made, when_made, taxonomy_id, tags)
-            sku: SKU produktu pro bránu řídicí vrstvy; evidovaný
-                produkt smí do draftu jen se schválením výroby
-                (příležitost) nebo publikace (listing).
-        Returns:
-            Listing ID při úspěchu, jinak None.
+        SKU je povinné (parametr, nebo data["sku"] jen pro bránu —
+        na Etsy se neposílá): bez něj nelze poznat evidovaný produkt
+        a brána by šla obejít vynecháním identifikace. Nepovolená
+        pole vč. state se odmítnou celá. Evidovaný produkt vyžaduje
+        schválení výroby/publikace; produkt jen ve skladu/registru
+        (ne v DB) se blokuje do importu; zcela neevidovaný projde
+        s varováním.
         """
-        sku = sku or data.get("sku")
+        data_sku = str(data.get("sku") or "").strip()
+        sku = str(sku or "").strip()
+        if sku and data_sku and sku != data_sku:
+            _gate_blocked("Vytvoření draftu",
+                          f"SKU parametr {sku} nesouhlasí s data sku {data_sku}")
+            return None
+        sku = sku or data_sku
+        if not sku:
+            _gate_blocked("Vytvoření draftu",
+                          "chybí SKU produktu; bez něj nelze ověřit "
+                          "evidenci a schválení majitele")
+            return None
+        payload = {k: v for k, v in data.items() if k != "sku"}
+        unknown = sorted(set(payload) - set(self.CREATABLE_LISTING_FIELDS))
+        if unknown:
+            _gate_blocked("Vytvoření draftu",
+                          f"nepovolená pole: {', '.join(unknown)} "
+                          "(stav listingu se mění jen přes "
+                          "update_listing_state a publikační bránu)")
+            return None
+        data = payload
         try:
-            conn, listing_id, product_id, idea_id = _manager_lookup(sku=sku)
+            conn, listing_id, product_id, idea_id, _psku = _manager_lookup(sku=sku)
         except Exception as exc:  # noqa: BLE001 - fail closed
             _gate_blocked("Vytvoření draftu",
                           f"databázi řídicí vrstvy nelze přečíst ({exc})")
@@ -368,22 +501,21 @@ class EtsyClient:
         if conn is not None:
             try:
                 if product_id is not None:
-                    from manager import audit
-                    approved = (
-                        idea_id is not None and audit.has_approval(
-                            conn, approval_type="production",
-                            entity_type="product_ideas", entity_id=idea_id)
-                    ) or (
-                        listing_id is not None and audit.has_approval(
-                            conn, approval_type="publication",
-                            entity_type="listings", entity_id=listing_id))
-                    if not approved:
+                    if not _draft_approval_ok(conn, listing_id, product_id, idea_id):
                         _gate_blocked(
                             "Vytvoření draftu",
                             f"produkt {sku} je evidován a chybí platné "
                             "schválení výroby/publikace majitelem")
                         return None
-                elif sku:
+                else:
+                    evidence = _local_evidence(sku=sku)
+                    if evidence is not None:
+                        _gate_blocked(
+                            "Vytvoření draftu",
+                            f"{evidence}, ale produkt není v databázi "
+                            "řídicí vrstvy; nejdřív ho importuj, ať "
+                            "platí schvalovací brány")
+                        return None
                     emit("etsy_api", logging.WARNING,
                          f"⚠️ Draft pro SKU {sku}: produkt není v evidenci "
                          "řídicí vrstvy, brána se neuplatní.")
@@ -398,7 +530,7 @@ class EtsyClient:
                 # Draft právě vznikl přes API: vazba je ověřená
                 # (link_source='api_upload'), ne jen z metadat.
                 try:
-                    conn, _lid, product_id, _iid = _manager_lookup(sku=sku)
+                    conn, _lid, product_id, _iid, _psku = _manager_lookup(sku=sku)
                     if conn is not None:
                         try:
                             if product_id is not None and listing_id:
@@ -421,14 +553,66 @@ class EtsyClient:
             emit("etsy_api", logging.ERROR, f"❌ Chyba při vytváření listingu: {e}")
             return None
 
-    def upload_listing_image(self, listing_id: str, image_path: str, rank: int = 1) -> bool:
+    def _upload_gate(self, listing_id, sku, action: str) -> bool:
+        """Brána uploadu obrázků/souborů (bod 95), před jakýmkoli HTTP.
+
+        Evidovaný produkt vyžaduje totéž schválení jako vytvoření
+        draftu (nespotřebovává se, takže tok create → upload i retry
+        projdou; po publikaci je schválení spotřebované a další
+        upload vyžaduje nové schválení majitele). Listing/SKU jen
+        ve skladu/registru se blokuje do importu, zcela neznámý
+        projde s varováním (ruční draft mimo evidenci).
+        """
+        try:
+            conn, internal_id, product_id, idea_id, product_sku = \
+                _manager_lookup(etsy_listing_id=listing_id, sku=sku)
+        except Exception as exc:  # noqa: BLE001 - fail closed
+            _gate_blocked(action, f"databázi řídicí vrstvy nelze přečíst ({exc})")
+            return False
+        if conn is None:
+            return True
+        try:
+            if product_id is not None:
+                if sku and product_sku and str(sku) != str(product_sku):
+                    _gate_blocked(
+                        action,
+                        f"listing {listing_id} patří produktu "
+                        f"{product_sku}, ne {sku}")
+                    return False
+                if not _draft_approval_ok(conn, internal_id, product_id, idea_id):
+                    _gate_blocked(
+                        action,
+                        f"produkt {product_sku or sku} je evidován a chybí "
+                        "platné schválení výroby/publikace majitelem "
+                        "(po publikaci je potřeba nové schválení)")
+                    return False
+                return True
+            evidence = _local_evidence(sku=sku, etsy_listing_id=listing_id)
+            if evidence is not None:
+                _gate_blocked(
+                    action,
+                    f"{evidence}, ale není v databázi řídicí vrstvy; "
+                    "nejdřív importuj produkty, ať platí schvalovací brány")
+                return False
+            emit("etsy_api", logging.WARNING,
+                 f"⚠️ {action} listingu {listing_id}: není v evidenci "
+                 "řídicí vrstvy, brána se neuplatní.")
+            return True
+        finally:
+            conn.close()
+
+    def upload_listing_image(self, listing_id: str, image_path: str, rank: int = 1,
+                             *, sku: Optional[str] = None) -> bool:
         """Nahraje obrázek k existujícímu listingu.
 
         Args:
             listing_id: ID listingu
             image_path: Cesta k souboru s obrázkem
             rank: Pořadí obrázku (1 je hlavní)
+            sku: SKU produktu pro bránu řídicí vrstvy (bod 95)
         """
+        if not self._upload_gate(listing_id, sku, "Nahrání obrázku"):
+            return False
         url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings/{listing_id}/images"
         try:
             # Obsah načteme do paměti, aby šel požadavek bezpečně opakovat (retry)
@@ -455,7 +639,8 @@ class EtsyClient:
             emit("etsy_api", logging.ERROR, f"❌ Chyba při nahrávání obrázku: {e}")
             return False
 
-    def upload_listing_file(self, listing_id: str, file_path: str, rank: int = 1) -> bool:
+    def upload_listing_file(self, listing_id: str, file_path: str, rank: int = 1,
+                            *, sku: Optional[str] = None) -> bool:
         """Nahraje digitální soubor (to, co kupující dostane ke stažení) k listingu.
 
         Etsy limity: max. 5 souborů na listing, každý max. 20 MB.
@@ -463,8 +648,10 @@ class EtsyClient:
         uploading your file, please try again." i pro zcela platný požadavek
         (typicky krátce po vytvoření listingu), proto se pokusy opakují s
         časovým odstupem a po každé chybě se ověří, zda soubor na listingu
-        náhodou přesto není.
+        náhodou přesto není. sku je pro bránu řídicí vrstvy (bod 95).
         """
+        if not self._upload_gate(listing_id, sku, "Nahrání digitálního souboru"):
+            return False
         try:
             size = os.path.getsize(file_path)
         except OSError as e:
@@ -548,9 +735,20 @@ class EtsyClient:
         spotřebuje; neevidovaný listing projde s varováním.
         """
         conn = internal_listing_id = None
+        if state != "active":
+            # I neaktivní změna stavu musí respektovat chybějící DB
+            # při existujícím skladu/registru (fail closed, bod 95).
+            try:
+                check_conn, *_ = _manager_lookup(etsy_listing_id=listing_id)
+            except Exception as exc:  # noqa: BLE001 - fail closed
+                _gate_blocked("Změna stavu listingu",
+                              f"databázi řídicí vrstvy nelze přečíst ({exc})")
+                return False
+            if check_conn is not None:
+                check_conn.close()
         if state == "active":
             try:
-                conn, internal_listing_id, _pid, _iid = _manager_lookup(
+                conn, internal_listing_id, _pid, _iid, _psku = _manager_lookup(
                     etsy_listing_id=listing_id)
             except Exception as exc:  # noqa: BLE001 - fail closed
                 _gate_blocked("Aktivace listingu",
@@ -619,9 +817,19 @@ class EtsyClient:
         # Brána změny ceny: evidovaný listing smí cenu změnit jen
         # podle schváleného návrhu přesné ceny.
         conn = internal_listing_id = price_approval_id = None
+        if "price" not in data:
+            # Necenová úprava: jen fail-closed kontrola DB (bod 95).
+            try:
+                check_conn, *_ = _manager_lookup(etsy_listing_id=listing_id)
+            except Exception as exc:  # noqa: BLE001 - fail closed
+                _gate_blocked("Úprava listingu",
+                              f"databázi řídicí vrstvy nelze přečíst ({exc})")
+                return False
+            if check_conn is not None:
+                check_conn.close()
         if "price" in data:
             try:
-                conn, internal_listing_id, _pid, _iid = _manager_lookup(
+                conn, internal_listing_id, _pid, _iid, _psku = _manager_lookup(
                     etsy_listing_id=listing_id)
             except Exception as exc:  # noqa: BLE001 - fail closed
                 _gate_blocked("Změna ceny",
@@ -740,7 +948,7 @@ class EtsyClient:
         conn = internal_listing_id = product_id = approval_id = None
         entity_type = entity_id = None
         try:
-            conn, internal_listing_id, product_id, _iid = _manager_lookup(
+            conn, internal_listing_id, product_id, _iid, _psku = _manager_lookup(
                 etsy_listing_id=listing_id)
         except Exception as exc:  # noqa: BLE001 - fail closed
             _gate_blocked("Smazání draftu",

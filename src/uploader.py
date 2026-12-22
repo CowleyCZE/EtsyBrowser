@@ -94,6 +94,20 @@ def load_selectors(selectors_file: str = "src/selectors.json") -> dict:
         return DEFAULT_SELECTORS
 
 
+def check_publish_config(config: dict) -> None:
+    """Selenium fallback smí ukládat jen koncepty (bod 94).
+
+    publish_listings=true se odmítne před spuštěním prohlížeče
+    i přihlášením: publikace patří přes Etsy API a publikační
+    bránu (licence + schválení majitele), kterou fallback neumí.
+    """
+    if config.get("publish_listings"):
+        raise ValueError(
+            "publish_listings=true je zakázáno: Selenium fallback ukládá "
+            "jen koncepty (draft). Publikuj přes Etsy API po schválení "
+            "majitele a doložení licence, nebo nastav publish_listings=false.")
+
+
 class EtsyUploader:
     """Etsy Browser Bulk Uploader class."""
     
@@ -290,9 +304,11 @@ class EtsyUploader:
     def upload_single_product(self, product: dict) -> bool:
         """Nahraje jeden produkt přes standardní formulář Etsy (selektory ověřené v selectors_found.json).
 
-        Klíče v config.json: publish_listings (false = jen koncept, výchozí), etsy_category_inline_id
+        Klíče v config.json: etsy_category_inline_id
         (výchozí 6844 = Clip Art & Image Files), ai_generated (výchozí true).
+        Ukládá vždy jen koncept; publish_listings=true se odmítne (bod 94).
         """
+        check_publish_config(self.config)
         title = product.get("title", "Unknown")
         logger.info(f"Nahrávám produkt: {title}")
         try:
@@ -343,29 +359,16 @@ class EtsyUploader:
             scroll_page(self.driver, "down", 2)
             self._dump_form("before_save")  # stav formuláře (vyžadované atributy apod.) pro ladění
 
-            # 6) Uložení konceptu / publikace
-            publish = bool(self.config.get("publish_listings", False))
-            if publish:
-                btn = self._find_any(self.F_PUBLISH)
-                if btn is None:
-                    logger.error("Tlačítko Publish nenalezeno.")
-                    log_error_screenshot(self.driver, f"upload_nopublish_{title}")
-                    return False
-                safe_click(self.driver, btn)
-                polite_delay(1, 2)
-                confirm = self._wait_any(self.F_PUBLISH_CONFIRM, 8)
-                if confirm is not None:
-                    safe_click(self.driver, confirm)
-            else:
-                btn = self._find_any(self.F_SAVE_DRAFT)
-                if btn is None:
-                    logger.error("Tlačítko Save as draft nenalezeno.")
-                    log_error_screenshot(self.driver, f"upload_nosave_{title}")
-                    return False
-                safe_click(self.driver, btn)
+            # 6) Uložení konceptu (publikace přes fallback neexistuje, bod 94)
+            btn = self._find_any(self.F_SAVE_DRAFT)
+            if btn is None:
+                logger.error("Tlačítko Save as draft nenalezeno.")
+                log_error_screenshot(self.driver, f"upload_nosave_{title}")
+                return False
+            safe_click(self.driver, btn)
 
             if self._wait_save_result(30):
-                self.last_result = "published" if publish else "saved_as_draft"
+                self.last_result = "saved_as_draft"
                 logger.info(f"Výsledek: {self.last_result}")
                 polite_delay(2, 4)
                 return True
@@ -392,9 +395,6 @@ class EtsyUploader:
     F_PHOTO_THUMB = [".le-photo-card", "[data-clg-id='WtUploadArea'] img"]
     F_DIGITAL_INPUT = ["#field-digitalFiles input[type='file']", "div[id='field-digitalFiles'] input"]
     F_DIGITAL_DONE = ["#field-digitalFiles [role='listitem']", "#field-digitalFiles div[draggable='true']"]
-    F_PUBLISH = ["button[data-testid='publish']", "//div[contains(@class,'le-footer__actions')]//button[normalize-space()='Publish']"]
-    F_PUBLISH_CONFIRM = ["#confirmPublishOverlay__container button#shop-manager--listing-publish",
-                         "//div[@id='confirmPublishOverlay__container']//button[normalize-space()='Publish']"]
     F_SAVE_DRAFT = ["#shop-manager--listing-save", "//button[normalize-space()='Save as draft']"]
 
     def _find_any(self, candidates, visible: bool = True):
@@ -707,6 +707,7 @@ class EtsyUploader:
         Returns:
             Dictionary with upload results
         """
+        check_publish_config(self.config)
         csv_path = csv_file or self.config.get("csv_file", "products.csv")
         
         logger.info(f"Spouštím hromadný upload z {csv_path}")
@@ -825,6 +826,11 @@ def run_single_upload(uploader, csv_file: str, product_id: int,
     record_fallback_use stejně jako bulk režim (bod 60).
     Vrací 0 při úspěchu, 1 při chybě.
     """
+    try:
+        check_publish_config(uploader.config)
+    except ValueError as e:
+        logger.error(str(e))
+        return 1
     try:
         products = read_products_csv(csv_file)
     except Exception as e:

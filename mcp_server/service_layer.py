@@ -96,6 +96,22 @@ def _db_path():
     return manager_db_path()
 
 
+def _connect_existing_db():
+    """Spojení na existující DB; chybějící/prázdnou nezakládá (bod 95).
+
+    db.connect() by soubor vytvořil a prázdná DB by pak obcházela
+    fail-closed brány. Zápisové/živé nástroje proto bez DB odmítnou.
+    """
+    from manager import db
+
+    path = _db_path()
+    if not path.is_file() or path.stat().st_size == 0:
+        raise PermissionError(
+            f"Databáze řídicí vrstvy chybí ({path}); nejdřív importuj "
+            "produkty v GUI /manager, akce se bez evidence neprovádí.")
+    return db.connect(path)
+
+
 def _audit_call(tool: str, summary: str, ok: bool, error: str) -> bool:
     """Zapíše volání nástroje do change_log; best-effort, nikdy nevyhodí výjimku."""
     try:
@@ -262,7 +278,7 @@ def manager_list_experiments(status: Optional[str] = None) -> dict:
 
     conn = db.connect(_db_path())
     try:
-        experiments = planning.list_experiments(status=status)
+        experiments = planning.list_experiments(conn, status=status)
     finally:
         conn.close()
     return {"experiments": experiments}
@@ -490,12 +506,16 @@ def fetch_resource(uri: str) -> dict:
     if clean.startswith("etsybrowser://product/"):
         rest = clean[len("etsybrowser://product/"):]
         kind, _, folder = rest.partition("/")
-        return {"uri": clean, "type": "product",
-                "content": product_detail(kind, folder)}
+        result = product_detail(kind, folder)
+        if not result.ok:
+            raise ValueError(result.error or "Produkt nelze načíst.")
+        return {"uri": clean, "type": "product", "content": result.data}
     if clean.startswith("etsybrowser://research/"):
         research_id = clean[len("etsybrowser://research/"):]
-        return {"uri": clean, "type": "research",
-                "content": research_detail(research_id)}
+        result = research_detail(research_id)
+        if not result.ok:
+            raise ValueError(result.error or "Výzkum nelze načíst.")
+        return {"uri": clean, "type": "research", "content": result.data}
     if clean == "etsybrowser://rules/pravidla":
         path = Path(__file__).resolve().parent.parent / "pravidla.md"
         text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
@@ -627,8 +647,7 @@ def start_seo_generation(theme: str, visual_style: str = "") -> dict:
         seo = sr.parse_seo_text(content)
         if not (seo.get("tags") or seo.get("title") or seo.get("description")):
             raise RuntimeError("Groq nevrátil použitelné SEO texty.")
-        # JobManager ukládá jen primitivní výsledky — dict jde jako JSON string.
-        return json.dumps(seo, ensure_ascii=False)
+        return seo  # strukturovaný JSON výsledek úlohy (bod 101)
 
     job = jobs.get_manager().submit("MCP: generování SEO textů (Groq)", run)
     return {"job_id": job.id}
@@ -664,9 +683,8 @@ def start_image_generation(prompt: str, width: int = 0, height: int = 0,
             sr.TO_EDIT_DIR, f"pollinations_mcp_{stamp}_seed{metadata['seed']}.png")
         img.save(path)
         evidence = sr.write_provenance_sidecar(path, metadata)
-        # JobManager ukládá jen primitivní výsledky — dict jde jako JSON string.
-        return json.dumps({"image_path": path, "evidence_path": evidence,
-                           "metadata": metadata}, ensure_ascii=False)
+        return {"image_path": path, "evidence_path": evidence,
+                "metadata": metadata}  # strukturovaný výsledek (bod 101)
 
     job = jobs.get_manager().submit("MCP: generování obrázku (Pollinations)", run)
     return {"job_id": job.id}
@@ -689,6 +707,54 @@ def job_result(job_id: str) -> dict:
     return {"job_id": job.id, "name": job.name, "status": job.status,
             "progress": job.progress, "message": job.message,
             "error": job.error, "result": result}
+
+
+# --- Sdílené úlohy GUI+MCP (bod 101) -------------------------------------
+# jobs_status/job_result zůstávají kvůli kompatibilitě; nové nástroje
+# jobs_list/jobs_get/jobs_cancel/jobs_log pracují nad sdílenou SQLite
+# frontou, takže vidí i úlohy z GUI a umí je zrušit.
+
+@mcp_tool("jobs_list")
+def jobs_list(limit: int = 20) -> List[dict]:
+    """Seznam úloh ze sdílené fronty GUI+MCP (stav, průběh, stuck)."""
+    from src.jobs import get_manager
+
+    return get_manager().list(limit=limit)
+
+
+@mcp_tool("jobs_get")
+def jobs_get(job_id: str) -> dict:
+    """Detail jedné úlohy ze sdílené fronty včetně strukturovaného výsledku."""
+    from src.jobs import get_manager
+
+    job = get_manager().get(job_id)
+    if job is None:
+        raise ValueError(f"Úloha nenalezena: {job_id}")
+    return job.to_dict()
+
+
+@mcp_tool("jobs_cancel")
+def jobs_cancel(job_id: str) -> dict:
+    """Zruší úlohu ve sdílené frontě (i spuštěnou z GUI) přes DB příznak."""
+    from src.jobs import get_manager
+
+    cancelled = get_manager().cancel(job_id)
+    job = get_manager().get(job_id)
+    return {"job_id": job_id, "cancel_requested": cancelled,
+            "status": job.status if job is not None else None}
+
+
+@mcp_tool("jobs_log")
+def jobs_log(job_id: str, tail: int = 400) -> dict:
+    """Poslední řádky logu úlohy ze sdílené fronty (i z GUI procesu)."""
+    from src.jobs import get_manager
+
+    job = get_manager().get(job_id)
+    if job is None:
+        raise ValueError(f"Úloha nenalezena: {job_id}")
+    data = job.to_dict(with_log=True, log_tail=max(1, min(int(tail), 3000)))
+    return {"job_id": job.id, "status": job.status, "log": data["log"],
+            "log_truncated": data["log_truncated"]}
 
 
 # ---------------------------------------------------------------------------
@@ -721,7 +787,7 @@ def manager_request_approval(approval_type: str, entity_type: str, entity_id: in
     """
     from manager import audit, db
 
-    conn = db.connect(_db_path())
+    conn = _connect_existing_db()
     try:
         approval_id = audit.request_approval(
             conn, approval_type=approval_type, entity_type=entity_type,
@@ -736,7 +802,7 @@ def manager_transition_idea_to_production(idea_id: int, actor: str = "mcp_server
     """Převede příležitost do výroby; bez schválené brány výroby odmítne."""
     from manager import db, opportunities
 
-    conn = db.connect(_db_path())
+    conn = _connect_existing_db()
     try:
         opportunities.transition_idea_to_production(conn, int(idea_id), actor=actor)
     finally:
@@ -753,7 +819,7 @@ def manager_apply_price_change(listing_id: int, approval_id: int) -> dict:
     """
     from manager import db, pricing
 
-    conn = db.connect(_db_path())
+    conn = _connect_existing_db()
     try:
         result = pricing.apply_price_change(conn, listing_id=int(listing_id),
                                             approval_id=int(approval_id),
@@ -788,16 +854,24 @@ def start_etsy_draft(kind: str, folder: str, dry_run: bool = True) -> dict:
         from manager import audit, db
 
         sku = product.get("sku")
-        conn = db.connect(_db_path())
+        conn = _connect_existing_db()
         try:
-            row = conn.execute("SELECT id FROM products WHERE sku = ?", (sku,)).fetchone()
+            row = conn.execute(
+                "SELECT id, idea_id FROM products WHERE sku = ?", (sku,)).fetchone()
             if row is not None:
-                product_id = row[0]
+                product_id, idea_id = row[0], row[1]
+                listing_row = conn.execute(
+                    "SELECT id FROM listings WHERE product_id = ? "
+                    "ORDER BY id LIMIT 1", (product_id,)).fetchone()
+                # Stejná logika jako brána v etsy_api (bod 95):
+                # production na product_ideas, publication na listings.
                 approved = (
-                    audit.has_approval(conn, approval_type="publication",
-                                       entity_type="products", entity_id=product_id)
-                    or audit.has_approval(conn, approval_type="production",
-                                          entity_type="products", entity_id=product_id))
+                    (idea_id is not None and audit.has_approval(
+                        conn, approval_type="production",
+                        entity_type="product_ideas", entity_id=idea_id))
+                    or (listing_row is not None and audit.has_approval(
+                        conn, approval_type="publication",
+                        entity_type="listings", entity_id=listing_row[0])))
             else:
                 approved = None  # neevidovaný produkt — bránu řeší etsy_api
         finally:
@@ -844,7 +918,7 @@ def etsy_activate_listing(etsy_listing_id: int, dry_run: bool = True) -> dict:
     """
     from manager import db, publication
 
-    conn = db.connect(_db_path())
+    conn = _connect_existing_db()
     try:
         internal = _internal_listing_id(conn, etsy_listing_id)
         preview = {"action": "activate_listing", "etsy_listing_id": etsy_listing_id,
@@ -900,7 +974,7 @@ def etsy_delete_draft(etsy_listing_id: int, dry_run: bool = True) -> dict:
     """
     from manager import audit, db
 
-    conn = db.connect(_db_path())
+    conn = _connect_existing_db()
     try:
         internal = _internal_listing_id(conn, etsy_listing_id)
         preview = {"action": "delete_draft", "etsy_listing_id": etsy_listing_id,
@@ -1002,6 +1076,10 @@ TOOLS: Dict[str, Callable] = {
     "start_seo_generation": start_seo_generation,
     "start_image_generation": start_image_generation,
     "job_result": job_result,
+    "jobs_list": jobs_list,
+    "jobs_get": jobs_get,
+    "jobs_cancel": jobs_cancel,
+    "jobs_log": jobs_log,
     "manager_request_approval": manager_request_approval,
     "manager_transition_idea_to_production": manager_transition_idea_to_production,
     "manager_apply_price_change": manager_apply_price_change,

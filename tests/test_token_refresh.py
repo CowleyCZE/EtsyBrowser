@@ -62,7 +62,7 @@ def test_fresh_token_is_not_refreshed(tmp_path, monkeypatch):
 def test_another_process_refresh_is_respected(tmp_path, monkeypatch):
     client, token_file = _client(tmp_path, _expired())
     # Jiný proces mezitím obnovil tokeny (nový refresh token, čerstvá expirace)
-    updated = {"access_token": "from-other-process", "refresh_token": "r-other", "expires_at_unix": int(time.time()) + 3600}
+    updated = {"access_token": "test-from-other-process", "refresh_token": "r-other", "expires_at_unix": int(time.time()) + 3600}
     token_file.write_text(_json(updated), encoding="utf-8")
 
     def fail_post(*a, **k):
@@ -70,7 +70,7 @@ def test_another_process_refresh_is_respected(tmp_path, monkeypatch):
 
     monkeypatch.setattr("automation.etsy_api.requests.post", fail_post)
     client.refresh_access_token()
-    assert client.access_token == "from-other-process"
+    assert client.access_token == "test-from-other-process"
 
 
 def test_missing_refresh_token_raises(tmp_path):

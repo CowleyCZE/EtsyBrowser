@@ -56,3 +56,11 @@ def csrf_token_for_test_client(monkeypatch):
         return original_post(self, url, *args, **kwargs)
 
     monkeypatch.setattr(TestClient, "post", post_with_csrf)
+
+
+@pytest.fixture(autouse=True)
+def no_real_local_evidence(monkeypatch, tmp_path):
+    """Brány (bod 95) nesmí v testech vidět reálný sklad/registr majitele."""
+    monkeypatch.setenv("MANAGER_WAREHOUSE_DIR", str(tmp_path / "warehouse"))
+    monkeypatch.setenv("MANAGER_LISTING_REGISTRY_PATH",
+                       str(tmp_path / "listing_registry.json"))

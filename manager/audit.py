@@ -31,8 +31,9 @@ def _approval_columns(conn: sqlite3.Connection) -> set[str]:
 
 def log_change(conn: sqlite3.Connection, *, actor: str, entity_type: str, entity_id: int,
                field: str | None = None, old_value=None, new_value=None,
-               reason: str | None = None, approval_id: int | None = None) -> int:
-    """Zapíše záznam do change_log a vrátí jeho id."""
+               reason: str | None = None, approval_id: int | None = None,
+               commit: bool = True) -> int:
+    """Zapíše záznam do change_log a vrátí jeho id (commit=False = součást transakce volajícího)."""
     cursor = conn.execute(
         "INSERT INTO change_log (actor, entity_type, entity_id, field, old_value, "
         "new_value, reason, approval_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -40,7 +41,8 @@ def log_change(conn: sqlite3.Connection, *, actor: str, entity_type: str, entity
          None if old_value is None else str(old_value),
          None if new_value is None else str(new_value),
          reason, approval_id))
-    conn.commit()
+    if commit:
+        conn.commit()
     return cursor.lastrowid
 
 
@@ -62,47 +64,82 @@ def request_approval(conn: sqlite3.Connection, *, approval_type: str, entity_typ
     return approval_id
 
 
+class OwnerAuthority:
+    """Opaque oprávnění rozhodnout o schválení (bod 95).
+
+    Vzniká jen přes owner_authority(), kterou v produkčním kódu volá
+    výhradně GUI routa rozhodnutí majitele (localhost + CSRF).
+    Řetězec "owner" ani None nestačí. V rámci procesu Pythonu to
+    není kryptografická bariéra — skutečnou hranicí je absence
+    decide v MCP nástrojích a budoucí scopes (bod 110); cílem je
+    jediné grepovatelné místo a žádný řetězcový parametr.
+    """
+
+    __slots__ = ("_token",)
+
+    def __init__(self, token: object) -> None:
+        if token is not _OWNER_TOKEN:
+            raise PermissionError(
+                "OwnerAuthority lze získat jen přes owner_authority().")
+        self._token = token
+
+
+_OWNER_TOKEN = object()
+
+
+def owner_authority() -> OwnerAuthority:
+    """Oprávnění majitele pro decide_approval; volat jen z GUI vrstvy."""
+    return OwnerAuthority(_OWNER_TOKEN)
+
+
 def decide_approval(conn: sqlite3.Connection, approval_id: int, *, decision: str,
-                    decided_by: str = "owner", note: str | None = None) -> None:
+                    authority: OwnerAuthority, note: str | None = None) -> None:
     """Rozhodne o čekajícím schválení (approved/rejected) a zapíše audit.
 
-    Rozhodnout smí jen majitel (decided_by='owner'); AI si vlastní
-    návrh schválit nemůže. Rozhodovací poznámka nepřepisuje poznámku
-    žádosti (může v ní být uložený návrh, např. JSON změny ceny) —
-    připojí se za ni a celá je i v auditním logu. Schválené rozhodnutí
-    dostane platnost APPROVAL_TTL_DAYS dní (expires_at).
+    Rozhodnout smí jen majitel přes authority z GUI vrstvy
+    (owner_authority()); AI/MCP cesta decide nemá. UPDATE je atomický
+    s podmínkou decision='pending' — souběžné rozhodnutí projde
+    právě jednou. Rozhodovací poznámka nepřepisuje poznámku žádosti;
+    schválené rozhodnutí dostane platnost APPROVAL_TTL_DAYS dní.
     """
     if decision not in ("approved", "rejected"):
         raise ValueError(f"Neplatné rozhodnutí: {decision}")
-    if decided_by != "owner":
+    if not isinstance(authority, OwnerAuthority):
         raise PermissionError(
-            "O schválení smí rozhodnout jen majitel (decided_by='owner'), "
-            f"ne {decided_by!r}.")
+            "O schválení smí rozhodnout jen majitel přes GUI "
+            "(authority z owner_authority()), ne řetězcový parametr.")
     row = conn.execute(
-        "SELECT approval_type, entity_type, entity_id, decision FROM approvals WHERE id = ?",
+        "SELECT approval_type, entity_type, entity_id FROM approvals WHERE id = ?",
         (approval_id,)).fetchone()
     if row is None:
         raise ValueError(f"Schválení {approval_id} neexistuje.")
-    if row[3] != "pending":
-        raise ValueError(f"Schválení {approval_id} už bylo rozhodnuto ({row[3]}).")
     expires_sql = ""
-    params: list = [decision, decided_by, note, note, note]
+    params: list = [decision, note, note, note]
     if "expires_at" in _approval_columns(conn):
         expires_sql = (", expires_at = CASE WHEN ? = 'approved' "
                        "THEN datetime('now', ?) ELSE NULL END")
         params += [decision, f"+{APPROVAL_TTL_DAYS} days"]
     params.append(approval_id)
-    conn.execute(
-        "UPDATE approvals SET decision = ?, decided_by = ?, decided_at = datetime('now'), "
-        "note = CASE WHEN ? IS NULL THEN note "
-        "WHEN note IS NULL OR note = '' THEN ? "
-        "ELSE note || char(10) || 'Rozhodnutí majitele: ' || ? END"
-        f"{expires_sql} WHERE id = ?",
-        params)
-    conn.commit()
-    log_change(conn, actor=decided_by, entity_type=row[1], entity_id=row[2],
-               field="approval_decision", old_value="pending", new_value=decision,
-               reason=note or row[0], approval_id=approval_id)
+    with conn:
+        cursor = conn.execute(
+            "UPDATE approvals SET decision = ?, decided_by = 'owner', "
+            "decided_at = datetime('now'), "
+            "note = CASE WHEN ? IS NULL THEN note "
+            "WHEN note IS NULL OR note = '' THEN ? "
+            "ELSE note || char(10) || 'Rozhodnutí majitele: ' || ? END"
+            f"{expires_sql} WHERE id = ? AND decision = 'pending'",
+            params)
+        if cursor.rowcount != 1:
+            current = conn.execute(
+                "SELECT decision FROM approvals WHERE id = ?",
+                (approval_id,)).fetchone()
+            raise ValueError(
+                f"Schválení {approval_id} už bylo rozhodnuto "
+                f"({current[0] if current else 'neexistuje'}).")
+        log_change(conn, actor="owner", entity_type=row[1], entity_id=row[2],
+                   field="approval_decision", old_value="pending",
+                   new_value=decision, reason=note or row[0],
+                   approval_id=approval_id, commit=False)
 
 
 def _available_sql(conn: sqlite3.Connection) -> str:

@@ -172,7 +172,7 @@ def test_brana_zmeny_ceny_bez_schvaleni_nic_nemeni(conn):
         pricing.apply_price_change(conn, listing_id=listing_id,
                                    approval_id=proposal["approval_id"])
     assert pricing._listing_row(conn, listing_id)["price"] == 10.0
-    audit.decide_approval(conn, proposal["approval_id"], decision="approved")
+    audit.decide_approval(conn, proposal["approval_id"], decision="approved", authority=audit.owner_authority())
     applied = pricing.apply_price_change(
         conn, listing_id=listing_id, approval_id=proposal["approval_id"])
     assert applied["new_price"] == 12.0
@@ -292,7 +292,7 @@ def test_rozhodovaci_poznamka_neprepise_navrh_ceny(conn):
     proposal = pricing.propose_price(conn, listing_id=listing_id,
                                      new_price=12.0, country="CZ")
     audit.decide_approval(conn, proposal["approval_id"],
-                          decision="approved", note="Souhlasím, provést.")
+                          decision="approved", authority=audit.owner_authority(), note="Souhlasím, provést.")
     applied = pricing.apply_price_change(
         conn, listing_id=listing_id, approval_id=proposal["approval_id"])
     assert applied["new_price"] == 12.0
@@ -306,7 +306,7 @@ def test_navrh_se_slevou_se_pri_apply_tise_nezahodi(conn):
                                      new_price=12.0, country="CZ",
                                      discount_percent=20)
     audit.decide_approval(conn, proposal["approval_id"],
-                          decision="approved", note="OK")
+                          decision="approved", authority=audit.owner_authority(), note="OK")
     with pytest.raises(PermissionError, match="slevu"):
         pricing.apply_price_change(
             conn, listing_id=listing_id, approval_id=proposal["approval_id"])
@@ -322,7 +322,7 @@ def test_zastarale_schvaleni_zmeny_ceny_se_odmitne(conn):
     # Cena se mezitím změnila jinou cestou -> schválení je zastaralé.
     conn.execute("UPDATE listings SET price = 11.0 WHERE id = ?", (listing_id,))
     conn.commit()
-    audit.decide_approval(conn, proposal["approval_id"], decision="approved")
+    audit.decide_approval(conn, proposal["approval_id"], decision="approved", authority=audit.owner_authority())
     with pytest.raises(PermissionError, match="zastaralé"):
         pricing.apply_price_change(
             conn, listing_id=listing_id, approval_id=proposal["approval_id"])

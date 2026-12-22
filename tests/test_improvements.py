@@ -42,7 +42,7 @@ def _approved(conn, approval_type="deletion", entity_type="keywords",
     approval_id = audit.request_approval(
         conn, approval_type=approval_type, entity_type=entity_type,
         entity_id=entity_id)
-    audit.decide_approval(conn, approval_id, decision="approved")
+    audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority())
     return approval_id
 
 

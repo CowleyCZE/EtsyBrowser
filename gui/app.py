@@ -260,8 +260,10 @@ async def manager_approval_decide(request: Request, approval_id: int):
         manager_db.migrate(db_path)
         conn = manager_db.connect(db_path)
         try:
+            # Jediné produkční místo s owner_authority(): routa je
+            # chráněná localhost Host checkem a CSRF middlewarem.
             audit.decide_approval(conn, approval_id, decision=decision,
-                                  decided_by="owner", note=note)
+                                  authority=audit.owner_authority(), note=note)
         finally:
             conn.close()
     except (ValueError, PermissionError) as exc:

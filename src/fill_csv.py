@@ -31,7 +31,7 @@ ETSY_FIELD_NAMES = {
 
 DEFAULT_VALUES = {
     "quantity": 999,
-    "state": ListingState.ACTIVE.value,
+    "state": ListingState.DRAFT.value,  # bod 94: CSV nikdy nepublikuje samo
     "who_made": WhoMade.I_DID.value,
     "is_customizable": "false",
     "is_digital": "true",

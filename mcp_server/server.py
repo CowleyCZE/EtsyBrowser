@@ -38,6 +38,7 @@ WRITE_TOOLS = frozenset({
     "manager_apply_price_change",
     "start_etsy_draft",
     "start_etsy_sync",
+    "jobs_cancel",
     "etsy_activate_listing",
     "etsy_delete_draft",
 })
@@ -84,14 +85,16 @@ def _register_resources(mcp) -> None:
                   description="Seznam produktů skladu (Singles/Bundles) jako JSON.",
                   mime_type="application/json")
     def catalog() -> list:
-        return service_layer.products_list()
+        result = service_layer.products_list()
+        return result.data if result.ok and isinstance(result.data, list) else []
 
     @mcp.resource("etsybrowser://jobs/history",
                   name="Historie úloh",
                   description="Stav a historie úloh GUI jako JSON.",
                   mime_type="application/json")
     def jobs_history() -> list:
-        return service_layer.jobs_status(limit=50)
+        result = service_layer.jobs_status(limit=50)
+        return result.data if result.ok and isinstance(result.data, list) else []
 
     @mcp.resource("etsybrowser://analytics/overview",
                   name="Přehled řídicí vrstvy",

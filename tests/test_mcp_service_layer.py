@@ -330,8 +330,8 @@ def _seed_idea_with_approvals(manager_db):
         approval_id = audit.request_approval(
             conn, approval_type="production", entity_type="product_ideas",
             entity_id=idea_id, requested_by="owner")
-        audit.decide_approval(conn, approval_id, decision="approved",
-                              decided_by="owner")
+        audit.decide_approval(conn, approval_id, decision="approved", authority=audit.owner_authority(),
+                              )
         return idea_id
     finally:
         conn.close()
