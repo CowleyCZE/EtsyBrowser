@@ -320,11 +320,11 @@ def test_116_etsy_cena_bez_brany_a_nastaveni(env, monkeypatch):
 
 
 def test_kazdy_novy_nastroj_se_zavola(env, monkeypatch):
-    """Všech 117 nových nástrojů (113–118) aspoň jednou (dry-run/mocky)."""
+    """Všech 118 nových nástrojů (113–118) aspoň jednou (dry-run/mocky)."""
     from mcp_server import access, service_layer
 
     new_tools = set(service_layer.TOOLS) - OLD_TOOLS
-    assert len(new_tools) == 117
+    assert len(new_tools) == 118
     assert set(service_layer.TOOLS) == set(access.TOOL_RISK)
     # Každý zápis má dry_run+idempotency, D má confirm.
     import inspect

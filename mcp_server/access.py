@@ -198,6 +198,7 @@ TOOL_RISK: Dict[str, str] = {
     "manager_localization_human_review": "W",
     "manager_listing_version_update": "W",
     "manager_listing_version_restore": "W",
+    "manager_listing_adopt": "W",
     "manager_listing_link_mark_verified": "W",
     "manager_listing_link_mark_unverified": "W",
     "manager_pending_sync_resolve": "W",

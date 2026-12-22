@@ -380,3 +380,57 @@ def remove_unverified_link(product_dir, sku=None, registry_path=None,
         if conn is not None:
             conn.close()
     return result
+
+
+def adopt_listing(conn: sqlite3.Connection, listing: dict) -> dict:
+    """Převezme existující Etsy listing do lokální evidence (bod 120).
+
+    Vytvoří externí produkt EXT-<etsy_id> a listing s ověřenou vazbou
+    (link_source='etsy_sync', listing byl právě načten z Etsy API).
+    Idempotentní: existující vazba se jen ověří/aktualizuje. Na Etsy
+    nic nemění. Commit nechává na volajícím.
+    """
+    etsy_id = int(listing["listing_id"])
+    sku = f"EXT-{etsy_id}"
+    title = str(listing.get("title") or "")
+    state = str(listing.get("state") or "active")
+    price = listing.get("price")
+    amount = currency = None
+    if isinstance(price, dict):
+        try:
+            amount = int(price.get("amount", 0)) / max(
+                int(price.get("divisor", 100) or 100), 1)
+        except (TypeError, ValueError):
+            amount = None
+        currency = price.get("currency_code")
+    url = f"https://www.etsy.com/listing/{etsy_id}"
+    existing = conn.execute(
+        "SELECT l.id, p.sku FROM listings l JOIN products p "
+        "ON p.id = l.product_id WHERE l.etsy_listing_id = ?",
+        (etsy_id,)).fetchone()
+    if existing:
+        conn.execute(
+            "UPDATE listings SET title = ?, state = ?, price = ?, "
+            "currency = ?, url = ?, link_verified_at = datetime('now'), "
+            "link_source = 'etsy_sync', updated_at = datetime('now') "
+            "WHERE id = ?",
+            (title, state, amount, currency, url, existing[0]))
+        return {"sku": existing[1], "etsy_listing_id": etsy_id,
+                "state": state, "created": False, "verified": True}
+    product = conn.execute(
+        "SELECT id FROM products WHERE sku = ?", (sku,)).fetchone()
+    if product:
+        product_id = product[0]
+    else:
+        cursor = conn.execute(
+            "INSERT INTO products (sku, name, product_type, "
+            "production_status) VALUES (?, ?, 'single', 'external')",
+            (sku, title))
+        product_id = cursor.lastrowid
+    conn.execute(
+        "INSERT INTO listings (product_id, etsy_listing_id, url, title, "
+        "price, currency, state, link_verified_at, link_source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), 'etsy_sync')",
+        (product_id, etsy_id, url, title, amount, currency, state))
+    return {"sku": sku, "etsy_listing_id": etsy_id, "state": state,
+            "created": True, "verified": True}

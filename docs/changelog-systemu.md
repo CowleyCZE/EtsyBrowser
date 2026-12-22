@@ -301,6 +301,15 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
 - Celkem 169 MCP nástrojů (R78/W67/X17/D7), katalog přegenerován,
   tabulka pokrytí doplněná o přenos souborů a aktualizaci.
 
+## v2.15 — převzetí existujícího listingu do evidence, bod 120 (22. 12. 2026)
+
+- Nový MCP nástroj `manager_listing_adopt` (W, dry-run + idempotence):
+  listing načte z Etsy API jen ke čtení a založí externí produkt
+  EXT-<id> s ověřenou vazbou; na Etsy nic nemění. Celkem 170
+  nástrojů (R78/W68/X17/D7), katalog přegenerován.
+- Bod 120 ve vyvoj.md přečíslovaný z duplicitního 110; živé převzetí
+  Two Storks at Sunset (4644057214) po pushi a aktualizaci notebooku.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

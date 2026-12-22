@@ -1806,6 +1806,34 @@ def manager_listing_links_list(sku: Optional[str] = None,
             "count": len(links["by_sku"])}
 
 
+@mcp_tool("manager_listing_adopt")
+def manager_listing_adopt(etsy_listing_id: int, dry_run: bool = False,
+                          idempotency_key: str = "") -> dict:
+    """Převezme existující Etsy listing do lokální evidence (bod 120).
+
+    Listing načte z Etsy API (jen čtení, na Etsy nic nemění) a založí
+    externí produkt EXT-<id> s ověřenou vazbou; idempotentní.
+    dry_run=True jen ověří evidenci, Etsy nevolá.
+    """
+    from manager import listing_links
+
+    if dry_run:
+        state = _link_state(int(etsy_listing_id)) \
+            if Path(_db_path()).is_file() else None
+        return _plan("listing_adopt", [],
+                     etsy_listing_id=int(etsy_listing_id),
+                     sku=f"EXT-{int(etsy_listing_id)}", current=state)
+    from automation.etsy_api import EtsyClient
+
+    listing = EtsyClient.from_env().get_listing(str(int(etsy_listing_id)))
+    if not listing or int(listing.get("listing_id") or 0) != int(etsy_listing_id):
+        raise ValueError(
+            f"Listing {etsy_listing_id} se z Etsy nepodařilo načíst.")
+    with _write_conn() as conn:
+        result = listing_links.adopt_listing(conn, dict(listing))
+    return {**result, "title": listing.get("title")}
+
+
 def _link_state(etsy_listing_id: int) -> Optional[dict]:
     """Současný stav vazby podle Etsy ID, nebo None (jen čtení)."""
     with _read_conn() as conn:
@@ -2157,6 +2185,7 @@ TOOLS_115: Dict[str, Callable] = {
     "manager_listing_version_update": manager_listing_version_update,
     "manager_listing_version_restore": manager_listing_version_restore,
     "manager_listing_links_list": manager_listing_links_list,
+    "manager_listing_adopt": manager_listing_adopt,
     "manager_listing_link_mark_verified":
         manager_listing_link_mark_verified,
     "manager_listing_link_mark_unverified":
@@ -2216,6 +2245,7 @@ RISK_115: Dict[str, str] = {
     "manager_localization_human_review": "W",
     "manager_listing_version_update": "W",
     "manager_listing_version_restore": "W",
+    "manager_listing_adopt": "W",
     "manager_listing_link_mark_verified": "W",
     "manager_listing_link_mark_unverified": "W",
     "manager_pending_sync_resolve": "W",

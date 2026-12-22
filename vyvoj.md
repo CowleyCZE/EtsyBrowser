@@ -222,7 +222,7 @@ v MCP a propojení na Muse neexistuje.
 
 ## S. Po auditu 22. 12. 2026 — úklid vazeb a dokončení akceptace
 
-- [ ] 110. Převzít aktivní listing Two Storks at Sunset (4644057214) do lokálního skladu a evidence, vč. ověření vazby | Priorita: P2 | Závislosti: 114, 116 | Ověření: sync bez remote-only položky; produkt ve skladu s ověřenou vazbou
+- [~] 120. Převzít aktivní listing Two Storks at Sunset (4644057214) do lokálního skladu a evidence, vč. ověření vazby | Priorita: P2 | Závislosti: 114, 116 | Ověření: sync bez remote-only položky; produkt ve skladu s ověřenou vazbou Nástroj manager_listing_adopt implementovaný 2026-12-22 (170 nástrojů); živé převzetí a sync ověření po pushi a vzdálené aktualizaci notebooku, pak bod uzavřít.
 - [x] 121. Odstranit neověřené vazby Botanical Line Art (4623569757) a Hydrangea (4623602219) přes D nástroj po schválení majitele | Priorita: P2 | Závislosti: 114 | Ověření: warehouse_health bez nálezů neověřených vazeb; sync bez rozdílů tohoto typu Hotovo 2026-12-22: majitel odstranil obě vazby v GUI; warehouse_health 3 zdravé/2 s problémy (chybějící delivery odkazy Japandi a Vintage Herb), sync unverified_links prázdné.
 - [ ] 122. Dokončit akceptaci bodu 119: kroky 2, 3, 5, 6, 7 (výzkum, výroba bundle, mockupy, delivery URL, licenční evidence) po dodání tématu/kvóty, odkazu a dokladu licence majitelem | Priorita: P1 | Závislosti: 119, 6 | Ověření: záznam v docs/akceptace-muse-ovladani.md kompletní, bod 119 [x]
 - [ ] 123. Import návštěvnosti z Etsy do analytiky, aby KPI nebyly neznámé | Priorita: P3 | Závislosti: 115 | Ověření: manager_analytics_dashboard vrací visits/views za období
@@ -235,4 +235,4 @@ v MCP a propojení na Muse neexistuje.
 - P3: 12
 - [MANUÁLNĚ]: 17
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 22. 12. 2026: rozpracováno [~] 11, otevřeno [ ] 12 (body 91–119 audit funkcí; 91–118 uzavřené a živě ověřené vč. 169 MCP nástrojů, přenosu souborů, vzdálené aktualizace a draftu Melnik 4646215119; bod 119 částečně, kroky 2, 3, 5, 6, 7 čekají na majitele; body 1, 5, 17, 83, 85 uzavřené 22. 12. 2026, nové body 120–123 po retrospektivě)
+- Stav k 22. 12. 2026: rozpracováno [~] 12, otevřeno [ ] 10 (body 91–119 audit funkcí; 91–118 uzavřené a živě ověřené vč. 169 MCP nástrojů, přenosu souborů, vzdálené aktualizace a draftu Melnik 4646215119; bod 119 částečně, kroky 2, 3, 5, 6, 7 čekají na majitele; body 1, 5, 17, 83, 85 uzavřené 22. 12. 2026, nové body 120–123 po retrospektivě)

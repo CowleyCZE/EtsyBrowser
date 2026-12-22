@@ -1600,6 +1600,24 @@
       "description": "Seznam experimentů (volitelně filtrovaný podle stavu)."
     },
     {
+      "name": "manager_listing_adopt",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Převezme existující Etsy listing do lokální evidence (bod 120)."
+    },
+    {
       "name": "manager_listing_link_mark_unverified",
       "risk": "W",
       "scopes": [
