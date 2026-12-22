@@ -122,7 +122,8 @@ def overview(category: str = "", status: str = "", period: str = "",
         source_sql = ("l.link_source"
                       if "link_source" in listing_columns else "NULL")
         sql = (
-            "SELECT p.sku, p.name, p.product_type, p.production_status, p.created_at, "
+            "SELECT p.id AS product_id, p.idea_id, l.id AS listing_id, "
+            "p.sku, p.name, p.product_type, p.production_status, p.created_at, "
             "l.etsy_listing_id, l.state, l.price, l.currency, l.url, "
             f"{verified_sql} AS link_verified_at, {source_sql} AS link_source "
             "FROM products p LEFT JOIN listings l ON l.product_id = p.id WHERE 1=1"
