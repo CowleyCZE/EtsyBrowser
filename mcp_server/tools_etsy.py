@@ -627,6 +627,9 @@ _SETTINGS_INT_FIELDS = frozenset({
 _SETTINGS_STRING_FIELDS = (
     "groq_model", "openrouter_model", "etsy_url",
     "image_upscaler", "image_upscaler_model", "image_upscaler_path",
+    "image_upscaler_expected_param_sha256",
+    "image_upscaler_expected_bin_sha256",
+    "image_upscaler_license_proof_path",
     "paths__input_queue", "paths__warehouse", "paths__archive",
     "env__POLLINATIONS_SEED", "env__POLLINATIONS_MODEL",
     "env__ETSY_SHOP_ID", "env__ETSY_TAXONOMY_ID", "env__TEST_ART_PATH",
@@ -680,6 +683,13 @@ def _settings_form_current(cfg: dict, include_openrouter: bool) -> _SettingsForm
     def text(value) -> str:
         return "" if value is None else str(value)
 
+    def expected_hash(suffix: str) -> str:
+        expected = image.get("upscaler_expected_sha256")
+        if not isinstance(expected, dict):
+            return ""
+        model = text(image.get("upscaler_model")) or "realesrgan-x4plus"
+        return text(expected.get(suffix) or expected.get(model + suffix))
+
     form = _SettingsForm({
         "price_single": text(prices.get("single")),
         "price_bundle": text(prices.get("bundle")),
@@ -696,6 +706,10 @@ def _settings_form_current(cfg: dict, include_openrouter: bool) -> _SettingsForm
         "image_upscaler_path": text(image.get("upscaler_path")),
         "image_upscaler_timeout": text(image.get("upscaler_timeout")),
         "image_upscaler_gpu": text(image.get("upscaler_gpu")),
+        "image_upscaler_expected_param_sha256": expected_hash(".param"),
+        "image_upscaler_expected_bin_sha256": expected_hash(".bin"),
+        "image_upscaler_license_proof_path": text(
+            image.get("upscaler_license_proof_path")),
         "research_min_price": text(research.get("min_price")),
         "research_max_price": text(research.get("max_price")),
         "research_candidates": text(research.get("candidates")),
@@ -837,7 +851,9 @@ def settings_get() -> dict:
                            ("enabled", "model", "timeout")),
         "image": pick("image", ("width", "height", "upscaler",
                                 "upscaler_model", "upscaler_path",
-                                "upscaler_timeout", "upscaler_gpu")),
+                                "upscaler_timeout", "upscaler_gpu",
+                                "upscaler_expected_sha256",
+                                "upscaler_license_proof_path")),
         "research": {
             **pick("research", ("min_price", "max_price", "candidates")),
             "fx_to_eur": _cfg_section(cfg, "research").get("fx_to_eur", {}),

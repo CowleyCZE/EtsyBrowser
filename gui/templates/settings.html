@@ -63,6 +63,21 @@
     <label>Upscaler cesta <input type="text" name="image_upscaler_path" value="{{ s.image.get('upscaler_path', '') }}"></label>
     <label>Upscaler timeout (s) <input type="text" name="image_upscaler_timeout" value="{{ s.image.get('upscaler_timeout', '') }}"></label>
     <label>Upscaler GPU ID <input type="text" name="image_upscaler_gpu" value="{{ s.image.get('upscaler_gpu', '') }}" placeholder="prázdné = automaticky"></label>
+    <label>Očekávaný SHA-256 modelu .param
+      <input type="text" name="image_upscaler_expected_param_sha256"
+             value="{{ (s.image.get('upscaler_expected_sha256') or {}).get('.param', '') }}">
+    </label>
+    <label>Očekávaný SHA-256 modelu .bin
+      <input type="text" name="image_upscaler_expected_bin_sha256"
+             value="{{ (s.image.get('upscaler_expected_sha256') or {}).get('.bin', '') }}">
+    </label>
+    <label>Doklad licence Real-ESRGAN
+      <input type="text" name="image_upscaler_license_proof_path"
+             value="{{ s.image.get('upscaler_license_proof_path', '') }}"
+             placeholder="tools/realesrgan/LICENSE.txt">
+    </label>
+    <p class="muted">Bez obou očekávaných hashů není Real-ESRGAN pro přímé
+    generování ověřený a kompozice použije Lanczos fallback.</p>
     <p class="muted">Vyráběné tiskové velikosti (nic nezaškrtnuto = vše podle orientace zdroje).</p>
     <div class="check-grid">
       {% for t in s.print_sizes.catalogue %}

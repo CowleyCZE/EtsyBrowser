@@ -753,6 +753,9 @@ def test_settings_image_and_research_sections(client, tmp_path, monkeypatch):
     saved = client.post("/settings", data={
         "image_width": "1024", "image_height": "1536", "image_upscaler": "realesrgan",
         "image_upscaler_timeout": "600", "image_upscaler_gpu": "0",
+        "image_upscaler_expected_param_sha256": "a" * 64,
+        "image_upscaler_expected_bin_sha256": "b" * 64,
+        "image_upscaler_license_proof_path": "tools/realesrgan/LICENSE.txt",
         "research_min_price": "4,5", "research_max_price": "19.9", "research_candidates": "8",
         "research_fx_USD": "0.9", "research_fx_GBP": "",
     }, follow_redirects=False)
@@ -760,6 +763,10 @@ def test_settings_image_and_research_sections(client, tmp_path, monkeypatch):
     cfg = core.read_config()
     assert cfg["image"]["width"] == 1024 and cfg["image"]["height"] == 1536
     assert cfg["image"]["upscaler"] == "realesrgan" and cfg["image"]["upscaler_gpu"] == 0
+    assert cfg["image"]["upscaler_expected_sha256"] == {
+        ".param": "a" * 64, ".bin": "b" * 64}
+    assert cfg["image"]["upscaler_license_proof_path"] == \
+        "tools/realesrgan/LICENSE.txt"
     assert cfg["research"]["min_price"] == 4.5 and cfg["research"]["candidates"] == 8
     assert cfg["research"]["fx_to_eur"]["USD"] == 0.9 and "GBP" not in cfg["research"]["fx_to_eur"]
 

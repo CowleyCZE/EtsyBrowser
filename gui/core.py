@@ -351,6 +351,19 @@ def apply_settings(form) -> List[str]:
             upscaler_gpu = int(gpu_raw)
         else:
             errors.append("Upscaler GPU ID musí být celé číslo (nebo prázdné).")
+    upscaler_hashes = {}
+    for field, suffix, label in (
+            ("image_upscaler_expected_param_sha256", ".param",
+             "Očekávaný SHA-256 modelu .param"),
+            ("image_upscaler_expected_bin_sha256", ".bin",
+             "Očekávaný SHA-256 modelu .bin")):
+        raw_hash = str(form.get(field, "")).strip().lower()
+        if raw_hash:
+            if len(raw_hash) != 64 or any(
+                    char not in "0123456789abcdef" for char in raw_hash):
+                errors.append(f"{label} musí být 64 hex znaků SHA-256.")
+            else:
+                upscaler_hashes[suffix] = raw_hash
     research_min = _num(form, "research_min_price", float, 0.01, errors, "Průzkum: minimální cena")
     research_max = _num(form, "research_max_price", float, 0.01, errors, "Průzkum: maximální cena")
     research_candidates = _num(form, "research_candidates", int, 1, errors, "Průzkum: počet nik")
@@ -424,12 +437,18 @@ def apply_settings(form) -> List[str]:
         image["upscaler_gpu"] = upscaler_gpu
     else:
         image.pop("upscaler_gpu", None)
-    for key in ("upscaler", "upscaler_model", "upscaler_path"):
+    for key in ("upscaler", "upscaler_model", "upscaler_path",
+                "upscaler_license_proof_path"):
         raw = str(form.get(f"image_{key}", "")).strip()
         if raw:
             image[key] = raw
         else:
             image.pop(key, None)  # prázdné pole = výchozí hodnota v automatizaci
+    if upscaler_hashes:
+        image["upscaler_expected_sha256"] = upscaler_hashes
+    elif _present_empty(form, "image_upscaler_expected_param_sha256") \
+            and _present_empty(form, "image_upscaler_expected_bin_sha256"):
+        image.pop("upscaler_expected_sha256", None)
 
     research = cfg.setdefault("research", {})
     if not isinstance(research, dict):
