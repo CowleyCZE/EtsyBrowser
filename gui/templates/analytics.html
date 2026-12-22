@@ -9,10 +9,11 @@
   <button type="submit">Zobrazit</button>
 </form>
 
-<h2>Import CSV exportů z Etsy</h2>
+<h2>Import snapshotu návštěvnosti a objednávek</h2>
+<p class="muted">Etsy Stats nemá CSV export návštěvnosti. Snapshot se zapisuje jako CSV podle <code>docs/navstevnost-analytika.md</code> (celek, zdroje, listingy a fráze jako samostatné dimenze), nebo přes MCP nástroj <code>manager_analytics_import_traffic</code>.</p>
 <form method="post" action="/manager/analytics/import-traffic" enctype="multipart/form-data">
-  <label>Návštěvnost (Etsy Stats CSV) <input type="file" name="file" accept=".csv" required></label>
-  <label>Zdroj <input type="text" name="source" value="etsy_stats_export"></label>
+  <label>Snapshot návštěvnosti (CSV) <input type="file" name="file" accept=".csv" required></label>
+  <label>Zdroj <input type="text" name="source" value="shop_manager_stats_snapshot"></label>
   <button type="submit">Importovat návštěvnost</button>
 </form>
 <form method="post" action="/manager/analytics/import-orders" enctype="multipart/form-data">
@@ -31,8 +32,10 @@
     <tr><td>Visits</td><td>{{ d.kpi.visits if d.kpi.visits is not none else "neznámé" }}</td></tr>
     <tr><td>Views</td><td>{{ d.kpi.views if d.kpi.views is not none else "neznámé" }}</td></tr>
     <tr><td>Favorites</td><td>{{ d.kpi.favorites if d.kpi.favorites is not none else "neznámé" }}</td></tr>
-    <tr><td>Objednávky</td><td>{{ d.kpi.orders }}</td></tr>
+    <tr><td>Objednávky</td><td>{{ d.kpi.orders if d.kpi.orders_known else "neznámé" }}</td></tr>
     <tr><td>Konverze (objednávky/visits)</td><td>{{ d.kpi.conversion_rate if d.kpi.conversion_rate is not none else "neznámá" }}</td></tr>
+    <tr><td>Views/visit</td><td>{{ d.kpi.views_per_visit if d.kpi.views_per_visit is not none else "neznámé" }}</td></tr>
+    <tr><td>Favorites/views</td><td>{{ d.kpi.favorites_per_view if d.kpi.favorites_per_view is not none else "neznámé" }}</td></tr>
     {% for currency, amount in d.kpi.revenue.items() %}
     <tr><td>Revenue ({{ currency }})</td><td>{{ amount if amount is not none else "neznámé" }}</td></tr>
     {% endfor %}
@@ -44,6 +47,50 @@
 <p class="muted">Zdroje: {{ (d.kpi.traffic_sources + d.kpi.order_sources) | join(", ") or "žádné importované" }}.</p>
 {% if d.kpi.unknown %}
 <p class="muted">Neznámé položky: {{ d.kpi.unknown | join("; ") }}.</p>
+{% endif %}
+
+{% if d.kpi.traffic_source_breakdown %}
+<h2>Zdroje návštěvnosti</h2>
+<table>
+  <thead><tr><th>Zdroj</th><th>Visits</th><th>Podíl</th></tr></thead>
+  <tbody>
+  {% for item in d.kpi.traffic_source_breakdown %}
+    <tr><td>{{ item.traffic_source }}</td><td>{{ item.visits if item.visits is not none else "neznámé" }}</td><td>{{ item.share if item.share is not none else "neznámý" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if d.kpi.search_terms %}
+<h2>Vyhledávací fráze</h2>
+<table>
+  <thead><tr><th>Fráze</th><th>Visits</th></tr></thead>
+  <tbody>
+  {% for item in d.kpi.search_terms %}
+    <tr><td>{{ item.search_term }}</td><td>{{ item.visits if item.visits is not none else "neznámé" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if d.kpi.listings %}
+<h2>Listingy</h2>
+<table>
+  <thead><tr><th>Listing</th><th>Stav</th><th>Views</th><th>Favorites</th><th>Objednávky</th><th>Revenue</th><th>Favorites/views</th></tr></thead>
+  <tbody>
+  {% for item in d.kpi.listings %}
+    <tr>
+      <td>{{ item.title or item.etsy_listing_id or item.listing_id }}</td>
+      <td>{{ item.state or "neznámý" }}</td>
+      <td>{{ item.views if item.views is not none else "neznámé" }}</td>
+      <td>{{ item.favorites if item.favorites is not none else "neznámé" }}</td>
+      <td>{{ item.orders if item.orders is not none else "neznámé" }}</td>
+      <td>{% for currency, amount in item.revenue.items() %}{{ amount }} {{ currency }}{% if not loop.last %}, {% endif %}{% else %}neznámé{% endfor %}</td>
+      <td>{{ item.favorites_per_view if item.favorites_per_view is not none else "neznámé" }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
 {% endif %}
 
 <h2>Diagnostika (hypotézy, ne závěry)</h2>

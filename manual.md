@@ -32,10 +32,13 @@ vrstvy:
   neznámé skóre je na konci a stav schválení výroby je viditelný.
 - `/manager/approvals` – čekající schválení bran s tlačítky
   schválit/zamítnout; schválení platí 30 dní a je jednorázové.
-- `/manager/analytics` – KPI a diagnostické hypotézy za období; chybějící
-  data zůstávají neznámá, nevymýšlejí se. CSV exporty návštěvnosti
-  (Etsy Stats) a objednávek (Shop Manager) se importují formulářem
-  na téže stránce.
+- `/manager/analytics` – KPI, zdroje návštěvnosti, vyhledávací fráze,
+  tabulka listingů a diagnostické hypotézy za období; chybějící data
+  zůstávají neznámá, nevymýšlejí se. Etsy Stats nemá CSV export
+  návštěvnosti, proto se snapshot (celek, zdroje, listingy, fráze)
+  importuje CSV formulářem na téže stránce nebo přes MCP podle
+  `docs/navstevnost-analytika.md`; objednávky se dál importují
+  z CSV exportu Shop Manageru.
 - `/manager/monitoring` – offline provozní kontroly: databáze
   (existence/integrita), úlohy, čekající schválení, stáří zálohy, volné
   místo na disku, přítomnost klíčů/tokenu (jen ano/ne, hodnoty se

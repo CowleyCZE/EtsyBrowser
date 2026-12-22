@@ -28,9 +28,9 @@ a schvalovací/licenční brány řídicí vrstvy platí stejně jako v GUI.
 | `GET /manager/opportunities` | Fronta příležitostí podle skóre | `manager_opportunity_queue` | Zápisy příležitostí viz sekce bez GUI routy (115). |
 | `GET /manager/approvals` | Čekající schválení majitele | `manager_pending_approvals` | Žádost zakládá `manager_request_approval`. |
 | `POST /manager/approvals/{id}/decide` | Rozhodnutí o schválení | **VÝJIMKA** — rozhoduje jen majitel | MCP rozhodnutí nevystavuje; schválení/veto jen v GUI (owner authority). |
-| `POST /manager/analytics/import-traffic` | Import CSV návštěvnosti | `manager_analytics_import_traffic` (115) | Obsah CSV místo uploadu souboru z prohlížeče. |
+| `POST /manager/analytics/import-traffic` | Import snapshotu návštěvnosti CSV | `manager_analytics_import_traffic` (115, 123) | Obsah CSV místo uploadu souboru z prohlížeče; dimenze shop_total/traffic_source/listing/listing_source/search_term. |
 | `POST /manager/analytics/import-orders` | Import CSV objednávek | `manager_analytics_import_orders` (115) | Totéž pro objednávky. |
-| `GET /manager/analytics` | KPI dashboard a diagnostika | `manager_analytics_dashboard`, `manager_weekly_report` | Období jako query parametry stránky. |
+| `GET /manager/analytics` | KPI dashboard, zdroje, fráze, listingy a diagnostika | `manager_analytics_dashboard`, `manager_weekly_report` | Období jako query parametry stránky. |
 | `GET /manager/monitoring` | Provozní monitoring | `manager_monitoring`, `etsybrowser_health` | Health navíc commit/uptime/scope bez tajemství. |
 | `GET /etsy` | Stav připojení, OAuth, sync report | `etsy_status`, `dashboard` (sync report), `etsy_test_connection` (116, OAuth stav) | Hodnoty tokenů se nevrací. |
 | `POST /etsy/test` | Test spojení s Etsy API | `etsy_test_connection` (116) | Živé get_shop_info + stav tokenu/OAuth. |

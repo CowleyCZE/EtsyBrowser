@@ -115,7 +115,8 @@ def test_kpi_without_traffic_conversion_unknown(conn):
 def test_weekly_report_and_diagnostics(conn):
     analytics.import_traffic(conn, [{
         "etsy_listing_id": 111, "period_start": "2026-12-07",
-        "period_end": "2026-12-13", "visits": 300, "favorites": 4}],
+        "period_end": "2026-12-13", "visits": 300, "favorites": 4,
+            "orders_count": 0}],
         source="shop_manager")
     conn.execute(
         "INSERT INTO tasks (title, owner, priority) VALUES "
@@ -184,11 +185,12 @@ def test_kpi_celek_a_rozpad_se_nescitaji(conn):
          "favorites": 6}],  # rozpad po listingu
         source="shop_manager")
     kpi = analytics.kpi_dashboard(conn, "2026-12-07", "2026-12-13")
-    # 250 + 200 by data započetlo dvakrát; součet i konverze neznámé.
-    assert kpi["visits"] is None and kpi["views"] is None
-    assert kpi["conversion_rate"] is None
+    # Celek je kanonický, rozpad se k němu nepřičítá. Nesouhlasící
+    # rozpad se ale označí jako neúplný.
+    assert kpi["visits"] == 250 and kpi["views"] == 300
+    assert kpi["conversion_rate"] == round(2 / 250, 4)
     assert kpi["traffic_incomplete"] is True
-    assert any("celek i rozpad" in u for u in kpi["unknown"])
+    assert any("rozpad views" in u for u in kpi["unknown"])
 
 
 def test_kpi_rozpad_bez_celku_se_scita(conn):
@@ -292,3 +294,137 @@ def test_import_stejnych_polozek_a_validace(conn):
     assert conn.execute(
         "SELECT COUNT(*) FROM orders WHERE etsy_receipt_id = 9102"
     ).fetchone()[0] == 0
+
+
+def _snapshot_rows():
+    period = {"period_start": "2026-11-23", "period_end": "2026-12-22"}
+    return [
+        {**period, "dimension": "shop_total", "visits": 7, "views": 6,
+         "favorites": 0, "orders_count": 0, "revenue_amount": 0,
+         "revenue_currency": "EUR", "conversion_rate": "0%"},
+        {**period, "dimension": "traffic_source",
+         "traffic_source": "Etsy app and pages", "visits": 1},
+        {**period, "dimension": "traffic_source",
+         "traffic_source": "Etsy Search", "visits": 0},
+        {**period, "dimension": "traffic_source",
+         "traffic_source": "Etsy marketing and SEO", "visits": 3},
+        {**period, "dimension": "traffic_source",
+         "traffic_source": "Direct and referral traffic", "visits": 3},
+        {**period, "dimension": "listing", "etsy_listing_id": 111,
+         "listing_title": "Obraz", "listing_state": "active",
+         "views": 3, "favorites": 0, "orders_count": 0,
+         "revenue_amount": 0, "revenue_currency": "EUR"},
+        {**period, "dimension": "listing",
+         "listing_title": "Neuschwanstein Castle Art Print",
+         "listing_state": "expired", "views": 3, "favorites": 0,
+         "orders_count": 0, "revenue_amount": 0,
+         "revenue_currency": "EUR"},
+    ]
+
+
+def test_snapshot_stats_dimense_se_nescitaji_a_import_je_idempotentni(conn):
+    rows = _snapshot_rows()
+    first = analytics.import_traffic(
+        conn, rows, source="shop_manager_stats_snapshot")
+    second = analytics.import_traffic(
+        conn, rows, source="shop_manager_stats_snapshot")
+    assert first == {"new": 7, "updated": 0, "skipped": 0,
+                     "unresolved": 1}
+    assert second == {"new": 0, "updated": 7, "skipped": 0,
+                      "unresolved": 1}
+    assert conn.execute(
+        "SELECT COUNT(*) FROM traffic_analytics").fetchone()[0] == 7
+
+    kpi = analytics.kpi_dashboard(conn, "2026-11-23", "2026-12-22")
+    assert kpi["exact_snapshot"] is True
+    assert kpi["visits"] == 7 and kpi["views"] == 6
+    assert kpi["favorites"] == 0 and kpi["orders"] == 0
+    assert kpi["orders_known"] is True
+    assert kpi["conversion_rate"] == 0
+    assert kpi["views_per_visit"] == round(6 / 7, 4)
+    assert kpi["revenue"] == {"EUR": 0.0}
+    assert kpi["traffic_incomplete"] is False
+    assert {item["traffic_source"]: item["visits"]
+            for item in kpi["traffic_source_breakdown"]} == {
+                "etsy_app_and_pages": 1,
+                "etsy_search": 0,
+                "etsy_marketing_and_seo": 3,
+                "direct_and_referral": 3,
+            }
+    expired = [item for item in kpi["listings"]
+               if item["state"] == "expired"]
+    assert len(expired) == 1 and expired[0]["views"] == 3
+    assert expired[0]["listing_id"] is None
+
+    report = analytics.weekly_report(conn, "2026-11-23", "2026-12-22")
+    assert "| Visits | 7 |" in report
+    assert "## Zdroje návštěvnosti" in report
+    assert "Neuschwanstein Castle Art Print" in report
+    assert "chybí data návštěvnosti" not in report
+
+
+def test_presny_snapshot_ma_prednost_pred_kratsim_obdobim(conn):
+    analytics.import_traffic(
+        conn, _snapshot_rows(), source="shop_manager_stats_snapshot")
+    analytics.import_traffic(conn, [
+        {"period_start": "2024-01-01", "period_end": "2026-12-22",
+         "dimension": "shop_total", "visits": 62, "views": 59,
+         "favorites": 0, "orders_count": 3, "revenue_amount": 13.90,
+         "revenue_currency": "EUR"},
+        {"period_start": "2024-01-01", "period_end": "2026-12-22",
+         "dimension": "traffic_source", "traffic_source": "Etsy Search",
+         "visits": 9},
+        {"period_start": "2024-01-01", "period_end": "2026-12-22",
+         "dimension": "search_term", "traffic_source": "Etsy Search",
+         "search_term": "dunrobin castle", "visits": 2},
+        {"period_start": "2024-01-01", "period_end": "2026-12-22",
+         "dimension": "listing", "etsy_listing_id": 111,
+         "listing_title": "Obraz", "listing_state": "active",
+         "views": 36, "favorites": 0, "orders_count": 1,
+         "revenue_amount": 5.50, "revenue_currency": "EUR"},
+    ], source="shop_manager_stats_snapshot")
+
+    all_time = analytics.kpi_dashboard(conn, "2024-01-01", "2026-12-22")
+    assert all_time["visits"] == 62 and all_time["views"] == 59
+    assert all_time["orders"] == 3
+    assert all_time["revenue"] == {"EUR": 13.9}
+    assert all_time["search_terms"] == [{
+        "traffic_source": "etsy_search",
+        "search_term": "dunrobin castle", "visits": 2}]
+    # Kratší období se z all-time snapshotu nedopočítává ani se k němu
+    # nepřičítá; přesný last-30-days snapshot zůstává samostatný.
+    last_30 = analytics.kpi_dashboard(conn, "2026-11-23", "2026-12-22")
+    assert last_30["visits"] == 7 and last_30["orders"] == 0
+
+
+def test_snapshot_csv_aliasy_a_validace(conn, tmp_path):
+    path = tmp_path / "snapshot.csv"
+    path.write_text(
+        "period_start,period_end,dimension,listing,state,views,"
+        "favorites,orders,revenue,currency,search term,visits\n"
+        "2026-12-01,2026-12-07,listing,Obraz,active,10,2,1,5.50,EUR,,"
+        "\n"
+        "2026-12-01,2026-12-07,search_term,,,,,,,,dunrobin castle,2\n"
+        "2026-12-01,2026-12-07,listing,Chybný,active,-1,0,0,0,EUR,,\n",
+        encoding="utf-8")
+    report = analytics.import_traffic_csv(
+        conn, path, source="shop_manager_stats_snapshot")
+    assert report["new"] == 2 and report["skipped"] == 1
+    assert report["unresolved"] == 1
+    kpi = analytics.kpi_dashboard(conn, "2026-12-01", "2026-12-07")
+    assert kpi["views"] == 10 and kpi["favorites"] == 2
+    assert kpi["search_terms"][0]["search_term"] == "dunrobin castle"
+
+
+def test_sirsi_dashboard_nezdvoji_all_time_a_last_30_snapshot(conn):
+    analytics.import_traffic(
+        conn, _snapshot_rows(), source="shop_manager_stats_snapshot")
+    analytics.import_traffic(conn, [{
+        "period_start": "2024-01-01", "period_end": "2026-12-22",
+        "dimension": "shop_total", "visits": 62, "views": 59,
+        "favorites": 0, "orders_count": 3, "revenue_amount": 13.90,
+        "revenue_currency": "EUR",
+    }], source="shop_manager_stats_snapshot")
+    kpi = analytics.kpi_dashboard(conn, "2024-01-01", "2026-12-31")
+    assert kpi["visits"] == 62 and kpi["views"] == 59
+    assert kpi["traffic_incomplete"] is True

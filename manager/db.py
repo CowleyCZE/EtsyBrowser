@@ -1012,6 +1012,51 @@ ALTER TABLE listings ADD COLUMN files_uploaded INTEGER
     CHECK (files_uploaded IS NULL OR files_uploaded IN (0, 1));
 """
 
+# v10 (22. 12. 2026, bod 123): snapshot návštěvnosti z Etsy Stats.
+# Shop Manager nemá CSV export návštěvnosti, proto jeden import musí
+# umět nést celek obchodu, rozpad po zdrojích, rozpad po listinzích
+# a vyhledávací fráze za totéž období, aniž by se dashboardu sčítaly
+# dvakrát. dimension rozlišuje význam řádku; listing_title/state a
+# etsy_listing_id zachovají i listing, který zatím není v lokální
+# evidenci (např. expirovaný). orders_count/revenue_* jsou agregáty
+# ze Stats, ne náhrada detailních objednávek z orders/order_items.
+_SCHEMA_V10 = """
+ALTER TABLE traffic_analytics ADD COLUMN dimension TEXT
+    NOT NULL DEFAULT 'shop_total'
+    CHECK (dimension IN ('shop_total', 'traffic_source', 'listing',
+                         'listing_source', 'search_term'));
+ALTER TABLE traffic_analytics ADD COLUMN etsy_listing_id INTEGER
+    CHECK (etsy_listing_id IS NULL OR etsy_listing_id > 0);
+ALTER TABLE traffic_analytics ADD COLUMN listing_title TEXT;
+ALTER TABLE traffic_analytics ADD COLUMN listing_state TEXT;
+ALTER TABLE traffic_analytics ADD COLUMN search_term TEXT;
+ALTER TABLE traffic_analytics ADD COLUMN orders_count INTEGER
+    CHECK (orders_count IS NULL OR orders_count >= 0);
+ALTER TABLE traffic_analytics ADD COLUMN revenue_amount REAL
+    CHECK (revenue_amount IS NULL OR revenue_amount >= 0);
+ALTER TABLE traffic_analytics ADD COLUMN revenue_currency TEXT;
+UPDATE traffic_analytics SET dimension = CASE
+    WHEN listing_id IS NOT NULL AND COALESCE(traffic_source, '') <> ''
+        THEN 'listing_source'
+    WHEN listing_id IS NOT NULL THEN 'listing'
+    WHEN COALESCE(traffic_source, '') <> '' THEN 'traffic_source'
+    ELSE 'shop_total'
+END;
+UPDATE traffic_analytics SET etsy_listing_id = (
+    SELECT l.etsy_listing_id FROM listings l
+    WHERE l.id = traffic_analytics.listing_id)
+WHERE listing_id IS NOT NULL;
+DROP INDEX idx_traffic_identity;
+CREATE UNIQUE INDEX idx_traffic_identity ON traffic_analytics(
+    dimension, COALESCE(listing_id, -1),
+    COALESCE(etsy_listing_id, -1),
+    lower(COALESCE(listing_title, '')), period_start, period_end,
+    COALESCE(source, ''), COALESCE(traffic_source, ''),
+    lower(COALESCE(search_term, '')));
+CREATE INDEX idx_traffic_period_dimension
+    ON traffic_analytics(period_start, period_end, dimension);
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
@@ -1024,6 +1069,7 @@ MIGRATIONS: list[tuple[int, str]] = [
     (7, _SCHEMA_V7),
     (8, _SCHEMA_V8),
     (9, _SCHEMA_V9),
+    (10, _SCHEMA_V10),
 ]
 
 

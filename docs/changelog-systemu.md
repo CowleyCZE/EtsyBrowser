@@ -310,6 +310,19 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
 - Bod 120 ve vyvoj.md přečíslovaný z duplicitního 110; živé převzetí
   Two Storks at Sunset (4644057214) po pushi a aktualizaci notebooku.
 
+## v2.16 — cloud záloha uzavřená a snapshot návštěvnosti (22. 12. 2026)
+
+- Body 19/76 uzavřené po první ověřené šifrované záloze na Google
+  Drive, úspěšném testu obnovy na kopii a potvrzení majitele, že
+  týdenní systemd timer je enabled i active.
+- Bod 123: migrace v10 a snapshot návštěvnosti z Etsy Stats
+  (celek, zdroje, listingy, listing+zdroj a vyhledávací fráze jako
+  samostatné dimenze), GUI/MCP import, dashboard a týdenní report
+  bez dvojího započtení. Stats nemá CSV export návštěvnosti;
+  postup a baseline jsou v `docs/navstevnost-analytika.md`.
+- Schválené body přímého generování 124–129 a volitelný bod 130
+  pro denní API snapshoty views/favorites zapsané do `vyvoj.md`.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

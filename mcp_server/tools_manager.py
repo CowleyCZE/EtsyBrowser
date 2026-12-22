@@ -1068,8 +1068,11 @@ _ORDER_ITEM_KEYS = frozenset({
     "title", "quantity", "unit_price", "discount", "etsy_listing_id",
     "sku", "external_key"})
 _TRAFFIC_RECORD_KEYS = frozenset({
-    "period_start", "period_end", "visits", "views", "favorites",
-    "conversion_rate", "traffic_source", "etsy_listing_id", "sku"})
+    "period_start", "period_end", "dimension", "visits", "views",
+    "favorites", "conversion_rate", "traffic_source",
+    "etsy_listing_id", "sku", "listing_title", "listing_state",
+    "search_term", "orders_count", "orders", "revenue_amount",
+    "revenue", "revenue_currency", "currency"})
 
 
 def _parse_csv_text(csv_text: str, aliases: dict) -> List[dict]:
@@ -1203,9 +1206,13 @@ def manager_analytics_import_traffic(records: Optional[List[dict]] = None,
                                      idempotency_key: str = "") -> dict:
     """Idempotentní import návštěvnosti z records, nebo csv_text.
 
-    Zdroj dat (source) je povinný. Záznam: {period_start, period_end,
-    visits, views, favorites, conversion_rate, traffic_source,
-    etsy_listing_id|sku}; chybějící metrika zůstává neznámá.
+    Zdroj dat (source) je povinný. Záznam snapshotu: {period_start,
+    period_end, dimension: shop_total|traffic_source|listing|
+    listing_source|search_term, visits, views, favorites,
+    conversion_rate, traffic_source, etsy_listing_id|sku,
+    listing_title, listing_state, search_term, orders_count,
+    revenue_amount, revenue_currency}; chybějící metrika zůstává
+    neznámá a dimenze se v dashboardu nesčítají dohromady.
     """
     from manager import analytics
 

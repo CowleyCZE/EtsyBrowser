@@ -1,5 +1,5 @@
 # Datový slovník řídicí vrstvy (bod 72)
-Stav k 22. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py` (migrace v1–v9; v8 vazby listingů, v9 licenční assety a files_uploaded z bodu 96); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
+Stav k 22. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py` (migrace v1–v10; v8 vazby listingů, v9 licenční assety a files_uploaded z bodu 96, v10 snapshot návštěvnosti z bodu 123); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
 ## Typy informací
 | `info_type` | Význam | Pravidlo |
 |---|---|---|
@@ -496,7 +496,7 @@ Zdroj plnění: úlohy řídicí vrstvy (např. úloha výroby po schválení).
 | `updated_at` | TEXT | ano | výchozí datetime('now') |
 
 ### `traffic_analytics`
-Zdroj plnění: import návštěvnosti z exportu (`import_traffic[_csv]`).
+Zdroj plnění: snapshot návštěvnosti z Etsy Stats (`import_traffic[_csv]`, bod 123). Stats nemá CSV export návštěvnosti; celek, zdroje, listingy a fráze jsou samostatné dimenze a dashboard je nesčítá dohromady. Postup je v `docs/navstevnost-analytika.md`.
 | Pole | Typ | Povinné | Vazba / poznámka |
 |---|---|---|---|
 | `id` | INTEGER | ano | primární klíč |
@@ -507,15 +507,23 @@ Zdroj plnění: import návštěvnosti z exportu (`import_traffic[_csv]`).
 | `views` | INTEGER | ne | — |
 | `favorites` | INTEGER | ne | — |
 | `conversion_rate` | REAL | ne | — |
-| `traffic_source` | TEXT | ano | výchozí '' |
-| `source` | TEXT | ne | — |
+| `traffic_source` | TEXT | ano | výchozí ''; normalizovaný zdroj návštěvnosti |
+| `source` | TEXT | ne | zdroj dat importu, např. shop_manager_stats_snapshot |
 | `imported_at` | TEXT | ano | výchozí datetime('now') |
+| `dimension` | TEXT | ano | shop_total / traffic_source / listing / listing_source / search_term (v10) |
+| `etsy_listing_id` | INTEGER | ne | Etsy ID snapshotu i bez lokální vazby (v10) |
+| `listing_title` | TEXT | ne | titul listingu ze Stats, vč. expirovaného (v10) |
+| `listing_state` | TEXT | ne | stav listingu ze Stats (v10) |
+| `search_term` | TEXT | ne | vyhledávací fráze (v10) |
+| `orders_count` | INTEGER | ne | agregované objednávky ze Stats, ne detailní orders (v10) |
+| `revenue_amount` | REAL | ne | agregovaná revenue ze Stats (v10) |
+| `revenue_currency` | TEXT | ne | měna revenue_amount (v10) |
 
 ## Klíčové vazby a jedinečnost
 - `products.sku` je jedinečné; produkt váže složku skladu, nápad, soubory, licence a listingy.
 - `listings.etsy_listing_id` je jedinečné (prevence duplicitních draftů), listing patří produktu.
 - `product_files` je jedinečné podle `(product_id, path)`; `research_runs` podle `(result_file_path, run_at)`.
-- `traffic_analytics` je jedinečné podle listingu, období, zdroje a zdroje návštěvnosti; `order_items.external_key` je jedinečný, je-li vyplněn.
+- `traffic_analytics` je jedinečné podle dimenze, listingu/Etsy ID/titulu, období, zdroje dat, zdroje návštěvnosti a fráze; `order_items.external_key` je jedinečný, je-li vyplněn.
 - `approvals` povoluje jen typy `production`, `publication`, `price_change`, `deletion` a rozhodnutí `pending`/`approved`/`rejected`; schválení platí 30 dní (`expires_at`) a je jednorázové (`consumed_at`).
 - Migrace v7 přidává CHECK constrainty (nezáporné ceny/skóre/metriky, rozsahy skóre a jistoty, `valid_to >= valid_from`, období) a unikátní indexy identity klíčových slov, nik, příležitostí, sazeb, návštěvnosti (včetně NULL listingu), výzkumů a snapshotů konkurence.
 - Checklist je jedinečný podle `(product_id, product_type)`, lokalizace podle `(listing_id, language)`, verze listingu podle `(listing_id, version)`, sezónní událost podle `(name, country, event_date)`.

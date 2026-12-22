@@ -285,7 +285,8 @@ async def _manager_csv_import(request: Request, kind: str):
     form = await request.form()
     upload = form.get("file")
     source = str(form.get("source", "")).strip() or (
-        "etsy_stats_export" if kind == "traffic" else "shop_manager_export")
+        "shop_manager_stats_snapshot" if kind == "traffic"
+        else "shop_manager_export")
     filename = getattr(upload, "filename", "") or ""
     if upload is None or not filename.lower().endswith(".csv"):
         return redirect("/manager/analytics",
