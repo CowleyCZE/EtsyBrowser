@@ -14,3 +14,9 @@ návod `docs/muse-ovladani-navod.md`); katalog nástrojů
 `dry_run=True` (předkontrola s blokery + `confirm_token`), živé
 provedení jen po schválení majitele; ostatní zápisy mají volitelný
 `dry_run` a `idempotency_key`.
+Přenos souborů přes MCP (bod 117) jen nástroji `file_*` do povolených
+cílů (fronta/produkt/importy) s karanténou a SHA-256; tajemství se
+nikdy nepřenášejí. Vzdálená aktualizace (bod 118) jen
+`etsybrowser_system_update` dvoufázově a na výslovný pokyn majitele;
+akceptační scénář celého ovládání je v
+`docs/akceptace-muse-ovladani.md` (bod 119).

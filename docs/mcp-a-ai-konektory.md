@@ -24,12 +24,19 @@ server (MCP-2).
   evidence, lokalizace, verze a vazby listingů, ověření záloh, obnova
   DB) a živého Etsy/ostatních (update/deaktivace listingu, taxonomie,
   nastavení netajných voleb, CSV, migrace, dashboard, Selenium uploader
-  jen draft). Tabulka pokrytí GUI rout je v `docs/mcp-pokryti-gui.md`;
+  jen draft). Bod 117 přidal přenos souborů (`file_list`,
+  `file_download` s offset/limitem a SHA-256, `file_preview` jako
+  JPEG náhled, chunk upload `file_upload_begin/chunk/commit/abort`
+  s karanténou, hashem a whitelistem cílů fronta/produkt/importy;
+  tajemství se nikdy nepřenášejí). Bod 118 přidal vzdálenou
+  aktualizaci `etsybrowser_system_update` (X dvoufázově, ff-only,
+  dirty tree odmítnut, restart služeb a ověření přes health;
+  stav `etsybrowser_system_update_status`). Tabulka pokrytí GUI rout je v `docs/mcp-pokryti-gui.md`;
   výjimky majitele: rozhodování schválení, OAuth, tajné hodnoty,
   Selector Recorder (interaktivní), schválení lokalizace. Živé Etsy
   nástroje a destruktivní akce mají dvoufázové potvrzení (dry-run s blokery
   vydá jednorázový `confirm_token`); ostatní zápisy mají volitelný
-  `dry_run` a `idempotency_key`. Katalog všech 160 nástrojů s risk
+  `dry_run` a `idempotency_key`. Katalog všech 169 nástrojů (R78/W67/X17/D7) s risk
   třídami R/W/X/D je v `docs/mcp-tool-catalog.json`.
 - **Povinné nástroje pro ChatGPT Deep Research:** `search` (prohledá katalog
   produktů, výzkumy a nástroje) a `fetch_resource` (načte produkt, výzkum,
@@ -88,9 +95,12 @@ krok za krokem pro majitele: `docs/muse-ovladani-navod.md`.
 
 ## Vzdálené napojení přes Cloudflare Tunnel (alternativa)
 
-Veřejný tunel je pro Muse nevhodný a zbytečný (notebook je v tailnetu);
-ponechán jen jako alternativa pro jiné klienty s varováním: veřejná URL
-+ silný klíč + Cloudflare Access jsou povinné.
+**Varování:** veřejný tunel je pro Muse nevhodný a zbytečný
+(notebook je v tailnetu, primární cesta je Tailscale Serve výše).
+Ponechán jen jako alternativa pro jiné klienty, kteří do tailnetu
+nemohou: vystavuje server na veřejnou URL, takže silný klíč podle
+scope a Cloudflare Access jsou povinné a tunel se má vypnout, jakmile
+není potřeba. Nikdy přes něj nepoužívat admin klíč.
 
 1. Nainstalujte `cloudflared` (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/).
 2. Rychlý dočasný tunel (URL se změní po restartu):

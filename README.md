@@ -84,8 +84,10 @@ vypnout env proměnnou. Vystavení pro Muse jen cestou `/mcp` přes
 Tailscale Serve: `bash deploy/muse-setup.sh` a
 [docs/muse-ovladani-navod.md](./docs/muse-ovladani-navod.md); napojení
 dalších klientů: [docs/mcp-a-ai-konektory.md](./docs/mcp-a-ai-konektory.md).
-160 nástrojů (R74/W63/X16/D7) pokrývá výrobu, produkty/mockupy,
-manager zápisy i živý Etsy; tabulka pokrytí GUI rout a výjimek
+169 nástrojů (R78/W67/X17/D7) pokrývá výrobu, produkty/mockupy,
+manager zápisy, živý Etsy, přenos souborů (chunk upload/download
+s hashem a karanténou) i vzdálenou aktualizaci; tabulka pokrytí
+GUI rout a výjimek
 majitele je v [docs/mcp-pokryti-gui.md](./docs/mcp-pokryti-gui.md),
 katalog v `docs/mcp-tool-catalog.json`.
 

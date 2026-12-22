@@ -24,7 +24,8 @@ logger = setup_logger("mcp_server")
 
 _PROCESS_START = time.monotonic()
 
-SENSITIVE_ARG_MARKS = ("token", "secret", "password", "key", "credential")
+SENSITIVE_ARG_MARKS = ("token", "secret", "password", "key", "credential",
+                       "data_base64", "image_base64")
 _ARGS_SUMMARY_LIMIT = 500
 
 
@@ -1697,15 +1698,19 @@ TOOLS: Dict[str, Callable] = {
 # Risk třídy/confirm/open-world jsou v access.py (hlídá katalog test).
 from mcp_server import (  # noqa: E402
     tools_etsy,
+    tools_files,
     tools_manager,
     tools_production,
     tools_products,
+    tools_system,
 )
 
 TOOLS.update(tools_production.TOOLS_113)
 TOOLS.update(tools_products.TOOLS_114)
 TOOLS.update(tools_manager.TOOLS_115)
 TOOLS.update(tools_etsy.TOOLS_116)
+TOOLS.update(tools_files.TOOLS_117)
+TOOLS.update(tools_system.TOOLS_118)
 
 
 def call_tool(name: str, arguments: Optional[dict] = None) -> MCPToolResult:

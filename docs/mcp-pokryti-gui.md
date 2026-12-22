@@ -1,4 +1,4 @@
-# Pokrytí GUI funkcí MCP nástroji (bod 116)
+# Pokrytí GUI funkcí MCP nástroji (body 116–118)
 
 Tabulka mapuje **všechny routy `gui/app.py`** (75 rout `@app.get`/`@app.post`
 + mount `/static`, stav main `1227743`) na MCP nástroj, nebo na zdůvodněnou
@@ -8,10 +8,9 @@ mají v sloupci „MCP nástroj / výjimka“ důvod a v poznámce náhradní ce
 Legenda původu nástroje:
 
 - bez značky — existující nástroj (`mcp_server/service_layer.py`, body do 112),
-- `(113)` až `(116)` — nový nástroj fází 3a–3d
+- `(113)` až `(118)` — nový nástroj fází 3a–5
   (`tools_production.py`, `tools_products.py`, `tools_manager.py`,
-  `tools_etsy.py`); jména bodů 113–115 sladí hlavní agent při integraci,
-  pokud se při sloučení změní,
+  `tools_etsy.py`, `tools_files.py`, `tools_system.py`),
 - **VÝJIMKA** — vědomě bez MCP nástroje (rozhodování schválení, OAuth,
   tajné hodnoty, interaktivní prohlížeč, statické soubory/šablony stránky).
 
@@ -97,13 +96,13 @@ a schvalovací/licenční brány řídicí vrstvy platí stejně jako v GUI.
 | `POST /products/{kind}/{folder}` | Úprava produktu (titulek/popis/tagy/cena) | `product_update` (114) | Lokální metadata; živý listing mění `etsy_update_listing` (116). |
 | `POST /products/{kind}/{folder}/delete` | Smazání lokálního produktu | `product_delete` (114) | D, dvoufázově + brána mazání evidovaných. |
 | `GET /media/{kind}/{folder}/{filename}` | Obrázek produktu | `product_media_get` (114) | Base64 miniatura s limitem. |
-| `GET /delivery/{kind}/{folder}/{filename}` | Delivery soubor produktu | `product_media_get` (114, `section='delivery'`), `product_media_list` (114) | Obrázky jako miniatura; ZIP/PDF jen název a velikost (obsah se přes MCP nepřenáší). |
+| `GET /delivery/{kind}/{folder}/{filename}` | Delivery soubor produktu | `product_media_get` (114, `section='delivery'`), `product_media_list` (114) | Obrázky jako miniatura; ZIP/PDF jen název a velikost (obsah ZIP/PDF přenáší `file_download` (117) po chuncích s hashem). |
 | `GET /static/*` | Statické soubory GUI (CSS/JS) | **VÝJIMKA** — statické soubory/šablony stránky | Prezentace GUI, žádná funkce projektu; data kryjí nástroje výše. |
 
 ## Funkce bez GUI routy (manager backend a ostatní)
 
 Stručně; detail a risk třídy drží katalog nástrojů. Bez značky = existující,
-`(113)`–`(116)` = nové fáze 3a–3d.
+`(113)`–`(118)` = nové fáze 3a–5.
 
 | Oblast | Funkce | MCP nástroj / výjimka |
 |---|---|---|
@@ -124,5 +123,7 @@ Stručně; detail a risk třídy drží katalog nástrojů. Bez značky = existu
 | Rozhodování | Schválení/zamítnutí bran majitelem | **VÝJIMKA** — jen majitel v GUI, MCP zakládá jen žádosti |
 | OAuth/tajemství | Získání Etsy tokenu, zápis klíčů a hesel | **VÝJIMKA** — interaktivní prohlížeč a lokální .env na notebooku |
 | Recorder | Automatická detekce selektorů | **VÝJIMKA** — interaktivní prohlížeč; stav čte `selectors_status` (116) |
-| Pending-sync | Seznam/uzavření reconciliačních záznamů (bod 107) | Bez nástroje: záznamy hlásí import/monitoring, uzavření po synchronizaci zatím jen kódem — kandidát na doplnění |
+| Pending-sync | Seznam/uzavření reconciliačních záznamů (bod 107) | `manager_pending_sync_list/resolve` (115) |
+| Přenos souborů | Upload do fronty/produktu/importů, download, náhledy, seznam souborů | `file_upload_begin/chunk/commit/abort` (117), `file_download` (117), `file_preview` (117), `file_list` (117); tajemství denylist, karanténa + SHA-256 |
+| Vzdálená aktualizace | Aktualizace notebooku z origin/main, restart služeb, health | `etsybrowser_system_update` (118, X dvoufázově, ff-only, dirty tree odmítnut), `etsybrowser_system_update_status` (118) |
 | Seed/demo data | Testovací ideje a sezónní seed v manageru | **VÝJIMKA** — vývojová/testovací data, ne provozní funkce |

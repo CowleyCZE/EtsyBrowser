@@ -10,10 +10,10 @@
       "X"
     ],
     "admin": [
+      "D",
       "R",
       "W",
-      "X",
-      "D"
+      "X"
     ]
   },
   "tools": [
@@ -352,6 +352,43 @@
       "description": "Stav serveru a projektu bez tajemství (bod 111)."
     },
     {
+      "name": "etsybrowser_system_update",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Aktualizuje EtsyBrowser z origin/main (X, dvoufázově, bod 118)."
+    },
+    {
+      "name": "etsybrowser_system_update_status",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Stav poslední vzdálené aktualizace (R, bod 118)."
+    },
+    {
       "name": "fallback_log_list",
       "risk": "R",
       "scopes": [
@@ -388,6 +425,135 @@
       "dry_run": false,
       "idempotency_key": false,
       "description": "Načte zdroj podle `id` z nástroje `search` (URI etsybrowser://…)."
+    },
+    {
+      "name": "file_download",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Část souboru z kořene jako base64 (offset/limit, max 1 MiB)."
+    },
+    {
+      "name": "file_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Soubory v kořeni (queue/warehouse/archive/research/imports)."
+    },
+    {
+      "name": "file_preview",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "JPEG miniatura obrázku (PNG/JPG) z kořene jako base64."
+    },
+    {
+      "name": "file_upload_abort",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zruší upload session a smaže její karanténu."
+    },
+    {
+      "name": "file_upload_begin",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Založí upload session do karantény; vrací session_id a chunky."
+    },
+    {
+      "name": "file_upload_chunk",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Přijme jeden 1MiB chunk uploadu (base64 + jeho SHA-256)."
+    },
+    {
+      "name": "file_upload_commit",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Dokončí upload: ověří celek a atomicky uloží do cíle."
     },
     {
       "name": "generation_bundle_start",

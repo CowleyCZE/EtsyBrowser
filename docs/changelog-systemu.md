@@ -262,6 +262,32 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   existující proof v povolených kořenech už při zápisu, mockup
   upload zdroje jen v paměti.
 
+## v2.13 — přenos souborů, vzdálená aktualizace, příprava akceptace (22. 12. 2026)
+
+- Bod 117: `mcp_server/tools_files.py` — chunk upload
+  (`file_upload_begin/chunk/commit/abort`) s karanténou
+  `data/mcp-uploads`, SHA-256 celku i chunků, limity velikosti,
+  whitelist typů podle cíle (fronta/produkt/importy), denylist
+  tajemství, zip-slip a zip-bomb ochrana, bezpečné rozbalení jen
+  do importů/produktu; download s offset/limitem a hashem, JPEG
+  náhledy s limitem rozlišení/velikosti, seznam souborů povolených
+  kořenů. Importní cesty jen povolené kořeny (body 99/102).
+- Bod 118: `mcp_server/tools_system.py` —
+  `etsybrowser_system_update` X dvoufázově (dry-run aktuální/
+  dostupné commity, ff-only pull z origin/main, dirty tree a ne-ff
+  odmítnuty, závislosti jen při změně requirements.txt, odložený
+  restart služeb etsybrowser-mcp/gui a ověření přes health,
+  výsledek v `data/system-update-result.json`,
+  `etsybrowser_system_update_status`); žádné parametry příkazu/
+  cesty/větve. Dokumentace sladěná: Tailscale Serve + Muse
+  primární, Cloudflare jen alternativa s varováním.
+- Bod 119 příprava: akceptační scénář jen přes Muse jako
+  automatizovaný test s mocky a `docs/akceptace-muse-ovladani.md`
+  se záznamem živého běhu; živý běh čeká na push, restart na
+  notebooku a schválení majitele, bod proto `[~]`.
+- Celkem 169 MCP nástrojů (R78/W67/X17/D7), katalog přegenerován,
+  tabulka pokrytí doplněná o přenos souborů a aktualizaci.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

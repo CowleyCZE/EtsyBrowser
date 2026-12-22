@@ -227,6 +227,17 @@ TOOL_RISK: Dict[str, str] = {
     "etsy_update_listing": "X",
     "etsy_deactivate_listing": "X",
     "selenium_uploader_start": "X",
+    # Bod 117 přenos souborů
+    "file_list": "R",
+    "file_download": "R",
+    "file_preview": "R",
+    "file_upload_begin": "W",
+    "file_upload_chunk": "W",
+    "file_upload_commit": "W",
+    "file_upload_abort": "W",
+    # Bod 118 vzdálená aktualizace
+    "etsybrowser_system_update_status": "R",
+    "etsybrowser_system_update": "X",
 }
 
 SCOPE_RISK = {
@@ -250,6 +261,7 @@ CONFIRM_TOOLS = frozenset({
     "products_bulk_draft",
     "queue_delete",
     "selenium_uploader_start",
+    "etsybrowser_system_update",
 })
 
 # Nástroje sahající na síť / externí svět (openWorldHint).
@@ -278,6 +290,7 @@ OPEN_WORLD_TOOLS = frozenset({
     "research_build_bundle",
     "research_start",
     "selenium_uploader_start",
+    "etsybrowser_system_update",
 })
 
 CONFIRM_TTL_SECONDS = 300
@@ -345,7 +358,7 @@ def any_key_configured(settings) -> bool:
 # ---------------------------------------------------------------------------
 
 _SENSITIVE_MARKS = ("token", "secret", "password", "key", "credential",
-                    "authorization")
+                    "authorization", "data_base64", "image_base64")
 
 
 def mask_value(name: str, value: Any) -> Any:
