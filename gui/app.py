@@ -41,6 +41,7 @@ NAV = [
     ("/manager", "Řídicí vrstva"),
     ("/manager/opportunities", "Příležitosti"),
     ("/manager/approvals", "Schválení"),
+    ("/manager/candidates", "Kandidáti"),
     ("/manager/analytics", "Analytika"),
     ("/manager/monitoring", "Monitoring"),
     ("/health", "Co doplnit"),
@@ -274,6 +275,300 @@ async def manager_approval_decide(request: Request, approval_id: int):
     label = "schváleno" if decision == "approved" else "zamítnuto"
     return redirect("/manager/approvals",
                     f"Schválení #{approval_id} bylo {label}.")
+
+
+# --- Řídicí vrstva: kandidáti přímého generování (bod 126) ---
+def _candidate_roots():
+    return [core.WAREHOUSE_DIR, core.TO_EDIT_DIR.parent, core.ARCHIVE_DIR,
+            tasks.RESEARCH_DIR, core.PROJECT_ROOT / "data"]
+
+
+def _optional_int(value):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    parsed = int(text)
+    if parsed <= 0:
+        raise ValueError("ID musí být kladné celé číslo.")
+    return parsed
+
+
+def _candidates_redirect(product_id=None, batch_id=None, status="",
+                         msg=None, kind="ok"):
+    params = []
+    if product_id:
+        params.append(f"product_id={int(product_id)}")
+    if batch_id:
+        params.append(f"batch_id={int(batch_id)}")
+    if status:
+        params.append(f"status={quote(status)}")
+    path = "/manager/candidates"
+    if params:
+        path += "?" + "&".join(params)
+    return redirect(path, msg, kind)
+
+
+@app.get("/manager/candidates", response_class=HTMLResponse)
+def manager_candidates_page(request: Request, product_id: str = "",
+                            batch_id: str = "", status: str = ""):
+    """Kontaktní list kandidátů a lidský výběr majitele (bod 126)."""
+    from manager import db as manager_db, generation_evidence
+    from manager import queries as manager_queries
+
+    data = {"db_exists": False, "schema_ready": False, "products": [],
+            "batches": [], "candidates": [], "retention": None,
+            "db_error": "", "period_error": ""}
+    try:
+        selected_product = _optional_int(product_id)
+        selected_batch = _optional_int(batch_id)
+    except ValueError:
+        selected_product = selected_batch = None
+        data["period_error"] = "Filtr produktu/dávky musí být kladné ID."
+    selected_status = status.strip().lower()
+    db_path = manager_queries.manager_db_path()
+    data["db_exists"] = db_path.is_file()
+    if data["db_exists"]:
+        try:
+            conn = manager_db.connect(db_path)
+            try:
+                data["products"] = [dict(row) for row in conn.execute(
+                    "SELECT id, sku, name, product_folder_path "
+                    "FROM products ORDER BY id DESC LIMIT 200")]
+                data["schema_ready"] = \
+                    generation_evidence._has_batch_schema(conn)
+                if data["schema_ready"]:
+                    data["batches"] = generation_evidence.list_generation_batches(
+                        conn, product_id=selected_product,
+                        limit=50)["batches"]
+                    listed = generation_evidence.list_generation_candidates(
+                        conn, product_id=selected_product,
+                        batch_id=selected_batch,
+                        status=selected_status or None, limit=100,
+                        allowed_roots=_candidate_roots())
+                    data["candidates"] = listed["candidates"]
+                    data["candidate_total"] = listed["total"]
+                    data["retention"] = generation_evidence.retention_preview(
+                        conn, batch_id=selected_batch,
+                        product_id=selected_product,
+                        allowed_roots=_candidate_roots())
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001 - stránka nesmí spadnout
+            logger.exception("Stránka kandidátů selhala")
+            return _manager_error_page(request, _MANAGER_DB_ERROR)
+    return _manager_render(
+        request, "candidates.html", data,
+        selected_product=selected_product, selected_batch=selected_batch,
+        selected_status=selected_status)
+
+
+@app.post("/manager/candidates/migrate")
+def manager_candidates_migrate():
+    from manager import db as manager_db, queries as manager_queries
+
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return redirect("/manager", "Databáze zatím neexistuje; "
+                        "nejdřív importuj sklad.", "bad")
+    try:
+        manager_db.migrate(db_path)
+    except Exception:  # noqa: BLE001
+        logger.exception("Migrace databáze kandidátů selhala")
+        return _candidates_redirect(msg=_MANAGER_DB_ERROR, kind="bad")
+    return _candidates_redirect(
+        msg="Databáze byla aktualizována na schéma kandidátů.")
+
+
+@app.post("/manager/candidates/batches")
+async def manager_candidate_batch_create(request: Request):
+    from manager import db as manager_db, generation_evidence
+    from manager import queries as manager_queries
+
+    form = await request.form()
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return redirect("/manager", "Databáze zatím neexistuje; "
+                        "nejdřív importuj sklad.", "bad")
+    try:
+        product_id = _optional_int(form.get("product_id"))
+        if product_id is None:
+            raise ValueError("Vyber produkt dávky.")
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            batch = generation_evidence.create_generation_batch(
+                conn, product_id,
+                original_prompt=str(form.get("original_prompt", "")),
+                submitted_prompt=str(form.get("submitted_prompt", "")),
+                negative_prompt=str(form.get("negative_prompt", "")),
+                title=str(form.get("title", "")),
+                theme=str(form.get("theme", "")),
+                requested_count=int(form.get("requested_count") or 8),
+                retention_days=int(form.get("retention_days") or 14),
+                created_by="owner")
+        finally:
+            conn.close()
+    except (TypeError, ValueError, PermissionError) as exc:
+        return _candidates_redirect(msg=str(exc), kind="bad")
+    except Exception:  # noqa: BLE001
+        logger.exception("Založení dávky kandidátů selhalo")
+        return _candidates_redirect(msg=_MANAGER_DB_ERROR, kind="bad")
+    return _candidates_redirect(
+        product_id=batch["product_id"], batch_id=batch["id"],
+        msg=f"Dávka kandidátů #{batch['id']} byla založena.")
+
+
+@app.post("/manager/candidates/{candidate_id}/decide")
+async def manager_candidate_decide(request: Request, candidate_id: int):
+    """Kontroly a výběr/zamítnutí kandidáta majitelem v GUI."""
+    from manager import db as manager_db, generation_evidence
+    from manager import queries as manager_queries
+
+    form = await request.form()
+    decision = str(form.get("decision", "checks")).strip().lower()
+    note = str(form.get("note", "")).strip()
+    edits = str(form.get("edits_note", "")).strip() or None
+    try:
+        product_id = _optional_int(form.get("product_id"))
+        batch_id = _optional_int(form.get("batch_id"))
+    except ValueError:
+        product_id = batch_id = None
+    status = str(form.get("status", "")).strip().lower()
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return redirect("/manager", "Databáze zatím neexistuje.", "bad")
+    try:
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            checks = {
+                key: str(form.get(key, "unknown")).strip().lower()
+                for key in generation_evidence.CHECK_KEYS}
+            generation_evidence.set_candidate_checks(
+                conn, candidate_id, checks, actor="owner")
+            if decision == "select":
+                generation_evidence.select_candidate(
+                    conn, candidate_id, note=note, edits_note=edits,
+                    actor="owner")
+                message = f"Kandidát #{candidate_id} byl vybrán."
+            elif decision == "reject":
+                generation_evidence.reject_candidate(
+                    conn, candidate_id, reason=note, edits_note=edits,
+                    actor="owner")
+                message = f"Kandidát #{candidate_id} byl zamítnut."
+            elif decision == "checks":
+                message = f"Kontroly kandidáta #{candidate_id} byly uloženy."
+            else:
+                raise ValueError("Neznámé rozhodnutí kandidáta.")
+        finally:
+            conn.close()
+    except (ValueError, PermissionError) as exc:
+        return _candidates_redirect(product_id, batch_id, status,
+                                    str(exc), "bad")
+    except Exception:  # noqa: BLE001
+        logger.exception("Rozhodnutí kandidáta %s selhalo", candidate_id)
+        return _candidates_redirect(product_id, batch_id, status,
+                                    _MANAGER_DB_ERROR, "bad")
+    return _candidates_redirect(product_id, batch_id, status, message)
+
+
+@app.post("/manager/candidates/retention-cleanup")
+async def manager_candidates_retention_cleanup(request: Request):
+    from manager import db as manager_db, generation_evidence
+    from manager import queries as manager_queries
+
+    form = await request.form()
+    try:
+        product_id = _optional_int(form.get("product_id"))
+        batch_id = _optional_int(form.get("batch_id"))
+    except ValueError:
+        product_id = batch_id = None
+    status = str(form.get("status", "")).strip().lower()
+    if form.get("confirm") != "on":
+        return _candidates_redirect(
+            product_id, batch_id, status,
+            "Retenční úklid vyžaduje potvrzení zaškrtávátkem.", "bad")
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return redirect("/manager", "Databáze zatím neexistuje.", "bad")
+    try:
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            result = generation_evidence.cleanup_retention(
+                conn, batch_id=batch_id, product_id=product_id,
+                allowed_roots=_candidate_roots(), dry_run=False,
+                actor="owner")
+        finally:
+            conn.close()
+    except (ValueError, PermissionError) as exc:
+        return _candidates_redirect(product_id, batch_id, status,
+                                    str(exc), "bad")
+    except Exception:  # noqa: BLE001
+        logger.exception("Retenční úklid kandidátů selhal")
+        return _candidates_redirect(product_id, batch_id, status,
+                                    _MANAGER_DB_ERROR, "bad")
+    return _candidates_redirect(
+        product_id, batch_id, status,
+        f"Retenční úklid smazal {result['deleted_count']} souborů "
+        f"({result['deleted_bytes']} B); metadata a hashe zůstaly.")
+
+
+@app.get("/manager/candidates/{candidate_id}/thumbnail")
+def manager_candidate_thumbnail(candidate_id: int):
+    from manager import db as manager_db, generation_evidence
+    from manager import queries as manager_queries
+
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return Response(status_code=404)
+    try:
+        conn = manager_db.connect(db_path)
+        try:
+            data = generation_evidence.candidate_thumbnail_bytes(
+                conn, candidate_id, max_side=640,
+                allowed_roots=_candidate_roots())
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - miniatura nesmí shodit stránku
+        logger.exception("Miniatura kandidáta %s selhala", candidate_id)
+        data = None
+    if not data:
+        return Response(status_code=404)
+    return Response(data, media_type="image/jpeg")
+
+
+@app.get("/manager/candidates/contact-sheet")
+def manager_candidates_contact_sheet(batch_id: str = "",
+                                     product_id: str = "",
+                                     download: str = ""):
+    from manager import db as manager_db, generation_evidence
+    from manager import queries as manager_queries
+
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file():
+        return Response(status_code=404)
+    try:
+        selected_batch = _optional_int(batch_id)
+        selected_product = _optional_int(product_id)
+        conn = manager_db.connect(db_path)
+        try:
+            data, metadata = generation_evidence.render_contact_sheet_bytes(
+                conn, batch_id=selected_batch,
+                product_id=selected_product if selected_batch is None else None,
+                allowed_roots=_candidate_roots())
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        logger.exception("Kontaktní list kandidátů selhal")
+        return Response(status_code=404)
+    headers = {}
+    if download:
+        suffix = metadata.get("batch_id") or metadata.get("product_id") \
+            or "candidates"
+        headers["Content-Disposition"] = \
+            f'attachment; filename="generation-contact-sheet-{suffix}.jpg"'
+    return Response(data, media_type="image/jpeg", headers=headers)
 
 
 # --- Řídicí vrstva: import CSV z GUI (vylepšení 4) ---

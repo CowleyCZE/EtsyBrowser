@@ -1,22 +1,30 @@
-# Evidence přímého generování a licenční brána
+# Evidence přímého generování, kandidáti a licenční brána
 
-Bod 125 navazuje na registr modelů a Cloudflare klienta bodu 124.
+Body 125–126 navazují na registr modelů a Cloudflare klienta bodu 124.
 Samotné vygenerování obrázku nestačí: publikovatelný draft přímého
 generování musí mít úplný původ, výběr majitele, licenční evidenci
 kryjící hashe finálních souborů a AI disclosure v popisu.
 
 ## Tři vrstvy evidence
 
-1. **SQLite migrace v11**
+1. **SQLite migrace v11–v12**
+   - `generation_batches` (v12, bod 126): produkt, název/téma,
+     původní a přesně odeslaný prompt, negativní prompt, požadovaný
+     počet kandidátů (výchozí 8, nejvýš 24), retence nevybraných
+     souborů (výchozí 14 dní), stav
+     collecting/awaiting_selection/selected/closed a časy výběru
+     a uzavření.
    - `generation_runs`: produkt, poskytovatel, přesný model, verze
      registru, licence a URL model card/podmínek/data usage, datum
      ověření podmínek, původní prompt, přesně odeslaný prompt,
      negativní prompt, seed, guidance, kroky, rozměry, odhad a
      případná skutečná spotřeba neuronů, stav a čas generování.
-   - `generation_candidates`: běh, produkt, cesta souboru, SHA-256,
-     formát/rozměry/velikost, stav pending/selected/rejected/deleted,
-     kontroly značek/postav/textu/podobnosti, poznámka výběru nebo
-     zamítnutí, úpravy, kdo a kdy vybral a kompozice.
+   - `generation_candidates`: běh, produkt, dávka a pozice v dávce,
+     cesta souboru, SHA-256, formát/rozměry/velikost, stav
+     pending/selected/rejected/deleted, kontroly
+     značek/postav/textu/podobnosti včetně kdo a kdy je zapsal,
+     poznámka výběru nebo důvod zamítnutí, požadované úpravy, kdo
+     a kdy rozhodl, kompozice a čas/důvod retenčního smazání.
    - `products.evidence_profile`: `legacy` nebo
      `direct_generation`. Navázání běhu/kandidáta profil nastaví na
      přímé generování.
@@ -28,10 +36,11 @@ kryjící hashe finálních souborů a AI disclosure v popisu.
 
 2. **`03_Metadata/provenance.json`**
    Přenositelný doklad ve složce produktu: produkt, AI disclosure,
-   všechny běhy a kandidáti včetně zamítnutých, kontroly, výběr a
-   úpravy, finální a marketingové soubory s hashi a licenční
-   záznamy. Export je atomický a před zápisem synchronizuje
-   automatické licenční záznamy.
+   dávky, všechny běhy a kandidáti včetně zamítnutých a retenčně
+   smazaných, kontroly, výběr/zamítnutí a úpravy, finální
+   a marketingové soubory s hashi a licenční záznamy. Export je
+   atomický a před zápisem synchronizuje automatické licenční
+   záznamy.
 
 3. **`licenses_assets`**
    Vybraný kandidát automaticky vytvoří/aktualizuje záznam
@@ -40,6 +49,50 @@ kryjící hashe finálních souborů a AI disclosure v popisu.
    aktuálních finálních souborů. Font, upscaler a mockup se dokládají
    samostatně jako `font`, `upscaler` a `mockup`; hashe se spočítají
    z existujících krytých souborů, pokud je volající nedodá.
+
+## Dávky, kontaktní list a lidský výběr (bod 126)
+
+Dávka se založí v GUI `/manager/candidates` nebo MCP nástrojem
+`manager_generation_batch_create`. Založení nic negeneruje.
+Kandidáti se po generování zapisují jednotlivě s `batch_id` a
+pozicí, nebo najednou přes `manager_generation_batch_record`;
+prompt kandidáta musí sedět s přesně odeslaným promptem dávky.
+Chyba jedné položky dávkového zápisu se vrátí zvlášť a nezahodí
+ostatní kandidáty, za které už mohla být spotřebovaná kvóta.
+
+GUI i MCP umí seznam/detail dávek a kandidátů, miniatury a JPEG
+kontaktní list. Kontaktní list se ukládá do
+`03_Metadata/contact-sheets/` produktu, ukazuje pozici/ID, stav,
+seed a souhrn kontrol; chybějící, smazaný nebo hashově změněný
+soubor se vykreslí jako placeholder, ne jako platný kandidát.
+
+Kontroly značek/postav/textu/podobnosti může po vizuální kontrole
+zapsat Muse. Samotný výběr nebo zamítnutí ale vždy vyžaduje
+výslovné rozhodnutí majitele, důvod/poznámku a volitelné
+požadované lokální úpravy; v MCP se to potvrzuje
+`owner_confirmed=true` až po tomto rozhodnutí.
+
+### Retence nevybraných souborů
+
+Výchozí retence je 14 dní a nastavuje se pro dávku (0–365 dní):
+
+- vybraný kandidát se retenčně nikdy nemaže;
+- zamítnutý kandidát je způsobilý po uplynutí retence od
+  rozhodnutí majitele;
+- čekající kandidát je způsobilý až poté, co majitel v dávce
+  (nebo u kandidáta bez dávky u produktu) někoho vybral, a po
+  uplynutí retence od výběru/vzniku kandidáta;
+- před výběrem majitele se čekající soubory nemažou, aby o ně
+  majitel nepřišel dřív, než je uvidí.
+
+Úklid má vždy náhled. Mažou se jen soubory v povolených kořenech,
+jejichž aktuální SHA-256 sedí s evidencí. Chybějící soubor se
+označí jako smazaný bez mazání čehokoli jiného; změněný hash nebo
+cesta mimo povolené kořeny úklid daného kandidáta blokují.
+Metadata, prompt, seed, kontroly, rozhodnutí a SHA-256 zůstávají
+v DB i provenance.json. GUI úklid vyžaduje potvrzení
+zaškrtávátkem, MCP úklid výslovné potvrzení majitele a dvoufázový
+confirm_token z dry-runu.
 
 ## Pravidla brány
 
@@ -88,6 +141,20 @@ i když zatím není podmínkou úplnosti.
 - `manager_generation_provenance_export` (W): synchronizace licencí
   a export provenance.json.
 - `manager_generation_evidence_verify` (R): úplnost původu a blokery.
+- `manager_generation_batch_create` (W): založení dávky kandidátů.
+- `manager_generation_batch_record` (W): zápis dávky už
+  vygenerovaných kandidátů s výsledkem po položkách.
+- `manager_generation_batches_list`, `manager_generation_batch_detail`,
+  `manager_generation_candidates_list`,
+  `manager_generation_candidate_detail` a
+  `manager_generation_candidate_thumbnail` (R): dávky, kandidáti
+  a miniatury pro kontaktní list.
+- `manager_generation_candidate_checks_set` (W): kontroly motivu.
+- `manager_generation_contact_sheet_create` (W): JPEG kontaktní
+  list dávky/produktu/vybraných kandidátů.
+- `manager_generation_retention_preview` (R): náhled retence.
+- `manager_generation_retention_cleanup` (W): dvoufázový retenční
+  úklid po výslovném potvrzení majitele.
 
-Kandidáti, kontaktní list a GUI výběr následují v bodu 126, lokální
-kompozice v bodu 127 a kvótový ledger/nastavení v bodu 128.
+Lokální kompozice následuje v bodu 127 a kvótový
+ledger/nastavení v bodu 128.

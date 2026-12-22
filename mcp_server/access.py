@@ -164,6 +164,12 @@ TOOL_RISK: Dict[str, str] = {
     "manager_checklist_get": "R",
     "manager_license_evidence_verify": "R",
     "manager_generation_evidence_verify": "R",
+    "manager_generation_batches_list": "R",
+    "manager_generation_batch_detail": "R",
+    "manager_generation_candidates_list": "R",
+    "manager_generation_candidate_detail": "R",
+    "manager_generation_candidate_thumbnail": "R",
+    "manager_generation_retention_preview": "R",
     "manager_listing_versions_list": "R",
     "manager_listing_links_list": "R",
     "manager_backup_verify": "R",
@@ -203,6 +209,11 @@ TOOL_RISK: Dict[str, str] = {
     "manager_generation_candidate_reject": "W",
     "manager_generation_asset_evidence_add": "W",
     "manager_generation_provenance_export": "W",
+    "manager_generation_batch_create": "W",
+    "manager_generation_batch_record": "W",
+    "manager_generation_candidate_checks_set": "W",
+    "manager_generation_contact_sheet_create": "W",
+    "manager_generation_retention_cleanup": "W",
     "manager_localization_create": "W",
     "manager_localization_human_review": "W",
     "manager_listing_version_update": "W",
@@ -273,6 +284,7 @@ CONFIRM_TOOLS = frozenset({
     "selenium_uploader_start",
     "etsybrowser_system_update",
     "manager_cloud_backup_run",
+    "manager_generation_retention_cleanup",
 })
 
 # Nástroje sahající na síť / externí svět (openWorldHint).
@@ -334,7 +346,8 @@ def annotations_for(tool: str) -> dict:
     risk = TOOL_RISK.get(tool, "W")
     return {
         "readOnlyHint": risk == "R",
-        "destructiveHint": risk == "D" or tool == "jobs_cancel",
+        "destructiveHint": risk == "D" or tool in {
+            "jobs_cancel", "manager_generation_retention_cleanup"},
         "idempotentHint": risk == "R",
         "openWorldHint": tool in OPEN_WORLD_TOOLS,
     }

@@ -367,6 +367,28 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   R80/W74/X18/D7; write klíč vidí 172), katalog přegenerován.
   Detail: `docs/evidence-generovani.md`.
 
+## v2.19 — kandidáti a lidský výběr, bod 126 (22. 12. 2026)
+
+- Migrace v12: `generation_batches`, pozice běhu/kandidáta v dávce,
+  kdo/kdy zapsal kontroly, čas rozhodnutí majitele a čas/důvod
+  retenčního smazání souboru.
+- GUI `/manager/candidates`: založení dávky, filtry, kontaktní list
+  a miniatury, kontroly značek/postav/textu/podobnosti,
+  výběr/zamítnutí majitele s důvodem a požadovanými úpravami,
+  retenční náhled a potvrzený úklid.
+- Kontaktní list JPEG se ukládá do
+  `03_Metadata/contact-sheets/`; chybějící/smazaný/hashově změněný
+  soubor je placeholder. Provenance obsahuje dávky i retenční
+  evidenci smazaných kandidátů.
+- Retence výchozí 14 dní: čekající kandidáti se před výběrem
+  majitele nemažou, vybraní nikdy; mažou se jen způsobilé
+  nevybrané soubory v povolených kořenech se shodným SHA-256.
+  Metadata a hashe zůstávají.
+- Jedenáct nových MCP nástrojů dávek/kandidátů/kontaktního listu/
+  retence (celkem 190, R86/W79/X18/D7; write klíč vidí 183),
+  katalog přegenerován. Retenční úklid je dvoufázový a vyžaduje
+  výslovné potvrzení majitele.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

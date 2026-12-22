@@ -1400,6 +1400,117 @@
       "description": "Doloží font/upscaler/mockup asset včetně hashů (W, bod 125)."
     },
     {
+      "name": "manager_generation_batch_create",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Založí dávku kandidátů jednoho motivu (W, bod 126)."
+    },
+    {
+      "name": "manager_generation_batch_detail",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Detail dávky, kandidátů a retenčního náhledu (R, bod 126)."
+    },
+    {
+      "name": "manager_generation_batch_record",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zapíše dávku už vygenerovaných kandidátů (W, bod 126)."
+    },
+    {
+      "name": "manager_generation_batches_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Seznam dávek kandidátů s počty stavů (R, bod 126)."
+    },
+    {
+      "name": "manager_generation_candidate_checks_set",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zapíše kontroly motivu kandidáta (W, bod 126)."
+    },
+    {
+      "name": "manager_generation_candidate_detail",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Detail kandidáta včetně ověření SHA-256 souboru (R, bod 126)."
+    },
+    {
       "name": "manager_generation_candidate_reject",
       "risk": "W",
       "scopes": [
@@ -1415,7 +1526,7 @@
       "confirm_required": false,
       "dry_run": true,
       "idempotency_key": true,
-      "description": "Zaznamená zamítnutí kandidáta majitelem s důvodem (W, bod 125)."
+      "description": "Zaznamená zamítnutí kandidáta majitelem s důvodem (W, body 125–126)."
     },
     {
       "name": "manager_generation_candidate_select",
@@ -1436,6 +1547,62 @@
       "description": "Zaznamená výběr kandidáta majitelem (W, bod 125)."
     },
     {
+      "name": "manager_generation_candidate_thumbnail",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "JPEG miniatura kandidáta jako base64 (R, bod 126)."
+    },
+    {
+      "name": "manager_generation_candidates_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Kandidáti pro kontaktní list a lidský výběr (R, bod 126)."
+    },
+    {
+      "name": "manager_generation_contact_sheet_create",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Vytvoří kontaktní list kandidátů jako JPEG (W, bod 126)."
+    },
+    {
       "name": "manager_generation_evidence_record",
       "risk": "W",
       "scopes": [
@@ -1451,7 +1618,7 @@
       "confirm_required": false,
       "dry_run": true,
       "idempotency_key": true,
-      "description": "Zapíše běh a kandidáta Cloudflare generování (W, bod 125)."
+      "description": "Zapíše běh a kandidáta Cloudflare generování (W, body 125–126)."
     },
     {
       "name": "manager_generation_evidence_verify",
@@ -1489,6 +1656,43 @@
       "dry_run": true,
       "idempotency_key": true,
       "description": "Exportuje provenance.json a synchronizuje licence (W, bod 125)."
+    },
+    {
+      "name": "manager_generation_retention_cleanup",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Retenční úklid nevybraných souborů kandidátů (W, bod 126)."
+    },
+    {
+      "name": "manager_generation_retention_preview",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Náhled retenčního úklidu bez mazání (R, bod 126)."
     },
     {
       "name": "manager_idea_create",

@@ -85,7 +85,7 @@ nemění: úloha skončí původní chybou Groqu. Když selžou oba poskytovatel
 podmínky použitého modelu znovu ověřte; publikace dál vyžaduje schválení
 a licenční evidenci jako dosud.
 
-## Přímé generování přes Cloudflare (body 124–125)
+## Přímé generování přes Cloudflare (body 124–126)
 
 V kódu je registr povolených modelů a klient Cloudflare Workers AI pro
 přesný model `@cf/black-forest-labs/flux-2-klein-4b` (FLUX.2 [klein] 4B,
@@ -93,8 +93,8 @@ Apache 2.0). Aliasy, FLUX.2 [dev], nekomerční klein 9B i neuvedené modely
 se odmítnou před síťovým voláním. Klient posílá multipart prompt bez
 tichých doplňků, vrací ověřený obrázek a metadata původu bez Account ID
 a tokenu, opakuje jen bezpečné chyby a vyčerpanou denní kvótu neuronů
-neopakuje. Evidence generování, kandidáti a výběr v GUI/MCP, lokální
-kompozice a nastavení s kvótovým ledgerem následují v bodech 125–128;
+neopakuje. Lokální kompozice a nastavení s kvótovým ledgerem následují
+v bodech 127–128;
 bod 124 sám ještě nepřidává tlačítko do GUI a nic živě negeneruje.
 Token se vytváří v Cloudflare přes AI → Workers AI → Use REST API →
 Create a Workers AI API Token a patří jen do lokálního `.env`
@@ -109,6 +109,16 @@ bez výběru majitele, pass kontrol značek/postav/textu/podobnosti,
 úplné licence, provenance a AI disclosure v popisu neprojde ani přes
 MCP, ani přes GUI/API cestu. Font, upscaler a mockup se dokládají
 samostatně. Detail: [docs/evidence-generovani.md](./docs/evidence-generovani.md).
+
+Bod 126 přidává dávky kandidátů (migrace v12), GUI
+`/manager/candidates` s kontaktním listem, miniaturami, kontrolami
+motivů a výběrem/zamítnutím majitele s důvodem a úpravami. Stejné
+funkce umí MCP nástroje `manager_generation_batch_*`,
+`manager_generation_candidate_*`,
+`manager_generation_contact_sheet_create` a retenční nástroje.
+Nevybrané soubory se po retenci (výchozí 14 dní) mažou jen po
+náhledu a potvrzení majitele; vybrané, hashově změněné a soubory
+mimo povolené kořeny se nemažou a metadata/SHA-256 zůstávají.
 
 ## Schvalovací brány a sazby
 

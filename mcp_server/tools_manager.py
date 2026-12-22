@@ -1,4 +1,4 @@
-"""MCP nástroje manager zápisů (body 115 a 125): příležitosti, plánování, ceny,
+"""MCP nástroje manager zápisů (body 115, 125 a 126): příležitosti, plánování, ceny,
 analytika, checklisty, licenční evidence, lokalizace, verze a vazby
 listingů, ověření záloh a obnova databáze.
 
@@ -27,6 +27,7 @@ vynucuje až publikační brána.
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import math
@@ -38,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
 from mcp_server.service_layer import (
+    _allowed_roots,
     _connect_existing_db,
     _connect_readonly_db,
     _db_path,
@@ -50,7 +52,7 @@ _REF_TABLES = frozenset({
     "keywords", "niches", "research_runs", "product_ideas", "products",
     "listings", "experiments", "campaigns", "content_items",
     "production_checklists", "listing_localizations",
-    "generation_candidates",
+    "generation_candidates", "generation_batches",
 })
 
 _CSV_MAX_CHARS = 2_000_000
@@ -1606,7 +1608,7 @@ def manager_license_evidence_verify(product_id: int) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Evidence přímého generování (bod 125)
+# Evidence přímého generování a kandidáti (body 125–126)
 # ---------------------------------------------------------------------------
 
 @mcp_tool("manager_generation_evidence_record")
@@ -1617,9 +1619,11 @@ def manager_generation_evidence_record(
         negative_prompt: Optional[str] = None,
         checks: Optional[Dict[str, Any]] = None,
         actual_neurons: Optional[float] = None,
+        batch_id: Optional[int] = None,
+        batch_position: Optional[int] = None,
         dry_run: bool = False,
         idempotency_key: str = "") -> dict:
-    """Zapíše běh a kandidáta Cloudflare generování (W, bod 125).
+    """Zapíše běh a kandidáta Cloudflare generování (W, body 125–126).
 
     metadata musí být výstup Cloudflare klienta bodu 124; model,
     licence a podmínky se ověří proti registru a SHA-256/formát/
@@ -1635,8 +1639,11 @@ def manager_generation_evidence_record(
     if dry_run:
         return _plan(
             "generation_evidence_record",
-            _ref_blockers([("products", product_id, "Produkt")]),
-            product_id=product_id, candidate_path=str(candidate),
+            _ref_blockers([("products", product_id, "Produkt"),
+                           ("generation_batches", batch_id, "Dávka")]),
+            product_id=product_id, batch_id=batch_id,
+            batch_position=batch_position,
+            candidate_path=str(candidate),
             model=metadata.get("model"),
             image_sha256=metadata.get("image_sha256"))
     with _write_conn() as conn:
@@ -1645,7 +1652,8 @@ def manager_generation_evidence_record(
             product_id=product_id, original_prompt=original_prompt,
             negative_prompt=negative_prompt, checks=checks,
             actual_neurons=actual_neurons,
-            idempotency_key=idempotency_key or None)
+            idempotency_key=idempotency_key or None,
+            batch_id=batch_id, batch_position=batch_position)
 
 
 @mcp_tool("manager_generation_candidate_select")
@@ -1680,8 +1688,9 @@ def manager_generation_candidate_select(
 @mcp_tool("manager_generation_candidate_reject")
 def manager_generation_candidate_reject(
         candidate_id: int, reason: str, owner_confirmed: bool = False,
+        edits_note: Optional[str] = None,
         dry_run: bool = False, idempotency_key: str = "") -> dict:
-    """Zaznamená zamítnutí kandidáta majitelem s důvodem (W, bod 125)."""
+    """Zaznamená zamítnutí kandidáta majitelem s důvodem (W, body 125–126)."""
     from manager import generation_evidence
 
     _require_text(reason, "Důvod zamítnutí")
@@ -1696,7 +1705,8 @@ def manager_generation_candidate_reject(
             candidate_id=int(candidate_id), reason=reason)
     with _write_conn() as conn:
         return generation_evidence.reject_candidate(
-            conn, int(candidate_id), reason=reason, actor="owner")
+            conn, int(candidate_id), reason=reason,
+            edits_note=edits_note, actor="owner")
 
 
 @mcp_tool("manager_generation_asset_evidence_add")
@@ -1769,6 +1779,289 @@ def manager_generation_evidence_verify(product_id: int) -> dict:
             return {"required": False, "complete": False,
                     "product_id": int(product_id),
                     "blockers": [str(exc)]}
+
+
+@mcp_tool("manager_generation_batch_create")
+def manager_generation_batch_create(
+        product_id: int, original_prompt: str,
+        submitted_prompt: Optional[str] = None,
+        negative_prompt: Optional[str] = None,
+        title: Optional[str] = None, theme: Optional[str] = None,
+        requested_count: int = 8, retention_days: int = 14,
+        created_by: str = "muse", dry_run: bool = False,
+        idempotency_key: str = "") -> dict:
+    """Založí dávku kandidátů jednoho motivu (W, bod 126).
+
+    Nic negeneruje a nespotřebovává kvótu. Produkt se označí jako
+    přímé generování; kandidáti se do dávky zapisují po generování
+    nástroji manager_generation_batch_record nebo
+    manager_generation_evidence_record s batch_id.
+    """
+    from manager import generation_evidence
+
+    _require_text(original_prompt, "Původní prompt dávky")
+    generation_evidence._validate_int(
+        requested_count, "requested_count", 1,
+        generation_evidence.MAX_BATCH_CANDIDATES)
+    generation_evidence._validate_int(
+        retention_days, "retention_days", 0, 365)
+    if str(created_by or "").strip().lower() not in {
+            "owner", "muse", "system"}:
+        raise ValueError("created_by musí být owner, muse nebo system.")
+    if dry_run:
+        return _plan(
+            "generation_batch_create",
+            _ref_blockers([("products", product_id, "Produkt")]),
+            product_id=int(product_id), title=title, theme=theme,
+            requested_count=requested_count,
+            retention_days=retention_days)
+    with _write_conn() as conn:
+        return generation_evidence.create_generation_batch(
+            conn, int(product_id), original_prompt=original_prompt,
+            submitted_prompt=submitted_prompt,
+            negative_prompt=negative_prompt, title=title, theme=theme,
+            requested_count=requested_count,
+            retention_days=retention_days, created_by=created_by,
+            idempotency_key=idempotency_key or None)
+
+
+@mcp_tool("manager_generation_batch_record")
+def manager_generation_batch_record(
+        batch_id: int, items: List[Dict[str, Any]],
+        dry_run: bool = False, idempotency_key: str = "") -> dict:
+    """Zapíše dávku už vygenerovaných kandidátů (W, bod 126).
+
+    Každá položka items má metadata z Cloudflare klienta,
+    candidate_path v povolených kořenech a volitelně checks,
+    actual_neurons, batch_position a idempotency_key. Chyba jedné
+    položky se vrátí v errors a nezahodí ostatní záznamy. Nástroj
+    sám negeneruje a nespotřebovává kvótu.
+    """
+    from manager import generation_evidence
+
+    if not isinstance(items, list) or not items:
+        raise ValueError("items musí být neprázdný seznam kandidátů.")
+    if len(items) > generation_evidence.MAX_BATCH_CANDIDATES:
+        raise ValueError(
+            "Najednou lze zapsat nejvýš "
+            f"{generation_evidence.MAX_BATCH_CANDIDATES} kandidátů.")
+    prepared = []
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(f"Položka {index} musí být objekt.")
+        metadata = item.get("metadata")
+        if not isinstance(metadata, dict) or not metadata:
+            raise ValueError(
+                f"Položka {index} nemá metadata Cloudflare klienta.")
+        candidate = _allowed_file(
+            str(item.get("candidate_path") or ""),
+            f"Soubor kandidáta {index}")
+        _validate_nonnegative(item.get("actual_neurons"),
+                              f"actual_neurons položky {index}")
+        prepared.append({**item, "candidate_path": str(candidate)})
+    if dry_run:
+        return _plan(
+            "generation_batch_record",
+            _ref_blockers([("generation_batches", batch_id, "Dávka")]),
+            batch_id=int(batch_id), item_count=len(prepared),
+            candidate_paths=[item["candidate_path"] for item in prepared])
+    with _write_conn() as conn:
+        return generation_evidence.record_generation_batch_candidates(
+            conn, int(batch_id), prepared)
+
+
+@mcp_tool("manager_generation_batches_list")
+def manager_generation_batches_list(
+        product_id: Optional[int] = None, status: Optional[str] = None,
+        limit: int = 50) -> dict:
+    """Seznam dávek kandidátů s počty stavů (R, bod 126)."""
+    from manager import generation_evidence
+
+    with _read_conn() as conn:
+        return generation_evidence.list_generation_batches(
+            conn, product_id=product_id, status=status, limit=limit)
+
+
+@mcp_tool("manager_generation_batch_detail")
+def manager_generation_batch_detail(batch_id: int) -> dict:
+    """Detail dávky, kandidátů a retenčního náhledu (R, bod 126)."""
+    from manager import generation_evidence
+
+    with _read_conn() as conn:
+        return generation_evidence.get_generation_batch_detail(
+            conn, int(batch_id), allowed_roots=_allowed_roots())
+
+
+@mcp_tool("manager_generation_candidates_list")
+def manager_generation_candidates_list(
+        product_id: Optional[int] = None,
+        batch_id: Optional[int] = None, status: Optional[str] = None,
+        limit: int = 100, offset: int = 0) -> dict:
+    """Kandidáti pro kontaktní list a lidský výběr (R, bod 126)."""
+    from manager import generation_evidence
+
+    with _read_conn() as conn:
+        return generation_evidence.list_generation_candidates(
+            conn, product_id=product_id, batch_id=batch_id,
+            status=status, limit=limit, offset=offset,
+            allowed_roots=_allowed_roots())
+
+
+@mcp_tool("manager_generation_candidate_detail")
+def manager_generation_candidate_detail(candidate_id: int) -> dict:
+    """Detail kandidáta včetně ověření SHA-256 souboru (R, bod 126)."""
+    from manager import generation_evidence
+
+    with _read_conn() as conn:
+        return generation_evidence.get_generation_candidate_detail(
+            conn, int(candidate_id), allowed_roots=_allowed_roots())
+
+
+@mcp_tool("manager_generation_candidate_thumbnail")
+def manager_generation_candidate_thumbnail(
+        candidate_id: int, max_side: int = 512) -> dict:
+    """JPEG miniatura kandidáta jako base64 (R, bod 126)."""
+    from manager import generation_evidence
+
+    with _read_conn() as conn:
+        data = generation_evidence.candidate_thumbnail_bytes(
+            conn, int(candidate_id), max_side=max_side,
+            allowed_roots=_allowed_roots())
+    if not data:
+        raise ValueError(
+            "Miniaturu kandidáta nelze vytvořit (soubor chybí, byl "
+            "smazán, je mimo povolené kořeny nebo nesedí SHA-256).")
+    return {"candidate_id": int(candidate_id),
+            "media_type": "image/jpeg", "size_bytes": len(data),
+            "data_base64": base64.b64encode(data).decode("ascii"),
+            "max_side": max_side}
+
+
+@mcp_tool("manager_generation_candidate_checks_set")
+def manager_generation_candidate_checks_set(
+        candidate_id: int, checks: Dict[str, Any], actor: str = "muse",
+        dry_run: bool = False, idempotency_key: str = "") -> dict:
+    """Zapíše kontroly motivu kandidáta (W, bod 126).
+
+    Kontroly značek/postav/textu/podobnosti může po vizuální kontrole
+    kontaktního listu zapsat Muse; samotný výběr kandidáta dál
+    vyžaduje výslovné potvrzení majitele.
+    """
+    from manager import generation_evidence
+
+    normalized = generation_evidence._normalize_checks(checks)
+    if str(actor or "").strip().lower() not in {
+            "owner", "muse", "system"}:
+        raise ValueError("actor musí být owner, muse nebo system.")
+    if dry_run:
+        return _plan(
+            "generation_candidate_checks_set",
+            _ref_blockers([("generation_candidates", candidate_id,
+                            "Kandidát")]),
+            candidate_id=int(candidate_id), checks=normalized,
+            actor=actor)
+    with _write_conn() as conn:
+        return generation_evidence.set_candidate_checks(
+            conn, int(candidate_id), normalized, actor=actor)
+
+
+@mcp_tool("manager_generation_contact_sheet_create")
+def manager_generation_contact_sheet_create(
+        batch_id: Optional[int] = None,
+        product_id: Optional[int] = None,
+        candidate_ids: Optional[List[int]] = None, columns: int = 4,
+        thumb_width: int = 320, output_path: Optional[str] = None,
+        dry_run: bool = False, idempotency_key: str = "") -> dict:
+    """Vytvoří kontaktní list kandidátů jako JPEG (W, bod 126).
+
+    Právě jeden zdroj: batch_id, product_id nebo candidate_ids.
+    Bez output_path se uloží do 03_Metadata/contact-sheets produktu;
+    zadaná cesta musí být v povolených kořenech.
+    """
+    from manager import generation_evidence
+
+    sources = sum(value is not None for value in (
+        batch_id, product_id, candidate_ids))
+    if sources != 1:
+        raise ValueError(
+            "Kontaktní list vyžaduje právě jeden zdroj: batch_id, "
+            "product_id nebo candidate_ids.")
+    generation_evidence._validate_int(columns, "columns", 1, 6)
+    generation_evidence._validate_int(
+        thumb_width, "thumb_width", 160, 480)
+    target = None
+    if output_path:
+        target = _validate_allowed_path(
+            output_path, output_path, "Cíl kontaktního listu")
+    if dry_run:
+        return _plan(
+            "generation_contact_sheet_create",
+            _ref_blockers([
+                ("generation_batches", batch_id, "Dávka"),
+                ("products", product_id, "Produkt")]),
+            batch_id=batch_id, product_id=product_id,
+            candidate_ids=candidate_ids or [], columns=columns,
+            thumb_width=thumb_width,
+            output_path=str(target) if target else None)
+    with _write_conn() as conn:
+        return generation_evidence.create_contact_sheet(
+            conn, batch_id=batch_id, product_id=product_id,
+            candidate_ids=candidate_ids, columns=columns,
+            thumb_width=thumb_width, output_path=target,
+            allowed_roots=_allowed_roots())
+
+
+@mcp_tool("manager_generation_retention_preview")
+def manager_generation_retention_preview(
+        batch_id: Optional[int] = None,
+        product_id: Optional[int] = None,
+        retention_days: Optional[int] = None) -> dict:
+    """Náhled retenčního úklidu bez mazání (R, bod 126)."""
+    from manager import generation_evidence
+
+    with _read_conn() as conn:
+        return generation_evidence.retention_preview(
+            conn, batch_id=batch_id, product_id=product_id,
+            retention_days=retention_days,
+            allowed_roots=_allowed_roots())
+
+
+@mcp_tool("manager_generation_retention_cleanup")
+def manager_generation_retention_cleanup(
+        batch_id: Optional[int] = None,
+        product_id: Optional[int] = None,
+        retention_days: Optional[int] = None,
+        owner_confirmed: bool = False, dry_run: bool = True,
+        confirm_token: str = "", idempotency_key: str = "") -> dict:
+    """Retenční úklid nevybraných souborů kandidátů (W, bod 126).
+
+    Dvoufázově: dry_run=True (výchozí) vrátí přesný seznam a
+    confirm_token; živé smazání vyžaduje token i
+    owner_confirmed=True po výslovném potvrzení majitele. Mažou se
+    jen způsobilé nevybrané soubory v povolených kořenech se
+    shodným SHA-256; metadata a hashe zůstávají.
+    """
+    from manager import generation_evidence
+
+    if not owner_confirmed:
+        raise PermissionError(
+            "Retenční úklid vyžaduje výslovné potvrzení majitele; "
+            "bez něj použij manager_generation_retention_preview.")
+    if dry_run:
+        with _read_conn() as conn:
+            preview = generation_evidence.retention_preview(
+                conn, batch_id=batch_id, product_id=product_id,
+                retention_days=retention_days,
+                allowed_roots=_allowed_roots())
+        return {**preview, "dry_run": True,
+                "action": "generation_retention_cleanup",
+                "ready": True, "blockers": []}
+    with _write_conn() as conn:
+        return generation_evidence.cleanup_retention(
+            conn, batch_id=batch_id, product_id=product_id,
+            retention_days=retention_days,
+            allowed_roots=_allowed_roots(), dry_run=False,
+            actor="owner")
 
 
 # ---------------------------------------------------------------------------
@@ -2399,6 +2692,24 @@ TOOLS_115: Dict[str, Callable] = {
         manager_generation_provenance_export,
     "manager_generation_evidence_verify":
         manager_generation_evidence_verify,
+    "manager_generation_batch_create": manager_generation_batch_create,
+    "manager_generation_batch_record": manager_generation_batch_record,
+    "manager_generation_batches_list": manager_generation_batches_list,
+    "manager_generation_batch_detail": manager_generation_batch_detail,
+    "manager_generation_candidates_list":
+        manager_generation_candidates_list,
+    "manager_generation_candidate_detail":
+        manager_generation_candidate_detail,
+    "manager_generation_candidate_thumbnail":
+        manager_generation_candidate_thumbnail,
+    "manager_generation_candidate_checks_set":
+        manager_generation_candidate_checks_set,
+    "manager_generation_contact_sheet_create":
+        manager_generation_contact_sheet_create,
+    "manager_generation_retention_preview":
+        manager_generation_retention_preview,
+    "manager_generation_retention_cleanup":
+        manager_generation_retention_cleanup,
     "manager_localization_create": manager_localization_create,
     "manager_localization_human_review": manager_localization_human_review,
     "manager_listing_versions_list": manager_listing_versions_list,
@@ -2428,6 +2739,12 @@ RISK_115: Dict[str, str] = {
     "manager_checklist_get": "R",
     "manager_license_evidence_verify": "R",
     "manager_generation_evidence_verify": "R",
+    "manager_generation_batches_list": "R",
+    "manager_generation_batch_detail": "R",
+    "manager_generation_candidates_list": "R",
+    "manager_generation_candidate_detail": "R",
+    "manager_generation_candidate_thumbnail": "R",
+    "manager_generation_retention_preview": "R",
     "manager_listing_versions_list": "R",
     "manager_listing_links_list": "R",
     "manager_backup_verify": "R",
@@ -2467,6 +2784,11 @@ RISK_115: Dict[str, str] = {
     "manager_generation_candidate_reject": "W",
     "manager_generation_asset_evidence_add": "W",
     "manager_generation_provenance_export": "W",
+    "manager_generation_batch_create": "W",
+    "manager_generation_batch_record": "W",
+    "manager_generation_candidate_checks_set": "W",
+    "manager_generation_contact_sheet_create": "W",
+    "manager_generation_retention_cleanup": "W",
     "manager_localization_create": "W",
     "manager_localization_human_review": "W",
     "manager_listing_version_update": "W",
@@ -2484,6 +2806,7 @@ RISK_115: Dict[str, str] = {
 CONFIRM_115 = frozenset({
     "manager_keyword_delete",
     "manager_db_restore",
+    "manager_generation_retention_cleanup",
 })
 
 # Žádný nástroj bodu 115 nevolá síť (importy berou data od volajícího,

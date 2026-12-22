@@ -1147,6 +1147,65 @@ CREATE UNIQUE INDEX idx_licenses_evidence_key
     WHERE evidence_key IS NOT NULL;
 """
 
+# v12 (22. 12. 2026, bod 126): dávky kandidátů a lidský výběr.
+# Dávka váže kandidáty jednoho motivu/promptu k produktu, nese počet
+# požadovaných kandidátů a retenci nevybraných souborů. Kandidát i běh
+# mají pozici v dávce; rozhodnutí, kontroly a retenční smazání souboru
+# se evidují časem, metadata a SHA-256 po smazání zůstávají.
+_SCHEMA_V12 = """
+CREATE TABLE generation_batches (
+    id INTEGER PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    title TEXT NOT NULL,
+    theme TEXT,
+    original_prompt TEXT NOT NULL,
+    submitted_prompt TEXT NOT NULL,
+    negative_prompt TEXT,
+    requested_count INTEGER NOT NULL DEFAULT 8
+        CHECK (requested_count BETWEEN 1 AND 24),
+    retention_days INTEGER NOT NULL DEFAULT 14
+        CHECK (retention_days BETWEEN 0 AND 365),
+    status TEXT NOT NULL DEFAULT 'collecting'
+        CHECK (status IN ('collecting', 'awaiting_selection',
+                          'selected', 'closed')),
+    created_by TEXT NOT NULL DEFAULT 'muse'
+        CHECK (created_by IN ('owner', 'muse', 'system')),
+    selection_completed_at TEXT,
+    closed_at TEXT,
+    idempotency_key TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+ALTER TABLE generation_runs ADD COLUMN batch_id INTEGER
+    REFERENCES generation_batches(id);
+ALTER TABLE generation_runs ADD COLUMN batch_position INTEGER
+    CHECK (batch_position IS NULL OR batch_position BETWEEN 1 AND 24);
+ALTER TABLE generation_candidates ADD COLUMN batch_id INTEGER
+    REFERENCES generation_batches(id);
+ALTER TABLE generation_candidates ADD COLUMN batch_position INTEGER
+    CHECK (batch_position IS NULL OR batch_position BETWEEN 1 AND 24);
+ALTER TABLE generation_candidates ADD COLUMN checks_by TEXT;
+ALTER TABLE generation_candidates ADD COLUMN checks_at TEXT;
+ALTER TABLE generation_candidates ADD COLUMN decision_at TEXT;
+ALTER TABLE generation_candidates ADD COLUMN deleted_at TEXT;
+ALTER TABLE generation_candidates ADD COLUMN deletion_reason TEXT;
+CREATE INDEX idx_generation_batches_product
+    ON generation_batches(product_id, status);
+CREATE UNIQUE INDEX idx_generation_batches_idempotency
+    ON generation_batches(idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+CREATE INDEX idx_generation_runs_batch
+    ON generation_runs(batch_id, batch_position);
+CREATE UNIQUE INDEX idx_generation_runs_batch_position
+    ON generation_runs(batch_id, batch_position)
+    WHERE batch_id IS NOT NULL AND batch_position IS NOT NULL;
+CREATE INDEX idx_generation_candidates_batch
+    ON generation_candidates(batch_id, batch_position, status);
+CREATE UNIQUE INDEX idx_generation_candidates_batch_position
+    ON generation_candidates(batch_id, batch_position)
+    WHERE batch_id IS NOT NULL AND batch_position IS NOT NULL;
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
@@ -1161,6 +1220,7 @@ MIGRATIONS: list[tuple[int, str]] = [
     (9, _SCHEMA_V9),
     (10, _SCHEMA_V10),
     (11, _SCHEMA_V11),
+    (12, _SCHEMA_V12),
 ]
 
 

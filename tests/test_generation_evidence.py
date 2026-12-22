@@ -119,7 +119,7 @@ def record_and_select(env, checks=None):
 
 def test_schema_v11_a_zaznam_kandidata(env):
     conn = env["conn"]
-    assert db.current_version(conn) == 11
+    assert db.current_version(conn) == 12
     result = generation_evidence.record_generation_candidate(
         conn, metadata=metadata_for(env["image"]),
         candidate_path=str(env["candidate"]),

@@ -1,14 +1,14 @@
-# Pokrytí GUI funkcí MCP nástroji (body 116–118)
+# Pokrytí GUI funkcí MCP nástroji (body 116–126)
 
-Tabulka mapuje **všechny routy `gui/app.py`** (75 rout `@app.get`/`@app.post`
-+ mount `/static`, stav main `1227743`) na MCP nástroj, nebo na zdůvodněnou
+Tabulka mapuje **všechny routy `gui/app.py`** (82 rout `@app.get`/`@app.post`
++ mount `/static`, stav po bodu 126) na MCP nástroj, nebo na zdůvodněnou
 výjimku. Žádný řádek není prázdný: funkce, které přes MCP záměrně nejdou,
 mají v sloupci „MCP nástroj / výjimka“ důvod a v poznámce náhradní cestu.
 
 Legenda původu nástroje:
 
 - bez značky — existující nástroj (`mcp_server/service_layer.py`, body do 112),
-- `(113)` až `(118)` — nový nástroj fází 3a–5
+- `(113)` až `(126)` — nový nástroj fází 3a–5 a bodů 125–126
   (`tools_production.py`, `tools_products.py`, `tools_manager.py`,
   `tools_etsy.py`, `tools_files.py`, `tools_system.py`),
 - **VÝJIMKA** — vědomě bez MCP nástroje (rozhodování schválení, OAuth,
@@ -28,6 +28,13 @@ a schvalovací/licenční brány řídicí vrstvy platí stejně jako v GUI.
 | `GET /manager/opportunities` | Fronta příležitostí podle skóre | `manager_opportunity_queue` | Zápisy příležitostí viz sekce bez GUI routy (115). |
 | `GET /manager/approvals` | Čekající schválení majitele | `manager_pending_approvals` | Žádost zakládá `manager_request_approval`. |
 | `POST /manager/approvals/{id}/decide` | Rozhodnutí o schválení | **VÝJIMKA** — rozhoduje jen majitel | MCP rozhodnutí nevystavuje; schválení/veto jen v GUI (owner authority). |
+| `GET /manager/candidates` | Dávky/kandidáti, kontaktní list, kontroly, výběr a retence | `manager_generation_batches_list`, `manager_generation_batch_detail`, `manager_generation_candidates_list`, `manager_generation_retention_preview` (126) | Složená stránka bodu 126. |
+| `POST /manager/candidates/migrate` | Aktualizace DB na schéma kandidátů | `manager_import_product_files` | Zápisová migrace se zálohou; MCP import migruje existující DB. |
+| `POST /manager/candidates/batches` | Založení dávky kandidátů | `manager_generation_batch_create` (126) | Nic negeneruje. |
+| `POST /manager/candidates/{id}/decide` | Kontroly a výběr/zamítnutí kandidáta majitelem | `manager_generation_candidate_checks_set`, `manager_generation_candidate_select`, `manager_generation_candidate_reject` (125–126) | MCP výběr/zamítnutí jen s `owner_confirmed=true` po rozhodnutí majitele. |
+| `POST /manager/candidates/retention-cleanup` | Retenční úklid nevybraných souborů | `manager_generation_retention_cleanup` (126) | GUI potvrzení zaškrtávátkem; MCP dvoufázově + potvrzení majitele. |
+| `GET /manager/candidates/{id}/thumbnail` | Miniatura kandidáta | `manager_generation_candidate_thumbnail` (126) | Base64 JPEG; hashově změněný soubor se nevrací. |
+| `GET /manager/candidates/contact-sheet` | Kontaktní list dávky/produktu | `manager_generation_contact_sheet_create` (126) | MCP list ukládá do 03_Metadata/contact-sheets. |
 | `POST /manager/analytics/import-traffic` | Import snapshotu návštěvnosti CSV | `manager_analytics_import_traffic` (115, 123) | Obsah CSV místo uploadu souboru z prohlížeče; dimenze shop_total/traffic_source/listing/listing_source/search_term. |
 | `POST /manager/analytics/import-orders` | Import CSV objednávek | `manager_analytics_import_orders` (115) | Totéž pro objednávky. |
 | `GET /manager/analytics` | KPI dashboard, zdroje, fráze, listingy a diagnostika | `manager_analytics_dashboard`, `manager_weekly_report` | Období jako query parametry stránky. |
@@ -114,7 +121,7 @@ Stručně; detail a risk třídy drží katalog nástrojů. Bez značky = existu
 | Manager ceny | Kalkulace poplatků, doporučená cena, simulace a návrh ceny, sazby, náklady | `manager_price_calculate`, `manager_price_recommendation`, `manager_price_simulate` (115), `manager_price_propose` (115), `manager_fee_rate_add` (115), `manager_costs`, `manager_cost_add` (115) |
 | Manager příležitosti | Klíčová slova, niky, ideje a skórování, AI doporučení, konkurence | `manager_keywords`, `manager_keyword_add/update/delete` (115), `manager_niche_add/detail/link_keyword/link_research` (115), `manager_idea_create/score` (115), `manager_ai_recommendation_add`, `manager_ai_recommendations_list` (115), `manager_competitor_import`, `manager_competitor_price_history` (115) |
 | Manager plánování | Sezónní kalendář a události, experimenty, kampaně a obsah | `manager_seasonal_calendar`, `manager_seasonal_event_add` (115), `manager_list_experiments`, `manager_experiment_create/baseline/close` (115), `manager_campaign_create` (115), `manager_content_plan/list/mark_published/results` (115), `manager_channel_report` (115) |
-| Manager evidence | Checklisty, licenční evidence vč. Pollinations, evidence přímého generování/provenance, lokalizace, verze listingů, vazby listingů | `manager_checklist_create/get/complete_item/access_link/mark_ready` (115), `manager_license_evidence_add/add_pollinations/verify` (115), `manager_generation_evidence_record/candidate_select/candidate_reject/asset_evidence_add/provenance_export/evidence_verify` (125), `manager_localization_create/human_review` (115), `manager_listing_versions_list`, `manager_listing_version_update/restore` (115), `manager_listing_links_list`, `manager_listing_link_mark_verified/unverified` (115) |
+| Manager evidence | Checklisty, licenční evidence vč. Pollinations, evidence přímého generování/provenance, dávky/kandidáti/kontaktní list/retence, lokalizace, verze listingů, vazby listingů | `manager_checklist_create/get/complete_item/access_link/mark_ready` (115), `manager_license_evidence_add/add_pollinations/verify` (115), `manager_generation_evidence_record/candidate_select/candidate_reject/asset_evidence_add/provenance_export/evidence_verify` (125), `manager_generation_batch_create/batch_record/batches_list/batch_detail/candidates_list/candidate_detail/candidate_thumbnail/candidate_checks_set/contact_sheet_create/retention_preview/retention_cleanup` (126), `manager_localization_create/human_review` (115), `manager_listing_versions_list`, `manager_listing_version_update/restore` (115), `manager_listing_links_list`, `manager_listing_link_mark_verified/unverified` (115) |
 | Manager zálohy | Záloha DB, lokální/cloud balíček, stav a nahrání na Google Drive, ověření záloh, obnova DB | `manager_backup_database`, `manager_cloud_backup`, `manager_cloud_backup_status`, `manager_cloud_backup_run` (X dvoufázově), `manager_backup_verify` (115), `manager_cloud_backup_verify` (115), `manager_db_restore` (115, D dvoufázově); test obnovy se soukromým klíčem je výjimka majitele přes lokální CLI |
 | Generování | SEO texty, obrázek, odhad, výzkumy a jejich nastavení | `start_seo_generation`, `start_image_generation`, `generation_estimate`, `research_list`, `research_detail`, `research_settings` |
 | Katalog/hledání | Hledání a načtení zdroje (produkty, výzkumy, pravidla, nástroje) | `search`, `fetch_resource` |

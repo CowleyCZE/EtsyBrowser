@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block title %}Kandidáti – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>Kandidáti přímého generování</h1>
+<p class="muted">Kontaktní list dávek kandidátů, kontroly motivu a lidský výběr
+majitele. Výběr i zamítnutí se evidují s důvodem a požadovanými úpravami;
+nevybrané soubory se po retenci mažou, metadata a SHA-256 zůstávají.</p>
+
+{% if not d.db_exists %}
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje.
+<a href="/manager">Import spustíš na stránce Řídicí vrstva</a>.</p>
+{% elif not d.schema_ready %}
+<div class="card">
+  <h2>Databáze čeká na aktualizaci</h2>
+  <p class="muted">Kandidáti a dávky používají schéma bodu 126. Aktualizace
+  před migrací vytvoří zálohu databáze.</p>
+  <form method="post" action="/manager/candidates/migrate">
+    <button class="btn" type="submit">Aktualizovat databázi</button>
+  </form>
+</div>
+{% else %}
+
+<form method="get" action="/manager/candidates" class="filters">
+  <select name="product_id" aria-label="Produkt">
+    <option value="">Všechny produkty</option>
+    {% for p in d.products %}
+    <option value="{{ p.id }}" {% if p.id == selected_product %}selected{% endif %}>
+      {{ p.sku }} – {{ p.name or "bez názvu" }}
+    </option>
+    {% endfor %}
+  </select>
+  <select name="batch_id" aria-label="Dávka">
+    <option value="">Všechny dávky</option>
+    {% for b in d.batches %}
+    <option value="{{ b.id }}" {% if b.id == selected_batch %}selected{% endif %}>
+      #{{ b.id }} – {{ b.title }} ({{ b.status }})
+    </option>
+    {% endfor %}
+  </select>
+  <select name="status" aria-label="Stav kandidáta">
+    <option value="">Všechny stavy</option>
+    {% for value, label in [("pending", "čeká"), ("selected", "vybraný"),
+                            ("rejected", "zamítnutý"), ("deleted", "soubor smazán")] %}
+    <option value="{{ value }}" {% if value == selected_status %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn" type="submit">Filtrovat</button>
+</form>
+
+<details class="card">
+  <summary><strong>Založit novou dávku kandidátů</strong></summary>
+  <p class="muted">Založení dávky nic negeneruje a nespotřebovává kvótu.
+  Kandidáti se do ní zapíší po generování přes MCP; prompt dávky musí sedět
+  s přesně odeslaným promptem každého kandidáta.</p>
+  <form method="post" action="/manager/candidates/batches">
+    <label>Produkt
+      <select name="product_id" required>
+        <option value="">Vyber produkt</option>
+        {% for p in d.products %}
+        <option value="{{ p.id }}" {% if p.id == selected_product %}selected{% endif %}>
+          {{ p.sku }} – {{ p.name or "bez názvu" }}
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Název dávky
+      <input type="text" name="title" placeholder="např. Botanický poster – motiv 1">
+    </label>
+    <label>Téma
+      <input type="text" name="theme" placeholder="např. klidný botanický poster">
+    </label>
+    <label>Původní prompt
+      <textarea name="original_prompt" rows="3" required></textarea>
+    </label>
+    <label>Přesně odeslaný prompt
+      <textarea name="submitted_prompt" rows="3"
+        placeholder="Prázdné = použít původní prompt"></textarea>
+    </label>
+    <label>Negativní prompt
+      <input type="text" name="negative_prompt" placeholder="text, logo, watermark">
+    </label>
+    <div class="candidate-form-row">
+      <label>Počet kandidátů
+        <input type="number" name="requested_count" value="8" min="1" max="24" required>
+      </label>
+      <label>Retence nevybraných (dní)
+        <input type="number" name="retention_days" value="14" min="0" max="365" required>
+      </label>
+    </div>
+    <button class="btn" type="submit">Založit dávku</button>
+  </form>
+</details>
+
+{% if d.batches %}
+<h2>Dávky</h2>
+<div class="cards">
+  {% for b in d.batches %}
+  <section class="card candidate-batch">
+    <h2>#{{ b.id }} {{ b.title }}</h2>
+    <p>
+      <span class="badge {% if b.status == 'selected' %}ok{% elif b.status == 'closed' %}muted-badge{% else %}warn{% endif %}">{{ b.status }}</span>
+      <span class="muted">{{ b.product_sku }} – {{ b.product_name or "" }}</span>
+    </p>
+    <p class="muted">Kandidátů {{ b.counts.total }}/{{ b.requested_count }} ·
+      čeká {{ b.counts.pending }} · vybraných {{ b.counts.selected }} ·
+      zamítnutých {{ b.counts.rejected }} · smazaných souborů {{ b.counts.deleted }} ·
+      retence {{ b.retention_days }} dní</p>
+    {% if b.theme %}<p><strong>Téma:</strong> {{ b.theme }}</p>{% endif %}
+    <details>
+      <summary>Prompt dávky</summary>
+      <p><strong>Původní:</strong> {{ b.original_prompt }}</p>
+      <p><strong>Odeslaný:</strong> {{ b.submitted_prompt }}</p>
+      {% if b.negative_prompt %}<p><strong>Negativní:</strong> {{ b.negative_prompt }}</p>{% endif %}
+    </details>
+    <p class="actions">
+      <a class="btn secondary" href="/manager/candidates?product_id={{ b.product_id }}&batch_id={{ b.id }}">Zobrazit kandidáty</a>
+      {% if b.counts.total %}
+      <a class="btn secondary" href="/manager/candidates/contact-sheet?batch_id={{ b.id }}">Kontaktní list</a>
+      <a class="btn secondary" href="/manager/candidates/contact-sheet?batch_id={{ b.id }}&download=1">Stáhnout kontaktní list</a>
+      {% endif %}
+    </p>
+  </section>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">Zatím není založená žádná dávka kandidátů.</p>
+{% endif %}
+
+{% if d.retention %}
+<section class="card">
+  <h2>Retence nevybraných souborů</h2>
+  <p class="muted">Zkontrolováno {{ d.retention.candidate_count }} čekajících/zamítnutých
+    kandidátů. Po retenci je {{ d.retention.eligible_count }}, bezpečně smazat lze
+    {{ d.retention.ready_count }} souborů ({{ d.retention.ready_bytes }} B),
+    blokovaných {{ d.retention.blocked_count }}. Vybrané kandidáty, soubory mimo
+    povolené kořeny a soubory se změněným SHA-256 se nikdy nemažou.</p>
+  {% if d.retention.ready_count %}
+  <ul>
+    {% for item in d.retention["items"] if item.cleanup_ready %}
+    <li>Kandidát #{{ item.id }} ({{ item.status }}) – {{ item.file_path }}
+      · retence do {{ item.retention.retention_until }}</li>
+    {% endfor %}
+  </ul>
+  <form method="post" action="/manager/candidates/retention-cleanup">
+    <input type="hidden" name="product_id" value="{{ selected_product or '' }}">
+    <input type="hidden" name="batch_id" value="{{ selected_batch or '' }}">
+    <input type="hidden" name="status" value="{{ selected_status }}">
+    <label class="check">
+      <input type="checkbox" name="confirm" required>
+      Rozumím, uvedené soubory se smažou; metadata, rozhodnutí a SHA-256 zůstanou.
+    </label>
+    <button class="btn danger" type="submit">Provést retenční úklid</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+<h2>Kandidáti{% if d.candidate_total is defined %} ({{ d.candidate_total }}){% endif %}</h2>
+{% if d.candidates %}
+<div class="candidate-grid">
+  {% for c in d.candidates %}
+  <article class="candidate-card">
+    {% if c.file.exists and c.status != "deleted" %}
+    <img class="candidate-image" src="/manager/candidates/{{ c.id }}/thumbnail"
+         alt="Kandidát {{ c.id }}">
+    {% else %}
+    <div class="candidate-image candidate-missing">soubor chybí / byl smazán</div>
+    {% endif %}
+    <div class="candidate-body">
+      <p>
+        <strong>{% if c.batch_position %}#{{ c.batch_position }} · {% endif %}ID {{ c.id }}</strong>
+        <span class="badge {% if c.status == 'selected' %}ok{% elif c.status == 'rejected' %}bad{% elif c.status == 'deleted' %}muted-badge{% else %}warn{% endif %}">{{ c.status }}</span>
+      </p>
+      <p class="muted">{{ c.product_sku or "" }} {{ c.product_name or "" }}
+        {% if c.batch_title %}· dávka {{ c.batch_title }}{% endif %}<br>
+        seed {{ c.seed }} · {{ c.width }}×{{ c.height }} · {{ c.image_format }} ·
+        {{ c.size_bytes }} B</p>
+      <details>
+        <summary>Původ a evidence</summary>
+        <p><strong>Model:</strong> {{ c.model_id }}<br>
+        <strong>Původní prompt:</strong> {{ c.original_prompt }}<br>
+        <strong>Odeslaný prompt:</strong> {{ c.submitted_prompt }}<br>
+        {% if c.negative_prompt %}<strong>Negativní prompt:</strong> {{ c.negative_prompt }}<br>{% endif %}
+        <strong>SHA-256:</strong> <code>{{ c.sha256 }}</code><br>
+        <strong>Soubor:</strong> {{ c.file_path }}<br>
+        <strong>Retence:</strong> {{ c.retention.reason }}
+        {% if c.retention.retention_until %}do {{ c.retention.retention_until }}{% endif %}</p>
+      </details>
+
+      <form method="post" action="/manager/candidates/{{ c.id }}/decide">
+        <input type="hidden" name="product_id" value="{{ selected_product or '' }}">
+        <input type="hidden" name="batch_id" value="{{ selected_batch or '' }}">
+        <input type="hidden" name="status" value="{{ selected_status }}">
+        <div class="candidate-checks">
+          {% for key, label in [("brand_check", "Značky"),
+                                ("character_check", "Postavy"),
+                                ("text_check", "Text"),
+                                ("similarity_check", "Podobnost")] %}
+          <label>{{ label }}
+            <select name="{{ key }}" {% if c.status == "deleted" %}disabled{% endif %}>
+              {% for value in ["unknown", "pass", "fail"] %}
+              <option value="{{ value }}" {% if c.checks[key] == value %}selected{% endif %}>{{ value }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          {% endfor %}
+        </div>
+        {% if c.checks_by %}<p class="muted">Kontroly: {{ c.checks_by }} · {{ c.checks_at }}</p>{% endif %}
+        <label>Poznámka výběru / důvod zamítnutí
+          <textarea name="note" rows="2" {% if c.status == "deleted" %}disabled{% endif %}>{{ c.selection_note or "" }}</textarea>
+        </label>
+        <label>Požadované lokální úpravy
+          <textarea name="edits_note" rows="2" {% if c.status == "deleted" %}disabled{% endif %}>{{ c.edits_note or "" }}</textarea>
+        </label>
+        {% if c.status != "deleted" %}
+        <div class="actions">
+          <button class="btn secondary" type="submit" name="decision" value="checks">Uložit kontroly</button>
+          <button class="btn" type="submit" name="decision" value="select">Vybrat</button>
+          <button class="btn danger" type="submit" name="decision" value="reject">Zamítnout</button>
+        </div>
+        {% else %}
+        <p class="muted">Soubor byl retenčně smazán {{ c.deleted_at }}; evidence zůstává.</p>
+        {% endif %}
+      </form>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">Filtru neodpovídají žádní kandidáti.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
