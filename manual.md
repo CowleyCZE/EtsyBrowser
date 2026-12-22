@@ -85,6 +85,23 @@ nemění: úloha skončí původní chybou Groqu. Když selžou oba poskytovatel
 podmínky použitého modelu znovu ověřte; publikace dál vyžaduje schválení
 a licenční evidenci jako dosud.
 
+## Přímé generování přes Cloudflare (bod 124)
+
+V kódu je registr povolených modelů a klient Cloudflare Workers AI pro
+přesný model `@cf/black-forest-labs/flux-2-klein-4b` (FLUX.2 [klein] 4B,
+Apache 2.0). Aliasy, FLUX.2 [dev], nekomerční klein 9B i neuvedené modely
+se odmítnou před síťovým voláním. Klient posílá multipart prompt bez
+tichých doplňků, vrací ověřený obrázek a metadata původu bez Account ID
+a tokenu, opakuje jen bezpečné chyby a vyčerpanou denní kvótu neuronů
+neopakuje. Evidence generování, kandidáti a výběr v GUI/MCP, lokální
+kompozice a nastavení s kvótovým ledgerem následují v bodech 125–128;
+bod 124 sám ještě nepřidává tlačítko do GUI a nic živě negeneruje.
+Token se vytváří v Cloudflare přes AI → Workers AI → Use REST API →
+Create a Workers AI API Token a patří jen do lokálního `.env`
+(`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`), nikdy do chatu ani
+GitHubu. Účet nech na Workers Free. Detail:
+[docs/prime-generovani-cloudflare.md](./docs/prime-generovani-cloudflare.md).
+
 ## Schvalovací brány a sazby
 
 AI doporučuje a připravuje; majitel schvaluje výrobu, publikaci, změnu ceny

@@ -330,6 +330,23 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   opakovaný import bez duplicit, dashboard i report ověřené proti
   Stats pro last 30 days a all time.
 
+## v2.17 — registr modelů a Cloudflare klient, bod 124 (22. 12. 2026)
+
+- Verzovaný allowlist `automation/model_registry.py`: jediný povolený
+  komerční model je `@cf/black-forest-labs/flux-2-klein-4b`
+  (Apache 2.0, pevně 4 kroky, licence/podmínky a datum ověření
+  v registru). Aliasy, FLUX.2 [dev], nekomerční klein 9B i neuvedené
+  modely se odmítnou před síťovým voláním.
+- Klient `automation/cloudflare_ai.py`: multipart REST, přesný prompt
+  bez tichých doplňků, seed/guidance, streamovaný limit odpovědi,
+  ověření obrázku, metadata se SHA-256 a odhadem neuronů bez
+  tajemství, sanitizace chyb a retry jen u bezpečných chyb.
+  Vyčerpaná kvóta a read timeout se neopakují.
+- Offline mock testy v `tests/test_cloudflare_ai.py`; žádný živý test
+  v CI. GUI/MCP kandidáti, evidence a kvótový ledger následují
+  v bodech 125–128. Postup nastavení tokenu a limity:
+  `docs/prime-generovani-cloudflare.md`.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

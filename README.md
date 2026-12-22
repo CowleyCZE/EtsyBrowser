@@ -103,7 +103,7 @@ python -m pytest tests
 ruff check . --select E9,F63,F7,F82
 ```
 
-Testy nesmí volat živé Etsy/Groq/Pollinations API; `tests/conftest.py`
+Testy nesmí volat živé Etsy/Groq/Pollinations/Cloudflare API; `tests/conftest.py`
 blokuje síť. Strategie a baseline: [docs/testovaci-strategie.md](./docs/testovaci-strategie.md).
 
 ### Auto Etsy (AI Systém)
@@ -127,6 +127,14 @@ Přejmenujte soubor `.env.example` na `.env` a doplňte své údaje:
   konkrétního modelu, použitý model se zapisuje do logu).
 - **POLLINATIONS_API_KEY**: generování obrázků (sk_ klíč z enter.pollinations.ai; vyžaduje kladný Quest/placený zůstatek Pollen)
 - volitelně **POLLINATIONS_MODEL**: kanonické ID modelu (prázdné = `black-forest-labs/flux.1-schnell`, Apache 2.0; alias `flux` se kvůli licenční evidenci nepoužívá) a **POLLINATIONS_SEED**
+- **CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN**: základ přímého
+  generování přes Cloudflare Workers AI (bod 124). Registr povoluje jen
+  přesný model `@cf/black-forest-labs/flux-2-klein-4b` pod Apache 2.0;
+  aliasy a nekomerční varianty klient odmítne před síťovým voláním.
+  GUI/MCP kandidáti a kvótový ledger následují v bodech 125–128;
+  postup a limity popisuje
+  [docs/prime-generovani-cloudflare.md](./docs/prime-generovani-cloudflare.md).
+  Účet nech na Workers Free, token patří jen do lokálního `.env`.
 
 Na stránce Generovat lze vygenerovat 2–4 varianty návrhu (různé seedy) do
 fronty nebo pozadí mockupů do `automation/1_Mockup_Sablony/pozadi_ai`; ke
@@ -247,7 +255,7 @@ python -m src.uploader --mode single --product-id 1
 
 ### Auto Etsy
 
-- **AI Generování**: Pollinations (kanonicky FLUX.1 schnell) pro obrázky, Groq (záloha OpenRouter `:free`) pro texty; Gemini se nepoužívá (jen ruční debug skript)
+- **AI Generování**: Pollinations (kanonicky FLUX.1 schnell) pro stávající obrázkový tok, registr a klient Cloudflare Workers AI pro přímé generování FLUX.2 [klein] 4B (bod 124; kandidáti/GUI v bodech 125–128), Groq (záloha OpenRouter `:free`) pro texty; Gemini se nepoužívá (jen ruční debug skript)
 - **Průzkum trhu**: Analyzuje trendy a konkurenční produkty
 - **Mockup generátor**: Vytváří profesionální mockupy pro prezentaci
 - **SEO optimalizace**: Generuje titulek, popis a tagy
