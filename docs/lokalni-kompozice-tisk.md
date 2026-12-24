@@ -46,11 +46,16 @@ ohnisko ořezu a úpravy jasu/kontrastu/barvy/ostrosti.
 
 Režimy kompozice:
 
-- `auto`: použije Real-ESRGAN jen tehdy, když je ověřený; jinak
-  Lanczos a důvod fallbacku se zapíše do kompozice i licence.
+- `auto`: použije Real-ESRGAN jen tehdy, když je ověřený a výstup
+  projde QC bránou bodu 131; jinak Lanczos a důvod fallbacku včetně
+  QC metrik neúspěšného pokusu se zapíše do kompozice i licence.
+  QC kontroluje rozměry, téměř černý/bílý/prázdný obraz, extrémní
+  ztrátu barevné variance, podezřelé dlaždicování a hrubou barevnou
+  odchylku proti zdroji.
 - `lanczos`: vždy Lanczos (Pillow), poctivě označený jako
   „ne AI upscale“.
-- `realesrgan`: neověřený Real-ESRGAN odmítne, místo aby předstíral
+- `realesrgan`: neověřený Real-ESRGAN i QC selhání/timeout/chybu
+  odmítne, místo aby předstíral
   AI upscale.
 
 Real-ESRGAN je ověřený jen když:
@@ -140,4 +145,4 @@ MCP nástroje bodu 127:
 - `manager_generation_compose_candidate` (W, dry-run plán),
 - `manager_generation_mockups_create` (W, dry-run).
 
-Po bodu 127 bylo celkem 195 nástrojů (R88/W82/X18/D7); write klíč viděl 188. Bod 128 přidal další čtyři nástroje.
+Po bodu 127 bylo celkem 195 nástrojů (R88/W82/X18/D7); write klíč viděl 188. Bod 128 přidal další čtyři nástroje a body 132–134 dalších pět; po noční dávce je celkem 204 nástrojů (R94/W83/X20/D7), write klíč má po nasazení vidět 197.

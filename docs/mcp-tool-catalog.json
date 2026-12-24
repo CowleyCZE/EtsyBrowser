@@ -1382,6 +1382,24 @@
       "description": "Zapíše sazbu poplatku se zdrojem a datem účinnosti (bod 37)."
     },
     {
+      "name": "manager_fee_rates_seed_cz",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Seed potvrzených CZ/EUR sazeb poplatků (W, bod 132)."
+    },
+    {
       "name": "manager_generation_asset_evidence_add",
       "risk": "W",
       "scopes": [
@@ -2133,6 +2151,81 @@
       "dry_run": true,
       "idempotency_key": true,
       "description": "Převezme existující Etsy listing do lokální evidence (bod 120)."
+    },
+    {
+      "name": "manager_listing_api_snapshots_collect",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Denní sběr views/num_favorers aktivních listingů (X, bod 133)."
+    },
+    {
+      "name": "manager_listing_api_snapshots_increments",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Přírůstky mezi srovnatelnými API snapshoty (R, bod 133)."
+    },
+    {
+      "name": "manager_listing_api_snapshots_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Uložené denní API snapshoty views/num_favorers (R, bod 133)."
+    },
+    {
+      "name": "manager_listing_health",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Listing health a prioritizovaný další krok (R, bod 134)."
     },
     {
       "name": "manager_listing_link_mark_unverified",

@@ -1,14 +1,14 @@
-# Pokrytí GUI funkcí MCP nástroji (body 116–127)
+# Pokrytí GUI funkcí MCP nástroji (body 116–134)
 
-Tabulka mapuje **všechny routy `gui/app.py`** (85 rout `@app.get`/`@app.post`
-+ mount `/static`, stav po bodu 127) na MCP nástroj, nebo na zdůvodněnou
+Tabulka mapuje **všechny routy `gui/app.py`** (88 rout `@app.get`/`@app.post`
++ mount `/static`, stav po bodu 134) na MCP nástroj, nebo na zdůvodněnou
 výjimku. Žádný řádek není prázdný: funkce, které přes MCP záměrně nejdou,
 mají v sloupci „MCP nástroj / výjimka“ důvod a v poznámce náhradní cestu.
 
 Legenda původu nástroje:
 
 - bez značky — existující nástroj (`mcp_server/service_layer.py`, body do 112),
-- `(113)` až `(127)` — nový nástroj fází 3a–5 a bodů 125–127
+- `(113)` až `(134)` — nový nástroj fází 3a–5 a bodů 125–134
   (`tools_production.py`, `tools_products.py`, `tools_manager.py`,
   `tools_etsy.py`, `tools_files.py`, `tools_system.py`),
 - **VÝJIMKA** — vědomě bez MCP nástroje (rozhodování schválení, OAuth,
@@ -30,7 +30,7 @@ a schvalovací/licenční brány řídicí vrstvy platí stejně jako v GUI.
 | `POST /manager/approvals/{id}/decide` | Rozhodnutí o schválení | **VÝJIMKA** — rozhoduje jen majitel | MCP rozhodnutí nevystavuje; schválení/veto jen v GUI (owner authority). |
 | `GET /manager/candidates` | Dávky/kandidáti, kontaktní list, kontroly, výběr, retence, fonty/upscaler/kompozice/mockupy, Cloudflare kvóta/diagnostika/odhad | `manager_generation_batches_list`, `manager_generation_batch_detail`, `manager_generation_candidates_list`, `manager_generation_retention_preview` (126), `manager_generation_fonts_list`, `manager_generation_upscaler_diagnostics` (127), `manager_generation_cloudflare_diagnostics`, `manager_generation_quota_status`, `manager_generation_quota_estimate` (128) | Složená stránka bodů 126–128. Živé generování nemá GUI tlačítko; MCP `manager_generation_cloudflare_generate` (X, dvoufázově) až po potvrzení majitele. |
 | `POST /manager/candidates/fonts` | Registrace licencovaného fontu | `manager_generation_font_register` (127) | Font i doklad v povolených kořenech, SHA-256 do registru. |
-| `POST /manager/candidates/{id}/compose` | Lokální kompozice a tisk vybraného kandidáta | `manager_generation_compose_candidate` (127) | Master/tisky/ZIP/náhledy/mockupy a licenční hashe. |
+| `POST /manager/candidates/{id}/compose` | Lokální kompozice a tisk vybraného kandidáta vč. QC brány | `manager_generation_compose_candidate` (127, 131) | Master/tisky/ZIP/náhledy/mockupy, QC metriky/fallback a licenční hashe. |
 | `POST /manager/candidates/{id}/mockups` | Mockupy z masteru kandidáta | `manager_generation_mockups_create` (127) | Vlastní scény nebo evidovaná externí šablona. |
 | `POST /manager/candidates/migrate` | Aktualizace DB na schéma kandidátů | `manager_import_product_files` | Zápisová migrace se zálohou; MCP import migruje existující DB. |
 | `POST /manager/candidates/batches` | Založení dávky kandidátů | `manager_generation_batch_create` (126) | Nic negeneruje. |
@@ -40,7 +40,10 @@ a schvalovací/licenční brány řídicí vrstvy platí stejně jako v GUI.
 | `GET /manager/candidates/contact-sheet` | Kontaktní list dávky/produktu | `manager_generation_contact_sheet_create` (126) | MCP list ukládá do 03_Metadata/contact-sheets. |
 | `POST /manager/analytics/import-traffic` | Import snapshotu návštěvnosti CSV | `manager_analytics_import_traffic` (115, 123) | Obsah CSV místo uploadu souboru z prohlížeče; dimenze shop_total/traffic_source/listing/listing_source/search_term. |
 | `POST /manager/analytics/import-orders` | Import CSV objednávek | `manager_analytics_import_orders` (115) | Totéž pro objednávky. |
-| `GET /manager/analytics` | KPI dashboard, zdroje, fráze, listingy a diagnostika | `manager_analytics_dashboard`, `manager_weekly_report` | Období jako query parametry stránky. |
+| `POST /manager/analytics/collect-api-snapshots` | Read-only sběr denních API snapshotů | `manager_listing_api_snapshots_collect` (133) | X dvoufázově přes MCP; GUI vyžaduje potvrzení checkboxem, na Etsy nic nemění. |
+| `GET /manager/health` | Listing health, další krok, seed poplatků a API snapshoty | `manager_listing_health`, `manager_fee_rates_seed_cz`, `manager_listing_api_snapshots_list`, `manager_listing_api_snapshots_increments` (132–134) | Read-only health; seed má dry-run a konflikt bez přepsání. |
+| `POST /manager/fee-rates/seed-cz` | Seed potvrzených CZ/EUR poplatků | `manager_fee_rates_seed_cz` (132) | W, dry-run/idempotency/audit; GUI potvrzení checkboxem. |
+| `GET /manager/analytics` | KPI dashboard, zdroje, fráze, listingy, diagnostika a denní API snapshoty | `manager_analytics_dashboard`, `manager_weekly_report`, `manager_listing_api_snapshots_list`, `manager_listing_api_snapshots_increments` (133) | API čítače jsou samostatná sekce, ne Stats visits. |
 | `GET /manager/monitoring` | Provozní monitoring | `manager_monitoring`, `etsybrowser_health` | Health navíc commit/uptime/scope bez tajemství. |
 | `GET /etsy` | Stav připojení, OAuth, sync report | `etsy_status`, `dashboard` (sync report), `etsy_test_connection` (116, OAuth stav) | Hodnoty tokenů se nevrací. |
 | `POST /etsy/test` | Test spojení s Etsy API | `etsy_test_connection` (116) | Živé get_shop_info + stav tokenu/OAuth. |

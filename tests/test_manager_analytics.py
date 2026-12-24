@@ -150,8 +150,9 @@ def test_analytics_gui(conn, tmp_path, monkeypatch):
 def test_seed_confirmed_fee_rates_cz_idempotent_and_calculation(conn):
     first = pricing.seed_confirmed_fee_rates_cz(conn)
     second = pricing.seed_confirmed_fee_rates_cz(conn)
-    assert first == {"inserted": 5, "skipped_existing": 0}
-    assert second == {"inserted": 0, "skipped_existing": 5}
+    assert first["inserted"] == 5 and first["skipped_existing"] == 0
+    assert second["inserted"] == 0 and second["skipped_existing"] == 5
+    assert first["conflicts"] == second["conflicts"] == []
     rates = pricing.get_fee_rates(conn, country="CZ", currency="EUR",
                                   on_date="2026-12-12")
     assert rates["listing"]["fixed_amount"] == 0.20
@@ -452,7 +453,7 @@ def test_mcp_import_navstevnosti_migruje_starsi_databazi(tmp_path,
     assert result.data["new"] == 1
     conn = db.connect(path)
     try:
-        assert db.current_version(conn) == 13
+        assert db.current_version(conn) == 14
         assert conn.execute(
             "SELECT visits FROM traffic_analytics").fetchone()[0] == 7
     finally:

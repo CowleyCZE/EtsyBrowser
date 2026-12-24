@@ -1474,4 +1474,4 @@ def test_109_docs_neslibuji_neexistujici():
     assert "Využívá Flux, Groq, Gemini" not in readme
     assert "Pandas" not in readme
     slovnik = (root / "docs/datovy-slovnik.md").read_text(encoding="utf-8")
-    assert "migrace v1–v13" in slovnik
+    assert "migrace v1–v14" in slovnik

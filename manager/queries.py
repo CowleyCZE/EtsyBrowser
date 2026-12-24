@@ -200,7 +200,11 @@ def analytics_dashboard(period_start: str = "", period_end: str = "",
     path = Path(db_path) if db_path else manager_db_path()
     result = {"db_exists": path.is_file(), "db_error": "",
               "period_error": period_error, "period_start": period_start,
-              "period_end": period_end, "kpi": None, "diagnostics": []}
+              "period_end": period_end, "kpi": None, "diagnostics": [],
+              "api_snapshots": {"snapshots": [], "latest": [],
+                                "increments": [],
+                                "unknown": ["API snapshoty zatím "
+                                            "nejsou dostupné"]}}
     if period_error or not result["db_exists"]:
         return result
     try:
@@ -208,6 +212,31 @@ def analytics_dashboard(period_start: str = "", period_end: str = "",
         try:
             result["kpi"] = analytics.kpi_dashboard(conn, period_start, period_end)
             result["diagnostics"] = analytics.diagnostics(conn, period_start, period_end)
+            # Bod 133: API čítače jsou samostatná evidence, nikdy se
+            # nesčítají s Etsy Stats visits v KPI výše.
+            from manager import listing_snapshots
+
+            try:
+                snapshots = listing_snapshots.list_snapshots(conn)
+                latest = {}
+                for row in snapshots:
+                    latest[row["etsy_listing_id"]] = row
+                result["api_snapshots"] = {
+                    "snapshots": snapshots,
+                    "latest": list(latest.values()),
+                    "increments":
+                        listing_snapshots.snapshot_increments(conn),
+                    "unknown": [],
+                    "note": "Kumulativní views/num_favorers z Etsy "
+                            "API, ne Etsy Stats visits.",
+                }
+            except listing_snapshots.SnapshotTableMissingError as exc:
+                result["api_snapshots"] = {
+                    "snapshots": [], "latest": [], "increments": [],
+                    "unknown": [str(exc)],
+                    "note": "Kumulativní views/num_favorers z Etsy "
+                            "API, ne Etsy Stats visits.",
+                }
         finally:
             conn.close()
     except (sqlite3.Error, OSError):

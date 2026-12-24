@@ -180,6 +180,9 @@ TOOL_RISK: Dict[str, str] = {
     "manager_backup_verify": "R",
     "manager_cloud_backup_verify": "R",
     "manager_pending_sync_list": "R",
+    "manager_listing_api_snapshots_list": "R",
+    "manager_listing_api_snapshots_increments": "R",
+    "manager_listing_health": "R",
     # W
     "manager_keyword_add": "W",
     "manager_keyword_update": "W",
@@ -231,6 +234,8 @@ TOOL_RISK: Dict[str, str] = {
     "manager_listing_link_mark_verified": "W",
     "manager_listing_link_mark_unverified": "W",
     "manager_pending_sync_resolve": "W",
+    "manager_fee_rates_seed_cz": "W",
+    "manager_listing_api_snapshots_collect": "X",
     # D
     "manager_keyword_delete": "D",
     "manager_db_restore": "D",
@@ -295,6 +300,7 @@ CONFIRM_TOOLS = frozenset({
     "manager_cloud_backup_run",
     "manager_generation_retention_cleanup",
     "manager_generation_cloudflare_generate",
+    "manager_listing_api_snapshots_collect",
 })
 
 # Nástroje sahající na síť / externí svět (openWorldHint).
@@ -326,6 +332,7 @@ OPEN_WORLD_TOOLS = frozenset({
     "etsybrowser_system_update",
     "manager_cloud_backup_run",
     "manager_generation_cloudflare_generate",
+    "manager_listing_api_snapshots_collect",
 })
 
 CONFIRM_TTL_SECONDS = 300

@@ -350,7 +350,9 @@ mažou, metadata a SHA-256 zůstávají.</p>
         <p class="muted">Poslední kompozice:
           {{ c.composition.checks.master_dimensions[0] }}×{{ c.composition.checks.master_dimensions[1] }},
           {{ c.composition.checks.print_count }} tiskových velikostí,
-          upscale {{ c.composition.upscaler.label }}.
+          upscale {{ c.composition.upscaler.label }},
+          QC {{ "prošla" if c.composition.quality_control and c.composition.quality_control.passed else (c.composition.quality_control.status if c.composition.quality_control else "neevidovaná (starší kompozice)") }}.
+          {% if c.composition.upscaler.fallback_reason %}Fallback: {{ c.composition.upscaler.fallback_reason }}{% endif %}
           Výstupy: {% for output in c.composition.outputs %}{{ output.file_name }}{% if not loop.last %}, {% endif %}{% endfor %}
         </p>
         {% endif %}

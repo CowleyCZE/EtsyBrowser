@@ -23,7 +23,8 @@ StorkVisionArt a oficiálního Etsy Open API v3.
   chybu. API nedává visits obchodu, zdroje návštěvnosti,
   vyhledávací fráze ani periodické orders/revenue ze Stats.
   Kumulativní API views/favorites proto nenahrazují Stats snapshot;
-  případné denní API snapshoty a přírůstky jsou samostatný bod 130.
+  denní API snapshoty a přírůstky jsou samostatný bod 133
+  (původně 130), viz `docs/qc-poplatky-snapshoty-health.md`.
 
 ## Dimenze snapshotu
 
@@ -96,7 +97,12 @@ Názvy zdrojů ze Stats se normalizují, například
    přesný začátek all time Stats nezveřejňuje. Expirovaný
    Neuschwanstein Castle Art Print má `listing_id` 1806013466 a
    v baseline je zachovaný i bez lokální vazby.
-4. Po importu porovnat dashboard se Stats a zopakovat import;
+4. Denně lze read-only uložit API snapshot aktivních listingů
+   (`manager_listing_api_snapshots_collect`, X dvoufázově, nebo
+   potvrzené tlačítko v GUI). Přírůstky se počítají jen mezi
+   srovnatelnými aktivními snapshoty; pokles čítače je reset/neznámý,
+   ne záporný přírůstek.
+5. Po importu porovnat dashboard se Stats a zopakovat import;
    druhý import musí hlásit jen aktualizace, žádné nové řádky.
    Baseline ověření: první import 39 nových řádků, druhý
    0 nových a 39 aktualizovaných; dashboard souhlasil se Stats

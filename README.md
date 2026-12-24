@@ -84,7 +84,7 @@ vypnout env proměnnou. Vystavení pro Muse jen cestou `/mcp` přes
 Tailscale Serve: `bash deploy/muse-setup.sh` a
 [docs/muse-ovladani-navod.md](./docs/muse-ovladani-navod.md); napojení
 dalších klientů: [docs/mcp-a-ai-konektory.md](./docs/mcp-a-ai-konektory.md).
-199 nástrojů (R91/W82/X19/D7) pokrývá výrobu, produkty/mockupy,
+204 nástrojů (R94/W83/X20/D7) pokrývá výrobu, produkty/mockupy,
 manager zápisy, živý Etsy, přenos souborů (chunk upload/download
 s hashem a karanténou), šifrovanou zálohu na Google Drive
 i vzdálenou aktualizaci; tabulka pokrytí
@@ -142,6 +142,11 @@ Přejmenujte soubor `.env.example` na `.env` a doplňte své údaje:
   [docs/evidence-generovani.md](./docs/evidence-generovani.md) a
   [docs/cloudflare-kvota-diagnostika.md](./docs/cloudflare-kvota-diagnostika.md).
   Účet nech na Workers Free, token patří jen do lokálního `.env`.
+  Body 131–134 přidávají QC bránu upscaleru s evidovaným Lanczos
+  fallbackem, bezpečný seed potvrzených CZ/EUR poplatků, denní API
+  snapshoty views/favorites oddělené od Stats visits a read-only
+  listing health v GUI `/manager/health`; detail je v
+  [docs/qc-poplatky-snapshoty-health.md](./docs/qc-poplatky-snapshoty-health.md).
 
 Na stránce Generovat lze vygenerovat 2–4 varianty návrhu (různé seedy) do
 fronty nebo pozadí mockupů do `automation/1_Mockup_Sablony/pozadi_ai`; ke

@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Stav listingů – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>Stav listingů a další krok</h1>
+<p class="muted">Read-only přehled z lokální evidence. Nic se automaticky nepublikuje, nemaže ani nemění cena; neznámé hodnoty zůstávají neznámé.</p>
+
+{% if not d.db_exists %}
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Založí ji import skladu na stránce <a href="/manager">Řídicí vrstva</a>.</p>
+{% else %}
+<p>Celkový stav: <strong>{{ d.health.status }}</strong> ·
+  produktů {{ d.health.summary.products }} ·
+  listingů {{ d.health.summary.listings }} ·
+  navržených akcí {{ d.health.summary.next_actions }}</p>
+{% if d.health.unknown %}
+<p class="muted">Neznámé: {{ d.health.unknown | join("; ") }}.</p>
+{% endif %}
+
+<h2>Prioritizované další kroky</h2>
+{% if d.health.next_actions %}
+<ol>
+  {% for action in d.health.next_actions %}
+  <li><strong>[P{{ action.priority }}] {{ action.action }}</strong>
+    {% if action.sku %}({{ action.sku }}){% endif %}<br>
+    <span class="muted">{{ action.reason }}</span>
+    {% if action.tool %}<br>Nástroj: <code>{{ action.tool }}</code>{% endif %}
+    {% if action.gui %} · GUI: <a href="{{ action.gui }}">{{ action.gui }}</a>{% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<p>Žádná akce není navržená.</p>
+{% endif %}
+
+<h2>Produkty</h2>
+{% if d.health.products %}
+<table>
+  <thead><tr><th>SKU</th><th>Produkt</th><th>Stav</th><th>Listingy</th><th>Neznámé</th></tr></thead>
+  <tbody>
+  {% for product in d.health.products %}
+    <tr>
+      <td>{{ product.sku or "neznámé" }}</td>
+      <td>{{ product.name or "bez názvu" }}</td>
+      <td>{{ product.status }}</td>
+      <td>
+        {% for listing in product.listings %}
+          {{ listing.state or "neznámý stav" }}{% if listing.etsy_listing_id %} · Etsy {{ listing.etsy_listing_id }}{% endif %}
+          · {{ listing.status }}{% if not loop.last %}<br>{% endif %}
+        {% else %}žádný evidovaný listing{% endfor %}
+      </td>
+      <td>{{ product.unknown | join("; ") or "—" }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Žádný evidovaný produkt.</p>
+{% endif %}
+{% endif %}
+
+<h2>Potvrzené poplatky CZ/EUR</h2>
+<p class="muted">Zdroj: {{ d.fee_seed.source }} Účinnost od {{ d.fee_seed.valid_from }}.
+  Náhled: vložit {{ d.fee_seed.would_insert }}, ponechat {{ d.fee_seed.skipped_existing }},
+  konflikty {{ d.fee_seed.conflicts | length }}.</p>
+{% if d.fee_seed.unknown %}
+<p class="muted">Neznámé: {{ d.fee_seed.unknown | join("; ") }}.</p>
+{% endif %}
+{% if d.fee_seed.conflicts %}
+<ul>
+  {% for conflict in d.fee_seed.conflicts %}
+  <li>Konflikt {{ conflict.fee_type }}: {{ conflict.reason }} Seed nic nepřepíše.</li>
+  {% endfor %}
+</ul>
+{% endif %}
+<table>
+  <thead><tr><th>Poplatek</th><th>Sazba</th><th>Měna</th></tr></thead>
+  <tbody>
+  {% for rate in d.fee_seed.rates %}
+    <tr><td>{{ rate.fee_type }}</td>
+      <td>{% if rate.rate_percent is defined and rate.rate_percent is not none %}{{ rate.rate_percent }} %{% endif %}
+          {% if rate.fixed_amount is defined and rate.fixed_amount is not none %}+ {{ rate.fixed_amount }}{% endif %}</td>
+      <td>{{ rate.currency }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if d.db_exists and d.fee_seed.ready and d.fee_seed.would_insert %}
+<form method="post" action="/manager/fee-rates/seed-cz">
+  <label><input type="checkbox" name="confirm" required>
+    Potvrzuji seed potvrzených sazeb; ručně upravené sazby se nepřepíšou.</label>
+  <button type="submit">Nasadit potvrzené sazby</button>
+</form>
+{% elif d.db_exists and d.fee_seed.ready %}
+<p>Potvrzené sazby už jsou nasazené.</p>
+{% endif %}
+
+<h2>Denní API snapshoty</h2>
+<p class="muted">Kumulativní <code>views</code> a <code>num_favorers</code> z Etsy API. Nejde o Etsy Stats visits, zdroje ani vyhledávací fráze.</p>
+{% if d.api_snapshots.unknown %}
+<p class="muted">Neznámé: {{ d.api_snapshots.unknown | join("; ") }}.</p>
+{% elif d.api_snapshots.latest %}
+<table>
+  <thead><tr><th>Etsy listing</th><th>Datum UTC</th><th>Views</th><th>Num favorers</th></tr></thead>
+  <tbody>
+  {% for row in d.api_snapshots.latest %}
+    <tr><td>{{ row.etsy_listing_id }}</td><td>{{ row.snapshot_date }}</td>
+      <td>{{ row.views if row.views is not none else "neznámé" }}</td>
+      <td>{{ row.num_favorers if row.num_favorers is not none else "neznámé" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Zatím není uložený žádný API snapshot.</p>
+{% endif %}
+<p><a href="/manager/analytics">Otevřít analytiku a sběr snapshotů</a></p>
+{% endblock %}

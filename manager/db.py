@@ -1256,6 +1256,33 @@ CREATE INDEX idx_generation_runs_quota_ledger
     ON generation_runs(quota_ledger_id);
 """
 
+# v14 (24. 12. 2026, bod 133): denní API snapshoty aktivních listingů.
+# Kumulativní views/num_favorers z Etsy API se evidují odděleně od
+# Etsy Stats visits/zdrojů/frází. Jeden řádek na listing a UTC den;
+# opakovaný sběr téhož dne řádek aktualizuje, nevytváří duplicitní
+# přírůstek. Chybějící hodnota zůstává NULL (neznámá), nikdy nula.
+_SCHEMA_V14 = """
+CREATE TABLE listing_api_snapshots (
+    id INTEGER PRIMARY KEY,
+    listing_id INTEGER REFERENCES listings(id),
+    etsy_listing_id INTEGER NOT NULL CHECK (etsy_listing_id > 0),
+    snapshot_date TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    views INTEGER CHECK (views IS NULL OR views >= 0),
+    num_favorers INTEGER CHECK (num_favorers IS NULL OR num_favorers >= 0),
+    state TEXT NOT NULL DEFAULT 'active' CHECK (state = 'active'),
+    source TEXT NOT NULL DEFAULT 'etsy_api',
+    title TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (etsy_listing_id, snapshot_date)
+);
+CREATE INDEX idx_listing_api_snapshots_listing_date
+    ON listing_api_snapshots(etsy_listing_id, snapshot_date);
+CREATE INDEX idx_listing_api_snapshots_date
+    ON listing_api_snapshots(snapshot_date);
+"""
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
@@ -1272,6 +1299,7 @@ MIGRATIONS: list[tuple[int, str]] = [
     (11, _SCHEMA_V11),
     (12, _SCHEMA_V12),
     (13, _SCHEMA_V13),
+    (14, _SCHEMA_V14),
 ]
 
 

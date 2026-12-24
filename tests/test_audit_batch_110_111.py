@@ -170,10 +170,10 @@ def test_tools_list_filtruje_podle_scope(monkeypatch):
     write_names = asyncio.run(list_names("write"))
     assert "etsy_delete_draft" not in write_names
     assert "etsybrowser_health" in write_names
-    assert len(write_names) == 192  # R+W+X, D jen admin
+    assert len(write_names) == 197  # R+W+X, D jen admin
     admin_names = asyncio.run(list_names("admin"))
     assert "etsy_delete_draft" in admin_names
-    assert len(admin_names) == 199
+    assert len(admin_names) == 204
     read_names = asyncio.run(list_names("read"))
     assert all(access.TOOL_RISK[name] == "R" for name in read_names)
 

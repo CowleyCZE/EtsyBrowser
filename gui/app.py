@@ -43,6 +43,7 @@ NAV = [
     ("/manager/approvals", "Schválení"),
     ("/manager/candidates", "Kandidáti"),
     ("/manager/analytics", "Analytika"),
+    ("/manager/health", "Stav listingů"),
     ("/manager/monitoring", "Monitoring"),
     ("/health", "Co doplnit"),
     ("/diagnostics", "Diagnostika"),
@@ -644,13 +645,18 @@ async def manager_candidate_compose(request: Request, candidate_id: int):
         return _candidates_redirect(product_id, batch_id, status,
                                     _MANAGER_DB_ERROR, "bad")
     comp = result["composition"]
+    qc = comp.get("quality_control") or {}
+    qc_text = ("QC prošla" if qc.get("passed") else
+               f"QC {qc.get('status') or 'neznámá'}")
+    fallback = comp.get("upscaler", {}).get("fallback_reason")
     return _candidates_redirect(
         product_id, batch_id, status,
         f"Kompozice kandidáta #{candidate_id} hotová: "
         f"{comp['checks']['master_dimensions'][0]}×"
         f"{comp['checks']['master_dimensions'][1]}, "
         f"{comp['checks']['print_count']} tiskových velikostí, "
-        f"upscale {comp['upscaler']['label']}.")
+        f"upscale {comp['upscaler']['label']}, {qc_text}."
+        + (f" Fallback: {fallback}" if fallback else ""))
 
 
 @app.post("/manager/candidates/{candidate_id}/mockups")
@@ -834,6 +840,183 @@ async def manager_import_orders(request: Request):
     return await _manager_csv_import(request, "orders")
 
 
+
+# --- Body 132–134: poplatky, API snapshoty a listing health ---
+def _manager_readonly_conn(db_path):
+    import sqlite3
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _fee_seed_preview(db_path):
+    from manager import pricing
+
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        return {"ready": False, "would_insert": 0,
+                "skipped_existing": 0, "conflicts": [],
+                "unknown": ["databáze řídicí vrstvy chybí"],
+                "rates": [dict(rate) for rate in
+                          pricing.CONFIRMED_FEE_RATES_CZ],
+                "source": pricing.CONFIRMED_FEE_RATES_CZ_SOURCE,
+                "valid_from": pricing.CONFIRMED_FEE_RATES_CZ_VALID_FROM}
+    conn = _manager_readonly_conn(db_path)
+    try:
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "fee_rates" not in tables:
+            return {"ready": False, "would_insert": 0,
+                    "skipped_existing": 0, "conflicts": [],
+                    "unknown": ["tabulka fee_rates chybí; databáze "
+                                "čeká na migraci"],
+                    "rates": [dict(rate) for rate in
+                              pricing.CONFIRMED_FEE_RATES_CZ],
+                    "source": pricing.CONFIRMED_FEE_RATES_CZ_SOURCE,
+                    "valid_from":
+                        pricing.CONFIRMED_FEE_RATES_CZ_VALID_FROM}
+        result = pricing.seed_confirmed_fee_rates_cz(conn, dry_run=True)
+        result["unknown"] = []
+        return result
+    finally:
+        conn.close()
+
+
+def _api_snapshot_overview(db_path):
+    from manager import listing_snapshots
+
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        return {"snapshots": [], "increments": [],
+                "unknown": ["databáze řídicí vrstvy chybí"]}
+    conn = _manager_readonly_conn(db_path)
+    try:
+        try:
+            snapshots = listing_snapshots.list_snapshots(conn)
+            increments = listing_snapshots.snapshot_increments(conn)
+        except listing_snapshots.SnapshotTableMissingError as exc:
+            return {"snapshots": [], "increments": [],
+                    "unknown": [str(exc)]}
+        latest = {}
+        for row in snapshots:
+            latest[row["etsy_listing_id"]] = row
+        return {"snapshots": snapshots, "latest": list(latest.values()),
+                "increments": increments, "unknown": []}
+    finally:
+        conn.close()
+
+
+def _listing_health_overview(db_path):
+    from manager import cloud_backup_sync, listing_health
+    from mcp_server.tools_manager import _health_delivery_urls
+
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        return {"status": "unknown", "automatic_actions": False,
+                "summary": {"products": 0, "listings": 0,
+                            "by_status": {}, "next_actions": 0},
+                "products": [], "next_actions": [],
+                "unknown": ["databáze řídicí vrstvy chybí"],
+                "fee_rates": {"status": "unknown",
+                              "summary": "Databáze chybí."},
+                "backup": {"status": "unknown",
+                           "summary": "Databáze chybí."}}
+    try:
+        backup_status = cloud_backup_sync.backup_status()
+    except Exception as exc:  # noqa: BLE001 - stránka nesmí spadnout
+        backup_status = {"last_error": f"stav zálohy nelze přečíst: {exc}"}
+    conn = _manager_readonly_conn(db_path)
+    try:
+        return listing_health.listing_health(
+            conn, backup_status=backup_status,
+            delivery_urls=_health_delivery_urls(conn))
+    finally:
+        conn.close()
+
+
+@app.get("/manager/health", response_class=HTMLResponse)
+def manager_listing_health_page(request: Request):
+    from manager import queries as manager_queries
+
+    db_path = manager_queries.manager_db_path()
+    try:
+        data = {
+            "health": _listing_health_overview(db_path),
+            "fee_seed": _fee_seed_preview(db_path),
+            "api_snapshots": _api_snapshot_overview(db_path),
+            "db_exists": db_path.is_file(),
+        }
+    except Exception:  # noqa: BLE001 - stránka nesmí spadnout
+        logger.exception("Listing health selhal")
+        return _manager_error_page(request, _MANAGER_DB_ERROR)
+    return render(request, "listing_health.html", d=data)
+
+
+@app.post("/manager/fee-rates/seed-cz")
+async def manager_fee_rates_seed_cz(request: Request):
+    """Owner GUI seed potvrzených CZ/EUR poplatků (bod 132)."""
+    from manager import db as manager_db, pricing
+    from manager import queries as manager_queries
+
+    form = await request.form()
+    if form.get("confirm") != "on":
+        return redirect(
+            "/manager/health",
+            "Seed poplatků vyžaduje zaškrtnutí potvrzení.", "bad")
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        return redirect("/manager/health",
+                        "Databáze řídicí vrstvy zatím neexistuje.", "bad")
+    try:
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            result = pricing.seed_confirmed_fee_rates_cz(
+                conn, actor="owner")
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        logger.exception("Seed poplatků selhal")
+        return redirect("/manager/health", _MANAGER_DB_ERROR, "bad")
+    if result["conflicts"]:
+        return redirect(
+            "/manager/health",
+            "Seed nic nevložil: existuje odlišná ručně upravená sazba "
+            f"({', '.join(item['fee_type'] for item in result['conflicts'])}).",
+            "bad")
+    return redirect(
+        "/manager/health",
+        f"Seed poplatků hotový: vloženo {result['inserted']}, "
+        f"ponecháno {result['skipped_existing']}.")
+
+
+@app.post("/manager/analytics/collect-api-snapshots")
+async def manager_collect_api_snapshots(request: Request):
+    """Owner GUI read-only sběr API snapshotů (bod 133)."""
+    from mcp_server.tools_manager import (
+        manager_listing_api_snapshots_collect,
+    )
+
+    form = await request.form()
+    if form.get("confirm") != "on":
+        return redirect(
+            "/manager/analytics",
+            "Sběr API snapshotů vyžaduje zaškrtnutí potvrzení.", "bad")
+    try:
+        result = manager_listing_api_snapshots_collect(
+            dry_run=False,
+            idempotency_key=f"gui-{datetime.now().isoformat(timespec='seconds')}")
+    except Exception as exc:  # noqa: BLE001 - srozumitelná chyba
+        logger.exception("Sběr API snapshotů selhal")
+        return redirect(
+            "/manager/analytics",
+            f"Sběr API snapshotů se nezdařil: {type(exc).__name__}: {exc}",
+            "bad")
+    return redirect(
+        "/manager/analytics",
+        "API snapshoty uložené: "
+        f"nové {result['inserted']}, aktualizované {result['updated']}, "
+        f"beze změny {result['unchanged']}.")
+
+
 # --- Řídicí vrstva: KPI dashboard a diagnostika (body 44 a 46) ---
 @app.get("/manager/analytics", response_class=HTMLResponse)
 def manager_analytics_page(request: Request, period_start: str = "",
@@ -841,6 +1024,9 @@ def manager_analytics_page(request: Request, period_start: str = "",
     from manager import queries as manager_queries
     try:
         data = manager_queries.analytics_dashboard(period_start, period_end)
+        db_path = manager_queries.manager_db_path()
+        data["api_snapshots"] = _api_snapshot_overview(db_path)
+        data["fee_seed"] = _fee_seed_preview(db_path)
     except Exception:  # noqa: BLE001 - stránka nesmí spadnout na výjimce
         logger.exception("Analytika řídicí vrstvy selhala")
         return _manager_error_page(request, _MANAGER_DB_ERROR)

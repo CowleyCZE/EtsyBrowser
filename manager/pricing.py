@@ -174,22 +174,117 @@ CONFIRMED_FEE_RATES_CZ_SOURCE = (
 CONFIRMED_FEE_RATES_CZ_VALID_FROM = "2026-12-12"
 
 
-def seed_confirmed_fee_rates_cz(conn: sqlite3.Connection) -> dict:
-    """Idempotentně zapíše potvrzené sazby CZ do fee_rates (bod 37)."""
-    report = {"inserted": 0, "skipped_existing": 0}
+def _same_fee_value(left, right) -> bool:
+    if left is None or right is None:
+        return left is None and right is None
+    return _dec(left) == _dec(right)
+
+
+def seed_confirmed_fee_rates_cz(conn: sqlite3.Connection, *,
+                                dry_run: bool = False,
+                                actor: str = "mcp_server") -> dict:
+    """Bezpečně nasadí potvrzené sazby CZ/EUR (body 37 a 132).
+
+    Idempotentní a fail-closed vůči ručním úpravám: chybějící sazby
+    vloží, shodné ponechá a při jakékoli odlišné překrývající se
+    sazbě nevloží nic (all-or-nothing) a vrátí konflikty. ``dry_run``
+    pouze vrátí plán. Skutečné vložení se auditovává do change_log.
+    """
+    actor = str(actor or "").strip()
+    if not actor:
+        raise ValueError("Actor seedu poplatků nesmí být prázdný.")
+    details = []
+    conflicts = []
+    to_insert = []
+    skipped = 0
     for rate in CONFIRMED_FEE_RATES_CZ:
-        exists = conn.execute(
-            "SELECT 1 FROM fee_rates WHERE fee_type = ? AND country = ? "
-            "AND currency = ? AND valid_from = ? AND source = ?",
-            (rate["fee_type"], rate["country"], rate["currency"],
-             CONFIRMED_FEE_RATES_CZ_VALID_FROM,
-             CONFIRMED_FEE_RATES_CZ_SOURCE)).fetchone()
-        if exists:
-            report["skipped_existing"] += 1
-            continue
-        add_fee_rate(conn, valid_from=CONFIRMED_FEE_RATES_CZ_VALID_FROM,
-                     source=CONFIRMED_FEE_RATES_CZ_SOURCE, **rate)
-        report["inserted"] += 1
+        expected = {
+            "fee_type": rate["fee_type"], "country": rate["country"],
+            "currency": rate["currency"],
+            "rate_percent": rate.get("rate_percent"),
+            "fixed_amount": rate.get("fixed_amount"),
+            "valid_from": CONFIRMED_FEE_RATES_CZ_VALID_FROM,
+            "valid_to": None, "source": CONFIRMED_FEE_RATES_CZ_SOURCE,
+        }
+        rows = [dict(row) for row in conn.execute(
+            "SELECT * FROM fee_rates WHERE fee_type = ? AND country = ? "
+            "AND (valid_to IS NULL OR valid_to >= ?) "
+            "ORDER BY valid_from DESC, id DESC",
+            (rate["fee_type"], rate["country"],
+             CONFIRMED_FEE_RATES_CZ_VALID_FROM))]
+        exact = next((row for row in rows
+                      if row["currency"] == expected["currency"]
+                      and _same_fee_value(row["rate_percent"],
+                                          expected["rate_percent"])
+                      and _same_fee_value(row["fixed_amount"],
+                                          expected["fixed_amount"])
+                      and row["valid_from"] == expected["valid_from"]
+                      and row["valid_to"] is None
+                      and row["source"] == expected["source"]), None)
+        same_values = next((row for row in rows
+                            if row["currency"] == expected["currency"]
+                            and _same_fee_value(row["rate_percent"],
+                                                expected["rate_percent"])
+                            and _same_fee_value(row["fixed_amount"],
+                                                expected["fixed_amount"])), None)
+        if exact is not None or same_values is not None:
+            skipped += 1
+            details.append({"fee_type": rate["fee_type"],
+                            "action": "skip_existing",
+                            "fee_rate_id": (exact or same_values)["id"],
+                            "expected": expected})
+        elif rows:
+            conflict = {"fee_type": rate["fee_type"],
+                        "expected": expected,
+                        "existing": rows,
+                        "reason": "existuje odlišná překrývající se sazba; "
+                                  "seed ji nepřepíše"}
+            conflicts.append(conflict)
+            details.append({"fee_type": rate["fee_type"],
+                            "action": "conflict", **conflict})
+        else:
+            to_insert.append(rate)
+            details.append({"fee_type": rate["fee_type"],
+                            "action": "insert", "expected": expected})
+    report = {
+        "dry_run": bool(dry_run),
+        "ready": not conflicts,
+        "inserted": 0,
+        "would_insert": len(to_insert) if not conflicts else 0,
+        "skipped_existing": skipped,
+        "conflicts": conflicts,
+        "details": details,
+        "country": "CZ", "currency": "EUR",
+        "valid_from": CONFIRMED_FEE_RATES_CZ_VALID_FROM,
+        "source": CONFIRMED_FEE_RATES_CZ_SOURCE,
+        "rates": [dict(rate) for rate in CONFIRMED_FEE_RATES_CZ],
+    }
+    if dry_run or conflicts or not to_insert:
+        return report
+    inserted_ids = []
+    try:
+        for rate in to_insert:
+            cursor = conn.execute(
+                "INSERT INTO fee_rates (fee_type, country, rate_percent, "
+                "fixed_amount, currency, valid_from, valid_to, source) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (rate["fee_type"], rate["country"],
+                 rate.get("rate_percent"), rate.get("fixed_amount"),
+                 rate["currency"], CONFIRMED_FEE_RATES_CZ_VALID_FROM,
+                 None, CONFIRMED_FEE_RATES_CZ_SOURCE))
+            inserted_ids.append(cursor.lastrowid)
+            audit.log_change(
+                conn, actor=actor, entity_type="fee_rates",
+                entity_id=cursor.lastrowid, field="seed_confirmed_cz",
+                new_value=json.dumps(rate, ensure_ascii=False, sort_keys=True),
+                reason="Seed sazeb potvrzených majitelem 12. 12. 2026 "
+                       "(bod 132)", commit=False)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    report["inserted"] = len(inserted_ids)
+    report["inserted_ids"] = inserted_ids
     return report
 
 

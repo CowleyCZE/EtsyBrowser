@@ -5,7 +5,13 @@ master, prodejní tiskové velikosti, delivery ZIP, náhledy a mockupy.
 Text se sází jen fontem z registru s doloženou licencí. Real-ESRGAN
 se použije jen tehdy, když binárka i soubory modelu existují a jejich
 SHA-256 sedí s očekávanými hashi v konfiguraci; jinak se použije
-poctivě označený Lanczos fallback. Staré mockup šablony neznámého
+poctivě označený Lanczos fallback. Po upscale běží QC brána
+(bod 131): artwork se porovná se zdrojem (rozměry, téměř
+černý/bílý/prázdný výstup, extrémní ztráta barevné variance,
+podezřelé dlaždicování a hrubá barevná odchylka). V režimu auto
+QC selhání, timeout i chyba Real-ESRGANu vedou na evidovaný
+Lanczos fallback; explicitní režim realesrgan místo toho jasně
+odmítne. Staré mockup šablony neznámého
 původu se nepoužívají: mockup vznikne buď jako vlastní syntetická
 scéna vykreslená kódem EtsyBrowseru, nebo ze šablony s explicitní
 licenční evidencí a hashem.
@@ -33,12 +39,14 @@ from pathlib import Path
 
 from PIL import (
     Image,
+    ImageChops,
     ImageCms,
     ImageDraw,
     ImageEnhance,
     ImageFilter,
     ImageFont,
     ImageOps,
+    ImageStat,
     UnidentifiedImageError,
 )
 
@@ -49,6 +57,28 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FONT_REGISTRY_PATH = PROJECT_ROOT / "data" / "font_registry.json"
 FONT_REGISTRY_SCHEMA_VERSION = 1
 COMPOSITION_SCHEMA_VERSION = 1
+QUALITY_CONTROL_SCHEMA_VERSION = 1
+# QC prahy (bod 131) jsou záměrně konzervativní a zdrojově relativní:
+# legitimní minimalistický poster (téměř bílý/černý, opakující se
+# vzor, nízká variance) nesmí selhat jen proto, že tak vypadá už
+# zdroj. Selhání nastane až při hrubé změně proti zdroji.
+_QC_COMMON_MAX = 256
+_QC_TILING_MAX = 128
+_QC_THRESHOLDS = {
+    "near_black_luminance_max": 10,
+    "near_white_luminance_min": 245,
+    "near_solid_fraction": 0.985,
+    "source_near_solid_fraction_max": 0.90,
+    "flat_output_color_std_max": 1.5,
+    "flat_source_color_std_min": 12.0,
+    "variance_source_min": 100.0,
+    "variance_ratio_min": 0.10,
+    "mean_abs_color_error_max": 40.0,
+    "tiling_output_shift_mad_max": 4.0,
+    "tiling_source_shift_mad_min": 16.0,
+    "tiling_mad_ratio_max": 0.25,
+    "aspect_ratio_relative_diff_max": 0.02,
+}
 REAL_ESRGAN_LICENSE = "BSD-3-Clause"
 REAL_ESRGAN_LICENSE_URL = (
     "https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE")
@@ -466,26 +496,364 @@ def _run_realesrgan(image: Image.Image, diagnostics: dict) -> Image.Image:
     return result
 
 
+def _qc_fit_size(size: tuple, max_dimension: int) -> tuple:
+    width, height = int(size[0]), int(size[1])
+    scale = min(1.0, max_dimension / max(width, height))
+    return (max(1, round(width * scale)),
+            max(1, round(height * scale)))
+
+
+def _qc_image_stats(small: Image.Image) -> dict:
+    """Statistiky zmenšeniny pro QC; všechny hodnoty JSON-serializovatelné."""
+    stat = ImageStat.Stat(small)
+    luminance = small.convert("L")
+    lum_stat = ImageStat.Stat(luminance)
+    histogram = luminance.histogram()
+    pixels = max(1, small.width * small.height)
+    near_black = sum(
+        histogram[:_QC_THRESHOLDS["near_black_luminance_max"] + 1])
+    near_white = sum(
+        histogram[_QC_THRESHOLDS["near_white_luminance_min"]:])
+    color_variance = sum(stat.var) / len(stat.var)
+    return {
+        "mean_rgb": [round(value, 3) for value in stat.mean],
+        "std_rgb": [round(value, 3) for value in stat.stddev],
+        "color_variance": round(color_variance, 3),
+        "color_std": round(math.sqrt(color_variance), 3),
+        "luminance_mean": round(lum_stat.mean[0], 3),
+        "luminance_std": round(lum_stat.stddev[0], 3),
+        "near_black_fraction": round(near_black / pixels, 6),
+        "near_white_fraction": round(near_white / pixels, 6),
+    }
+
+
+def _qc_mean_abs_diff(first: Image.Image, second: Image.Image) -> float:
+    """Průměrná absolutní odchylka na kanál (0–255), počítaná přes histogram."""
+    histogram = ImageChops.difference(first, second).histogram()
+    channels = len(first.getbands())
+    total = sum(
+        (index % 256) * count for index, count in enumerate(histogram))
+    return total / max(1, first.width * first.height * channels)
+
+
+def _qc_tiling(source: Image.Image, output: Image.Image) -> dict:
+    """Hledá podezřelé opakování: posun, po kterém je výstup téměř
+    totožný sám se sebou, zatímco zdroj při stejném posunu totožný
+    není. Zdrojově relativní porovnání chrání legitimní opakující
+    se vzory i hladké minimalistické plochy před falešným poplachem.
+    """
+    size = _qc_fit_size(source.size, _QC_TILING_MAX)
+    source_gray = source.resize(size, Image.Resampling.LANCZOS) \
+        .convert("L")
+    output_gray = output.resize(size, Image.Resampling.LANCZOS) \
+        .convert("L")
+    width, height = size
+    best = None
+    shifts = [(dx, 0) for dx in range(4, width // 2 + 1)]
+    shifts += [(0, dy) for dy in range(4, height // 2 + 1)]
+    for dx, dy in shifts:
+        box_first = (0, 0, width - dx, height - dy)
+        box_second = (dx, dy, width, height)
+        source_mad = _qc_mean_abs_diff(
+            source_gray.crop(box_first), source_gray.crop(box_second))
+        if source_mad < _QC_THRESHOLDS["tiling_source_shift_mad_min"]:
+            continue
+        output_mad = _qc_mean_abs_diff(
+            output_gray.crop(box_first), output_gray.crop(box_second))
+        candidate = {
+            "shift": [dx, dy],
+            "output_shift_mad": round(output_mad, 3),
+            "source_shift_mad": round(source_mad, 3),
+            "mad_ratio": round(output_mad / source_mad, 6),
+            "overlap_fraction": round(
+                (width - dx) * (height - dy) / (width * height), 6),
+        }
+        if best is None or (
+                candidate["output_shift_mad"], candidate["mad_ratio"]) < (
+                best["output_shift_mad"], best["mad_ratio"]):
+            best = candidate
+    suspected = bool(best) and (
+        best["output_shift_mad"]
+        <= _QC_THRESHOLDS["tiling_output_shift_mad_max"]
+        and best["mad_ratio"] <= _QC_THRESHOLDS["tiling_mad_ratio_max"])
+    return {
+        "suspected": suspected,
+        "sample_size": list(size),
+        "shift": best["shift"] if best else None,
+        "output_shift_mad": best["output_shift_mad"] if best else None,
+        "source_shift_mad": best["source_shift_mad"] if best else None,
+        "mad_ratio": best["mad_ratio"] if best else None,
+        "overlap_fraction": best["overlap_fraction"] if best else None,
+    }
+
+
+def quality_control_upscale(source: Image.Image, output: Image.Image, *,
+                            expected_size=None) -> dict:
+    """QC artworku po upscale proti zdroji (bod 131).
+
+    Porovnává se na společné zmenšené velikosti, takže legitimní
+    vyhlazení při zvětšení samo o sobě nevadí. Kontroly: rozměry
+    (resp. poměr stran bez ``expected_size``), téměř černý/bílý/
+    prázdný výstup, extrémní ztráta barevné variance, podezřelé
+    dlaždicování/opakování a hrubá barevná odchylka. Všechny
+    prahy jsou konzervativní a relativní vůči zdroji, aby
+    minimalistický poster neprošel jen proto, že je minimalistický
+    už zdroj. Vrací JSON-serializovatelné metriky včetně selhání;
+    sama o sobě nic neodmítá — rozhodnutí dělá ``_upscale_image``.
+    """
+    source_rgb = source.convert("RGB")
+    output_rgb = output.convert("RGB")
+    expected = (tuple(int(value) for value in expected_size)
+                if expected_size else None)
+    common_size = _qc_fit_size(source_rgb.size, _QC_COMMON_MAX)
+    source_small = source_rgb.resize(
+        common_size, Image.Resampling.LANCZOS)
+    output_small = output_rgb.resize(
+        common_size, Image.Resampling.LANCZOS)
+    source_stats = _qc_image_stats(source_small)
+    output_stats = _qc_image_stats(output_small)
+    mean_abs_error = _qc_mean_abs_diff(source_small, output_small)
+    mean_rgb_delta = [
+        round(output_stats["mean_rgb"][index]
+              - source_stats["mean_rgb"][index], 3)
+        for index in range(3)]
+    variance_ratio = (
+        round(output_stats["color_variance"]
+              / source_stats["color_variance"], 6)
+        if source_stats["color_variance"] > 0 else None)
+    luminance_std_ratio = (
+        round(output_stats["luminance_std"]
+              / source_stats["luminance_std"], 6)
+        if source_stats["luminance_std"] > 0 else None)
+    tiling = _qc_tiling(source_rgb, output_rgb)
+    thresholds = _QC_THRESHOLDS
+    if output_stats["color_std"] \
+            <= thresholds["flat_output_color_std_max"]:
+        # Plochý výstup je triviálně totožný po každém posunu; to
+        # není důkaz dlaždicování a kryjí ho near_black/near_white/
+        # empty_or_flat, takže dlaždicování zvlášť nehlásíme.
+        tiling = {**tiling, "suspected": False}
+    failures = []
+
+    def fail(code: str, message: str, value, threshold) -> None:
+        failures.append({
+            "code": code, "message": message,
+            "value": value, "threshold": threshold,
+        })
+
+    if expected is not None and output_rgb.size != expected:
+        fail("dimensions",
+             f"Rozměry výstupu {output_rgb.width}x{output_rgb.height} "
+             f"nesedí s očekávanými {expected[0]}x{expected[1]}.",
+             list(output_rgb.size), list(expected))
+    elif expected is None:
+        source_aspect = source_rgb.width / source_rgb.height
+        output_aspect = output_rgb.width / output_rgb.height
+        aspect_diff = abs(output_aspect - source_aspect) / source_aspect
+        if aspect_diff > thresholds["aspect_ratio_relative_diff_max"]:
+            fail("dimensions",
+                 "Poměr stran výstupu se hrubě liší od zdroje "
+                 f"({output_rgb.width}x{output_rgb.height} proti "
+                 f"{source_rgb.width}x{source_rgb.height}).",
+                 round(aspect_diff, 6),
+                 thresholds["aspect_ratio_relative_diff_max"])
+    if output_stats["near_black_fraction"] \
+            >= thresholds["near_solid_fraction"] \
+            and source_stats["near_black_fraction"] \
+            < thresholds["source_near_solid_fraction_max"]:
+        fail("near_black",
+             "Výstup je téměř celý černý, zdroj černý není "
+             f"(podíl téměř černých pixelů "
+             f"{output_stats['near_black_fraction']:.3f} proti "
+             f"{source_stats['near_black_fraction']:.3f} ve zdroji).",
+             output_stats["near_black_fraction"],
+             thresholds["near_solid_fraction"])
+    if output_stats["near_white_fraction"] \
+            >= thresholds["near_solid_fraction"] \
+            and source_stats["near_white_fraction"] \
+            < thresholds["source_near_solid_fraction_max"]:
+        fail("near_white",
+             "Výstup je téměř celý bílý, zdroj bílý není "
+             f"(podíl téměř bílých pixelů "
+             f"{output_stats['near_white_fraction']:.3f} proti "
+             f"{source_stats['near_white_fraction']:.3f} ve zdroji).",
+             output_stats["near_white_fraction"],
+             thresholds["near_solid_fraction"])
+    if output_stats["color_std"] <= thresholds["flat_output_color_std_max"] \
+            and source_stats["color_std"] \
+            >= thresholds["flat_source_color_std_min"]:
+        fail("empty_or_flat",
+             "Výstup je prázdný/jednobarevný, zdroj má barevnou "
+             f"variaci (color_std {output_stats['color_std']} proti "
+             f"{source_stats['color_std']} ve zdroji).",
+             output_stats["color_std"],
+             thresholds["flat_output_color_std_max"])
+    if source_stats["color_variance"] >= thresholds["variance_source_min"] \
+            and variance_ratio is not None \
+            and variance_ratio < thresholds["variance_ratio_min"]:
+        fail("color_variance_loss",
+             "Extrémní ztráta barevné variance proti zdroji "
+             f"(poměr variancí {variance_ratio}).",
+             variance_ratio, thresholds["variance_ratio_min"])
+    if tiling["suspected"]:
+        fail("suspected_tiling",
+             "Podezřelé dlaždicování/opakování: po posunu "
+             f"{tiling['shift']} je výstup téměř totožný sám se "
+             f"sebou (MAD {tiling['output_shift_mad']}), zdroj při "
+             f"stejném posunu totožný není "
+             f"(MAD {tiling['source_shift_mad']}).",
+             tiling["output_shift_mad"],
+             thresholds["tiling_output_shift_mad_max"])
+    if mean_abs_error > thresholds["mean_abs_color_error_max"]:
+        fail("color_deviation",
+             "Hrubá barevná odchylka od zdroje po zmenšení na "
+             f"společnou velikost (průměrná absolutní odchylka "
+             f"{round(mean_abs_error, 3)} z 255).",
+             round(mean_abs_error, 3),
+             thresholds["mean_abs_color_error_max"])
+    return {
+        "schema_version": QUALITY_CONTROL_SCHEMA_VERSION,
+        "status": "fail" if failures else "pass",
+        "passed": not failures,
+        "source_size": list(source_rgb.size),
+        "output_size": list(output_rgb.size),
+        "expected_size": list(expected) if expected else None,
+        "common_size": list(common_size),
+        "source": source_stats,
+        "output": output_stats,
+        "comparison": {
+            "mean_abs_color_error": round(mean_abs_error, 3),
+            "mean_rgb_delta": mean_rgb_delta,
+            "max_abs_mean_rgb_delta": max(
+                abs(value) for value in mean_rgb_delta),
+            "color_variance_ratio": variance_ratio,
+            "luminance_std_ratio": luminance_std_ratio,
+            "tiling": tiling,
+        },
+        "thresholds": dict(thresholds),
+        "failures": failures,
+    }
+
+
+def _qc_failure_summary(quality_control: dict) -> str:
+    return "; ".join(
+        f"{failure['code']}: {failure['message']}"
+        for failure in quality_control.get("failures") or [])
+
+
+def _lanczos_upscale(image: Image.Image, target: tuple, *,
+                     requested_mode: str, diagnostics: dict,
+                     needs_upscale: bool, fallback_reason=None,
+                     real_esrgan_attempt=None) -> tuple:
+    """Lanczos na cílovou velikost + QC; QC selhání je tvrdá chyba,
+    protože Lanczos proti zdroji hrubě selhat nesmí (jinak je
+    poškozený už vstup nebo samotná kompozice)."""
+    result = image.resize(target, Image.Resampling.LANCZOS)
+    if needs_upscale:
+        result = result.filter(ImageFilter.DETAIL).filter(
+            ImageFilter.UnsharpMask(radius=2.0, percent=120, threshold=2))
+    quality_control = quality_control_upscale(
+        image, result, expected_size=target)
+    if not quality_control["passed"]:
+        prefix = f"{fallback_reason} " if fallback_reason else ""
+        raise RuntimeError(
+            prefix + "QC brána selhala i pro Lanczos výstup, "
+            "kompozice se nevyrobí: "
+            + _qc_failure_summary(quality_control))
+    return result, {
+        "method": "lanczos",
+        "label": "Lanczos (Pillow), ne AI upscale",
+        "used": True,
+        "requested_mode": requested_mode,
+        "license": PILLOW_LICENSE,
+        "license_url": PILLOW_LICENSE_URL,
+        "fallback_reason": fallback_reason,
+        "real_esrgan_verified": diagnostics["verified"],
+        "real_esrgan_blockers": diagnostics["blockers"],
+        "real_esrgan_attempt": real_esrgan_attempt,
+        "quality_control": quality_control,
+    }
+
+
 def _upscale_image(image: Image.Image, target_size, *,
                    requested_mode: str, diagnostics: dict) -> tuple:
-    """Zvětší/zmenší na cílovou velikost a vrátí (obrázek, evidence)."""
+    """Zvětší/zmenší na cílovou velikost a vrátí (obrázek, evidence).
+
+    Po upscale vždy běží QC brána proti zdroji (bod 131). Režim
+    auto: QC selhání, timeout i chyba ověřeného Real-ESRGANu vedou
+    na Lanczos fallback s evidovaným důvodem a QC metrikami
+    neúspěšného pokusu. Explicitní režim realesrgan při QC
+    selhání/timeoutu/chybě jasně odmítne a fallback nepoužije.
+    """
     target = (int(target_size[0]), int(target_size[1]))
     if image.size == target:
+        quality_control = quality_control_upscale(
+            image, image, expected_size=target)
         return image.copy(), {
             "method": "none",
             "label": "bez zvětšení, zdroj už má cílovou velikost",
             "used": False,
             "requested_mode": requested_mode,
+            "fallback_reason": None,
+            "real_esrgan_attempt": None,
+            "quality_control": quality_control,
         }
     needs_upscale = target[0] > image.width or target[1] > image.height
-    if requested_mode == "realesrgan" and needs_upscale:
-        if not diagnostics["verified"]:
-            raise ValueError(
-                "Real-ESRGAN není ověřený: "
-                + "; ".join(diagnostics["blockers"]))
+    if needs_upscale and requested_mode in {"auto", "realesrgan"} \
+            and diagnostics["verified"]:
         started = time.monotonic()
-        upscaled = _run_realesrgan(image, diagnostics)
+        try:
+            upscaled = _run_realesrgan(image, diagnostics)
+        except (RuntimeError, OSError, ValueError,
+                subprocess.TimeoutExpired) as exc:
+            if requested_mode == "realesrgan":
+                message = (
+                    "Real-ESRGAN v explicitním režimu selhal "
+                    f"({type(exc).__name__}: {exc}); Lanczos fallback "
+                    "se v explicitním režimu nepoužije a kompozice "
+                    "se nevyrobí.")
+                if isinstance(exc, ValueError):
+                    raise ValueError(message) from exc
+                raise RuntimeError(message) from exc
+            fallback_reason = (
+                "Real-ESRGAN v režimu auto selhal "
+                f"({type(exc).__name__}: {exc}); použit Lanczos "
+                "fallback (Pillow), ne AI upscale.")
+            return _lanczos_upscale(
+                image, target, requested_mode=requested_mode,
+                diagnostics=diagnostics, needs_upscale=needs_upscale,
+                fallback_reason=fallback_reason,
+                real_esrgan_attempt={
+                    "status": "error",
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "quality_control": None,
+                })
         result = upscaled.resize(target, Image.Resampling.LANCZOS)
+        quality_control = quality_control_upscale(
+            image, result, expected_size=target)
+        if not quality_control["passed"]:
+            summary = _qc_failure_summary(quality_control)
+            if requested_mode == "realesrgan":
+                raise RuntimeError(
+                    "Real-ESRGAN v explicitním režimu neprošel QC "
+                    f"bránou ({summary}); Lanczos fallback se "
+                    "v explicitním režimu nepoužije a kompozice se "
+                    "nevyrobí.")
+            fallback_reason = (
+                "Real-ESRGAN v režimu auto neprošel QC bránou "
+                f"({summary}); použit Lanczos fallback (Pillow), "
+                "ne AI upscale.")
+            return _lanczos_upscale(
+                image, target, requested_mode=requested_mode,
+                diagnostics=diagnostics, needs_upscale=needs_upscale,
+                fallback_reason=fallback_reason,
+                real_esrgan_attempt={
+                    "status": "qc_failed",
+                    "error_type": None,
+                    "error": summary,
+                    "quality_control": quality_control,
+                })
         return result, {
             "method": "realesrgan",
             "label": f"Real-ESRGAN {diagnostics['model']} 4x + Lanczos "
@@ -500,32 +868,23 @@ def _upscale_image(image: Image.Image, target_size, *,
             "license_verified_on": REAL_ESRGAN_VERIFIED_ON,
             "license_proof_path": diagnostics["license_proof_path"],
             "elapsed_seconds": round(time.monotonic() - started, 3),
+            "fallback_reason": None,
+            "real_esrgan_attempt": None,
+            "quality_control": quality_control,
         }
-    if requested_mode == "auto" and needs_upscale \
-            and diagnostics["verified"]:
-        return _upscale_image(
-            image, target, requested_mode="realesrgan",
-            diagnostics=diagnostics)
-    result = image.resize(target, Image.Resampling.LANCZOS)
-    if needs_upscale:
-        result = result.filter(ImageFilter.DETAIL).filter(
-            ImageFilter.UnsharpMask(radius=2.0, percent=120, threshold=2))
+    if requested_mode == "realesrgan" and needs_upscale:
+        raise ValueError(
+            "Real-ESRGAN není ověřený: "
+            + "; ".join(diagnostics["blockers"]))
     fallback_reason = None
     if requested_mode == "auto" and needs_upscale:
         fallback_reason = (
             "Real-ESRGAN není ověřený: "
             + "; ".join(diagnostics["blockers"]))
-    return result, {
-        "method": "lanczos",
-        "label": "Lanczos (Pillow), ne AI upscale",
-        "used": True,
-        "requested_mode": requested_mode,
-        "license": PILLOW_LICENSE,
-        "license_url": PILLOW_LICENSE_URL,
-        "fallback_reason": fallback_reason,
-        "real_esrgan_verified": diagnostics["verified"],
-        "real_esrgan_blockers": diagnostics["blockers"],
-    }
+    return _lanczos_upscale(
+        image, target, requested_mode=requested_mode,
+        diagnostics=diagnostics, needs_upscale=needs_upscale,
+        fallback_reason=fallback_reason)
 
 
 # ---------------------------------------------------------------------------
@@ -1247,6 +1606,16 @@ def plan_composition(conn, candidate_id: int, options=None, *,
             "outputs": outputs,
             "options": normalized,
             "upscaler": diagnostics,
+            "quality_control": {
+                "enabled": True,
+                "schema_version": QUALITY_CONTROL_SCHEMA_VERSION,
+                "on_real_esrgan_failure": (
+                    "lanczos_fallback"
+                    if normalized["upscaler_mode"] == "auto"
+                    else "reject"
+                    if normalized["upscaler_mode"] == "realesrgan"
+                    else "not_applicable"),
+            },
         }
     except (ValueError, PermissionError) as exc:
         return {
@@ -1509,8 +1878,12 @@ def compose_candidate(conn, candidate_id: int, options=None, *,
     diagnostics = plan["upscaler"]
     options_hash = _options_hash(normalized, diagnostics)
     previous = _previous_composition(candidate)
+    # Kompozice z doby před QC bránou (bod 131) nemá quality_control;
+    # taková se nepovažuje za idempotentní a vyrobí se znovu s QC.
+    previous_qc = previous.get("quality_control") or (
+        previous.get("upscaler") or {}).get("quality_control")
     if previous.get("options_hash") == options_hash \
-            and previous.get("outputs"):
+            and previous.get("outputs") and previous_qc:
         current = []
         for output in previous["outputs"]:
             resolved = publication.resolve_asset_path(
@@ -1525,6 +1898,7 @@ def compose_candidate(conn, candidate_id: int, options=None, *,
                 "candidate_id": int(candidate_id),
                 "product_id": int(product["id"]),
                 "idempotent": True,
+                "quality_control": previous_qc,
                 "composition": previous,
                 "evidence": generation_evidence.generation_evidence_status(
                     conn, int(product["id"])),
@@ -1597,8 +1971,11 @@ def compose_candidate(conn, candidate_id: int, options=None, *,
     removed_stale = _cleanup_stale_outputs(
         conn, int(product["id"]), folder, previous,
         {item["path"] for item in outputs})
+    quality_control = upscaler.get("quality_control")
     checks = {
         "master_dimensions": list(master.size),
+        "quality_control_status": (quality_control or {}).get("status"),
+        "quality_control_passed": (quality_control or {}).get("passed"),
         "master_mode": master.mode,
         "color_space": "sRGB",
         "dpi": 300,
@@ -1622,6 +1999,7 @@ def compose_candidate(conn, candidate_id: int, options=None, *,
         "font_used": normalized["font"]["id"] if normalized["font"] else None,
         "upscaler_used": upscaler.get("method"),
         "upscaler": upscaler,
+        "quality_control": quality_control,
         "mockups_used": bool(marketing_outputs),
         "required_asset_kinds": sorted({
             "generated_image", "upscaler",
@@ -1652,6 +2030,7 @@ def compose_candidate(conn, candidate_id: int, options=None, *,
         "product_id": int(product["id"]),
         "idempotent": False,
         "master_path": str(master_path),
+        "quality_control": quality_control,
         "composition": composition,
         "provenance": provenance,
         "evidence": generation_evidence.generation_evidence_status(
@@ -1756,6 +2135,8 @@ def create_candidate_mockups(conn, candidate_id: int, *,
         "candidate_id": int(candidate_id),
         "product_id": int(product["id"]),
         "mockups": new_outputs,
+        "quality_control": composition.get("quality_control") or (
+            composition.get("upscaler") or {}).get("quality_control"),
         "composition": composition,
         "provenance": provenance,
         "evidence": generation_evidence.generation_evidence_status(

@@ -2935,6 +2935,286 @@ def manager_pending_sync_resolve(entry_id: str, resolution: str = "",
     return {"resolved": bool(ok), "entry_id": str(entry_id)}
 
 
+
+# ---------------------------------------------------------------------------
+# Body 132–134: seed poplatků, API snapshoty a listing health
+# ---------------------------------------------------------------------------
+
+@mcp_tool("manager_fee_rates_seed_cz")
+def manager_fee_rates_seed_cz(dry_run: bool = True,
+                              idempotency_key: str = "") -> dict:
+    """Seed potvrzených CZ/EUR sazeb poplatků (W, bod 132).
+
+    Sazby potvrdil majitel 12. 12. 2026 (CZ bez DIČ, EUR; listing
+    0,20 USD, transakční 6,5 %, platební 4 % + 0,30 EUR,
+    regulatorní 0, DPH na poplatcích 21 %). Dry-run je výchozí a
+    nic nezapisuje. Živý běh je idempotentní, auditovávaný a při
+    odlišné ručně upravené sazbě nic nepřepíše ani částečně
+    nevloží; vrátí konflikty.
+    """
+    from manager import pricing
+
+    path = Path(_db_path())
+    if not path.is_file() or path.stat().st_size == 0:
+        return _plan(
+            "fee_rates_seed_cz",
+            ["databáze řídicí vrstvy chybí; nejdřív importuj produkty"],
+            rates=[dict(rate) for rate in pricing.CONFIRMED_FEE_RATES_CZ],
+            source=pricing.CONFIRMED_FEE_RATES_CZ_SOURCE,
+            valid_from=pricing.CONFIRMED_FEE_RATES_CZ_VALID_FROM)
+    if dry_run:
+        with _read_conn() as conn:
+            result = pricing.seed_confirmed_fee_rates_cz(
+                conn, dry_run=True, actor="mcp_server")
+        return {"dry_run": True, "action": "fee_rates_seed_cz",
+                "blockers": (["existuje konflikt s ručně upravenou sazbou"]
+                             if result["conflicts"] else []),
+                **result}
+    with _write_conn() as conn:
+        result = pricing.seed_confirmed_fee_rates_cz(
+            conn, dry_run=False, actor="mcp_server")
+    return {"action": "fee_rates_seed_cz", **result}
+
+
+def _snapshot_preview() -> dict:
+    from datetime import datetime, timezone
+
+    from manager import db as manager_db
+
+    today = datetime.now(timezone.utc).date().isoformat()
+    path = Path(_db_path())
+    blockers = []
+    local_active = []
+    existing_today = None
+    schema_version = None
+    if not path.is_file() or path.stat().st_size == 0:
+        blockers.append(
+            "databáze řídicí vrstvy chybí; nejdřív importuj produkty")
+    else:
+        with _read_conn() as conn:
+            schema_version = manager_db.current_version(conn)
+            columns = {row[1] for row in conn.execute(
+                "PRAGMA table_info(listings)")}
+            if {"id", "etsy_listing_id", "state"} <= columns:
+                local_active = [dict(row) for row in conn.execute(
+                    "SELECT id AS listing_id, etsy_listing_id, title "
+                    "FROM listings WHERE state IN ('active', 'published') "
+                    "AND etsy_listing_id IS NOT NULL ORDER BY id")]
+            tables = {row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if "listing_api_snapshots" in tables:
+                existing_today = conn.execute(
+                    "SELECT COUNT(*) FROM listing_api_snapshots "
+                    "WHERE snapshot_date = ?", (today,)).fetchone()[0]
+            else:
+                blockers.append(
+                    "databáze čeká na migraci v14; živý sběr ji "
+                    "aplikuje před zápisem snapshotů")
+    return {
+        "snapshot_date_utc": today,
+        "schema_version": schema_version,
+        "local_active_listings": local_active,
+        "local_active_count": len(local_active),
+        "existing_snapshots_today": existing_today,
+        "blockers": blockers,
+        "note": "Sběr jen čte Etsy API (active listingy, views a "
+                "num_favorers) a zapisuje lokální denní snapshot; "
+                "na Etsy nic nemění. Nejde o Etsy Stats visits.",
+    }
+
+
+@mcp_tool("manager_listing_api_snapshots_collect")
+def manager_listing_api_snapshots_collect(
+        dry_run: bool = True, confirm_token: str = "",
+        idempotency_key: str = "") -> dict:
+    """Denní sběr views/num_favorers aktivních listingů (X, bod 133).
+
+    Dvoufázově: dry-run bez sítě vrátí plán a confirm_token. Živý
+    běh jen čte Etsy API se stránkováním, na Etsy nic nemění a
+    idempotentně zapíše jeden snapshot na listing a UTC den.
+    Chybějící čítač zůstává neznámý (NULL), ne nula.
+    """
+    from datetime import datetime, timezone
+
+    from manager import audit, listing_snapshots
+
+    preview = _snapshot_preview()
+    if dry_run:
+        return {"dry_run": True,
+                "action": "listing_api_snapshots_collect",
+                "ready": not preview["blockers"]
+                or all("migraci v14" in item
+                       for item in preview["blockers"]),
+                **preview}
+    if not str(idempotency_key or "").strip():
+        raise ValueError(
+            "Živý sběr API snapshotů vyžaduje idempotency_key.")
+    fatal = [item for item in preview["blockers"]
+             if "migraci v14" not in item]
+    if fatal:
+        raise ValueError("; ".join(fatal))
+    from automation.etsy_api import EtsyClient
+
+    client = EtsyClient.from_env()
+    listings = []
+    offset = 0
+    while True:
+        page = client.get_shop_listings(
+            state="active", limit=100, offset=offset)
+        if page is None:
+            raise RuntimeError(
+                "Etsy API nevrátilo seznam aktivních listingů; "
+                "snapshoty se nezapsaly.")
+        listings.extend(page)
+        if len(page) < 100:
+            break
+        offset += len(page)
+        if offset >= 10000:
+            raise RuntimeError(
+                "Etsy API vrátilo neočekávaně mnoho listingů; "
+                "sběr byl z bezpečnostních důvodů zastaven.")
+    local_by_etsy = {
+        int(item["etsy_listing_id"]): int(item["listing_id"])
+        for item in preview["local_active_listings"]}
+    enriched = []
+    for item in listings:
+        row = dict(item)
+        etsy_id = row.get("listing_id", row.get("etsy_listing_id"))
+        try:
+            local_id = local_by_etsy.get(int(etsy_id))
+        except (TypeError, ValueError):
+            local_id = None
+        if local_id is not None:
+            row["local_listing_id"] = local_id
+        enriched.append(row)
+    captured_at = datetime.now(timezone.utc)
+    with _write_conn() as conn:
+        report = listing_snapshots.record_snapshots(
+            conn, enriched, captured_at=captured_at, source="etsy_api")
+        audit.log_change(
+            conn, actor="mcp_server",
+            entity_type="listing_api_snapshots", entity_id=0,
+            field="collect",
+            new_value=(f"inserted={report['inserted']} "
+                       f"updated={report['updated']} "
+                       f"unchanged={report['unchanged']}"),
+            reason="Denní read-only sběr views/num_favorers z Etsy API "
+                   "(bod 133)", commit=False)
+        conn.commit()
+    return {"action": "listing_api_snapshots_collect",
+            "snapshot_date_utc": captured_at.date().isoformat(),
+            "captured_at": captured_at.isoformat(timespec="seconds"),
+            "api_active_listings": len(listings),
+            **report,
+            "note": preview["note"]}
+
+
+@mcp_tool("manager_listing_api_snapshots_list")
+def manager_listing_api_snapshots_list(
+        etsy_listing_id: Optional[int] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        limit: Optional[int] = None) -> dict:
+    """Uložené denní API snapshoty views/num_favorers (R, bod 133)."""
+    from manager import listing_snapshots
+
+    if limit is not None and not 1 <= int(limit) <= 10000:
+        raise ValueError("limit musí být 1–10000.")
+    try:
+        with _read_conn() as conn:
+            rows = listing_snapshots.list_snapshots(
+                conn, etsy_listing_id, date_from=date_from,
+                date_to=date_to, limit=limit)
+    except listing_snapshots.SnapshotTableMissingError as exc:
+        return {"snapshots": [], "count": 0, "unknown": [str(exc)],
+                "note": "Snapshoty zatím nejsou k dispozici; "
+                        "neznamená to nulové views/favorites."}
+    return {"snapshots": rows, "count": len(rows), "unknown": [],
+            "note": "Kumulativní čítače z Etsy API, ne Etsy Stats visits."}
+
+
+@mcp_tool("manager_listing_api_snapshots_increments")
+def manager_listing_api_snapshots_increments(
+        etsy_listing_id: Optional[int] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None) -> dict:
+    """Přírůstky mezi srovnatelnými API snapshoty (R, bod 133).
+
+    Záporný rozdíl čítače je reset/neznámý a přírůstek je null,
+    nikdy záporné číslo. Chybějící hodnota je rovněž neznámá.
+    """
+    from manager import listing_snapshots
+
+    try:
+        with _read_conn() as conn:
+            rows = listing_snapshots.snapshot_increments(
+                conn, etsy_listing_id, date_from=date_from,
+                date_to=date_to)
+    except listing_snapshots.SnapshotTableMissingError as exc:
+        return {"increments": [], "count": 0, "unknown": [str(exc)]}
+    return {"increments": rows, "count": len(rows), "unknown": []}
+
+
+def _health_delivery_urls(conn) -> dict:
+    """Delivery URL z listing_data.json podle SKU/product_id, jen čtení."""
+    import json
+
+    urls: dict = {}
+    try:
+        rows = conn.execute(
+            "SELECT id, sku, product_folder_path FROM products").fetchall()
+    except Exception:  # noqa: BLE001 - health má hlásit unknown, ne spadnout
+        rows = []
+    for row in rows:
+        folder = row["product_folder_path"]
+        if not folder:
+            continue
+        meta_path = Path(folder) / "03_Metadata" / "listing_data.json"
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            url = str((meta.get("delivery") or {}).get(
+                "download_url") or "")
+        except (OSError, ValueError, AttributeError):
+            continue
+        urls[row["id"]] = url or None
+        if row["sku"]:
+            urls[row["sku"]] = url or None
+    try:
+        from gui import products as gui_products
+
+        for item in gui_products.list_products():
+            sku = item.get("sku") or str(item.get("folder") or "").split("_")[0]
+            if not sku or sku in urls:
+                continue
+            detail = gui_products.get_product(item["kind"], item["folder"])
+            urls[sku] = detail.get("download_url") or None
+    except Exception:  # noqa: BLE001 - sklad nemusí být dostupný
+        pass
+    return urls
+
+
+@mcp_tool("manager_listing_health")
+def manager_listing_health(product_id: Optional[int] = None,
+                           sku: Optional[str] = None) -> dict:
+    """Listing health a prioritizovaný další krok (R, bod 134).
+
+    Jen čte lokální DB, listing_data.json a lokální stav zálohy.
+    Nekontaktuje Etsy a nic automaticky nepublikuje, nemaže ani
+    nemění cenu. Neznámé hodnoty jsou explicitně neznámé.
+    """
+    from manager import cloud_backup_sync, listing_health
+
+    try:
+        backup_status = cloud_backup_sync.backup_status()
+    except Exception as exc:  # noqa: BLE001 - health nesmí spadnout
+        backup_status = {"last_error": f"stav zálohy nelze přečíst: {exc}"}
+    with _read_conn() as conn:
+        return listing_health.listing_health(
+            conn, backup_status=backup_status,
+            delivery_urls=_health_delivery_urls(conn),
+            product_id=product_id, sku=sku)
+
+
 # ---------------------------------------------------------------------------
 # Registr nástrojů bodu 115 (integrace v service_layer/access)
 # ---------------------------------------------------------------------------
@@ -3040,6 +3320,14 @@ TOOLS_115: Dict[str, Callable] = {
     "manager_db_restore": manager_db_restore,
     "manager_pending_sync_list": manager_pending_sync_list,
     "manager_pending_sync_resolve": manager_pending_sync_resolve,
+    "manager_fee_rates_seed_cz": manager_fee_rates_seed_cz,
+    "manager_listing_api_snapshots_collect":
+        manager_listing_api_snapshots_collect,
+    "manager_listing_api_snapshots_list":
+        manager_listing_api_snapshots_list,
+    "manager_listing_api_snapshots_increments":
+        manager_listing_api_snapshots_increments,
+    "manager_listing_health": manager_listing_health,
 }
 
 RISK_115: Dict[str, str] = {
@@ -3069,6 +3357,9 @@ RISK_115: Dict[str, str] = {
     "manager_backup_verify": "R",
     "manager_cloud_backup_verify": "R",
     "manager_pending_sync_list": "R",
+    "manager_listing_api_snapshots_list": "R",
+    "manager_listing_api_snapshots_increments": "R",
+    "manager_listing_health": "R",
     # W — lokální zápis
     "manager_keyword_add": "W",
     "manager_keyword_update": "W",
@@ -3119,8 +3410,10 @@ RISK_115: Dict[str, str] = {
     "manager_listing_link_mark_verified": "W",
     "manager_listing_link_mark_unverified": "W",
     "manager_pending_sync_resolve": "W",
+    "manager_fee_rates_seed_cz": "W",
     # X — živé generování se spotřebou kvóty (bod 128)
     "manager_generation_cloudflare_generate": "X",
+    "manager_listing_api_snapshots_collect": "X",
     # D — destruktivní (dvoufázově s confirm_tokenem)
     "manager_keyword_delete": "D",
     "manager_db_restore": "D",
@@ -3132,10 +3425,13 @@ CONFIRM_115 = frozenset({
     "manager_db_restore",
     "manager_generation_retention_cleanup",
     "manager_generation_cloudflare_generate",
+    "manager_listing_api_snapshots_collect",
 })
 
-# Síť volá jen hlídané Cloudflare generování bodu 128; ostatní
-# nástroje modulu berou data od volajícího nebo pracují lokálně.
+# Síť volá hlídané Cloudflare generování bodu 128 a read-only
+# sběr API snapshotů bodu 133; ostatní nástroje modulu berou data
+# od volajícího nebo pracují lokálně.
 OPEN_WORLD_115 = frozenset({
     "manager_generation_cloudflare_generate",
+    "manager_listing_api_snapshots_collect",
 })

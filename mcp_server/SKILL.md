@@ -39,7 +39,7 @@ REST + `/openapi.json`, `/health`). Přístup chrání Bearer token
   úlohy: `start_*` vrací `job_id`, stav a výsledek čti přes `job_result`.
 - Výstupy jsou čistý JSON bez tajemství. Citlivé údaje nikdy nepřeposílej
   do promptů třetích stran.
-- Celkem 199 nástrojů (R91/W82/X19/D7): výroba (výzkum, generování,
+- Celkem 204 nástrojů (R94/W83/X20/D7): výroba (výzkum, generování,
   fronta, prompty/témata), produkty/mockupy (úprava, bulk, delivery
   URL, editor šablon, render z explicitního zdroje), manager zápisy
   (CRUD, licenční evidence, evidence přímého generování/provenance, dávky/kandidáti/kontaktní list/retence, lokální kompozice/tisk/mockupy, Cloudflare kvóta/diagnostika/hlídané generování, lokalizace, verze/vazby, zálohy) a živý
@@ -47,10 +47,20 @@ REST + `/openapi.json`, `/health`). Přístup chrání Bearer token
   voleb, CSV, migrace, dashboard), přenos souborů (chunk upload do
   fronty/produktu/importů s karanténou a hashem, download
   s offset/limitem, JPEG náhledy; tajemství nikdy) a vzdálená
+  seed poplatků/API snapshoty/listing health (body 132–134),
   aktualizace (`etsybrowser_system_update` dvoufázově, ff-only,
   jen na výslovný pokyn majitele) a cloud záloha
   (`manager_cloud_backup_status` R, `manager_cloud_backup_run`
   X dvoufázově; soukromý klíč ani rclone token nikdy přes MCP). Pokrytí GUI rout:
   `docs/mcp-pokryti-gui.md`. Výjimky majitele: rozhodování schválení,
   OAuth, tajné hodnoty, Selector Recorder, schválení lokalizace.
-- Detailní dokumentace: `docs/mcp-a-ai-konektory.md` v repozitáři.
+- Kompozice po upscale prochází QC bránou bodu 131: auto režim při
+  QC selhání/timeoutu/chybě Real-ESRGANu evidovaně fallbackuje na
+  Lanczos, explicitní Real-ESRGAN selhání odmítne. Seed poplatků je
+  `manager_fee_rates_seed_cz` (W, dry-run/idempotency, konflikt bez
+  přepsání), denní API snapshoty jsou
+  `manager_listing_api_snapshots_collect` (X dvoufázově, jen čtení
+  Etsy API) + list/increments (R) a health je
+  `manager_listing_health` (R, bez automatických změn).
+- Detailní dokumentace: `docs/mcp-a-ai-konektory.md` a
+  `docs/qc-poplatky-snapshoty-health.md` v repozitáři.

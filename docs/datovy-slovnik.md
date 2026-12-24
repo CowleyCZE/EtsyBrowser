@@ -1,5 +1,5 @@
 # Datový slovník řídicí vrstvy (bod 72)
-Stav k 22. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py` (migrace v1–v13; v8 vazby listingů, v9 licenční assety a files_uploaded z bodu 96, v10 snapshot návštěvnosti z bodu 123, v11 evidence přímého generování z bodu 125, v12 dávky kandidátů a retence z bodu 126, v13 kvótový ledger Cloudflare z bodu 128); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
+Stav k 24. 12. 2026. Slovník odpovídá skutečnému schématu v `manager/db.py` (migrace v1–v14; v8 vazby listingů, v9 licenční assety a files_uploaded z bodu 96, v10 snapshot návštěvnosti z bodu 123, v11 evidence přímého generování z bodu 125, v12 dávky kandidátů a retence z bodu 126, v13 kvótový ledger Cloudflare z bodu 128, v14 denní API snapshoty listingů z bodu 133); návrh bodu 8 je v `docs/navrh-ridici-vrstvy.md`. Databáze je lokální SQLite `data/manager.db` (přepis `MANAGER_DB_PATH`). Produktové soubory zůstávají ve skladu, databáze eviduje metadata a cesty. Schéma neobsahuje pole pro klíče, tokeny ani hesla.
 ## Typy informací
 | `info_type` | Význam | Pravidlo |
 |---|---|---|
@@ -166,7 +166,7 @@ Zdroj plnění: experimenty s hypotézou, baseline a závěrem (`manager.plannin
 | `status` | TEXT | ano | výchozí 'planned' |
 
 ### `fee_rates`
-Zdroj plnění: potvrzené sazby poplatků se zdrojem; CZ seed `seed_confirmed_fee_rates_cz`.
+Zdroj plnění: potvrzené sazby poplatků se zdrojem; CZ seed `seed_confirmed_fee_rates_cz` / MCP `manager_fee_rates_seed_cz` (bod 132, dry-run, audit, konflikt bez přepsání ruční sazby).
 | Pole | Typ | Povinné | Vazba / poznámka |
 |---|---|---|---|
 | `id` | INTEGER | ano | primární klíč |
@@ -621,12 +621,29 @@ Zdroj plnění: snapshot návštěvnosti z Etsy Stats (`import_traffic[_csv]`, b
 | `revenue_amount` | REAL | ne | agregovaná revenue ze Stats (v10) |
 | `revenue_currency` | TEXT | ne | měna revenue_amount (v10) |
 
+### `listing_api_snapshots`
+Zdroj plnění: read-only sběr aktivních listingů z Etsy API (bod 133). Kumulativní `views`/`num_favorers` nejsou Etsy Stats visits a dashboard je vede v samostatné sekci `api_snapshots`.
+| Pole | Typ | Povinné | Vazba / poznámka |
+|---|---|---|---|
+| `id` | INTEGER | ano | primární klíč |
+| `listing_id` | INTEGER | ne | → listings.id, je-li listing evidovaný |
+| `etsy_listing_id` | INTEGER | ano | kladné Etsy ID |
+| `snapshot_date` | TEXT | ano | UTC den YYYY-MM-DD |
+| `captured_at` | TEXT | ano | čas zachycení v UTC |
+| `views` | INTEGER | ne | kumulativní čítač; NULL = neznámé |
+| `num_favorers` | INTEGER | ne | kumulativní čítač; NULL = neznámé |
+| `state` | TEXT | ano | jen `active` |
+| `source` | TEXT | ano | výchozí `etsy_api` |
+| `title` | TEXT | ne | titul z API, je-li vrácený |
+| `created_at` | TEXT | ano | výchozí datetime('now') |
+| `updated_at` | TEXT | ano | výchozí datetime('now') |
+
 ## Klíčové vazby a jedinečnost
 - `products.sku` je jedinečné; produkt váže složku skladu, nápad, soubory, licence a listingy.
 - `listings.etsy_listing_id` je jedinečné (prevence duplicitních draftů), listing patří produktu.
 - `product_files` je jedinečné podle `(product_id, path)`; `research_runs` podle `(result_file_path, run_at)`.
 - `traffic_analytics` je jedinečné podle dimenze, listingu/Etsy ID/titulu, období, zdroje dat, zdroje návštěvnosti a fráze; `order_items.external_key` je jedinečný, je-li vyplněn.
-- `generation_candidates` je jedinečné podle `(run_id, sha256)`; `generation_runs.idempotency_key` a `licenses_assets.evidence_key` jsou jedinečné, jsou-li vyplněné (v11, bod 125). Pozice běhu i kandidáta je jedinečná v rámci dávky a `generation_batches.idempotency_key` je jedinečný, je-li vyplněn (v12, bod 126). `generation_quota_ledger.idempotency_key` je jedinečný, je-li vyplněn (v13, bod 128).
+- `generation_candidates` je jedinečné podle `(run_id, sha256)`; `generation_runs.idempotency_key` a `licenses_assets.evidence_key` jsou jedinečné, jsou-li vyplněné (v11, bod 125). Pozice běhu i kandidáta je jedinečná v rámci dávky a `generation_batches.idempotency_key` je jedinečný, je-li vyplněn (v12, bod 126). `generation_quota_ledger.idempotency_key` je jedinečný, je-li vyplněn (v13, bod 128). `listing_api_snapshots` je jedinečné podle `(etsy_listing_id, snapshot_date)` (v14, bod 133).
 - `approvals` povoluje jen typy `production`, `publication`, `price_change`, `deletion` a rozhodnutí `pending`/`approved`/`rejected`; schválení platí 30 dní (`expires_at`) a je jednorázové (`consumed_at`).
 - Migrace v7 přidává CHECK constrainty (nezáporné ceny/skóre/metriky, rozsahy skóre a jistoty, `valid_to >= valid_from`, období) a unikátní indexy identity klíčových slov, nik, příležitostí, sazeb, návštěvnosti (včetně NULL listingu), výzkumů a snapshotů konkurence.
 - Checklist je jedinečný podle `(product_id, product_type)`, lokalizace podle `(listing_id, language)`, verze listingu podle `(listing_id, version)`, sezónní událost podle `(name, country, event_date)`.

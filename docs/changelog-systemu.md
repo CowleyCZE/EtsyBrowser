@@ -448,6 +448,32 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   cloud záloha ověřené. Publikace zůstává samostatné rozhodnutí.
 - Záznam: `docs/akceptace-muse-ovladani.md`.
 
+## v2.23 — QC, seed poplatků, API snapshoty a listing health, body 131–134 (24. 12. 2026, lokálně)
+
+- QC brána po upscale kontroluje rozměry, téměř černý/bílý/prázdný
+  obraz, extrémní ztrátu barevné variance, podezřelé dlaždicování a
+  hrubou barevnou odchylku proti zdroji. V auto režimu QC
+  selhání/timeout/chyba Real-ESRGANu fallbackuje na poctivě
+  evidovaný Lanczos; explicitní Real-ESRGAN selhání odmítne. QC
+  metriky jsou v composition JSON/provenance, GUI i MCP odpovědi.
+- Seed potvrzených CZ/EUR sazeb majitele z 12. 12. 2026 je
+  idempotentní MCP W nástroj s dry-runem, idempotency, auditem a
+  konfliktem bez přepsání ruční sazby; GUI náhled/tlačítko je na
+  `/manager/health`. Živá DB se zatím neměnila.
+- Migrace v14 a denní API snapshoty aktivních listingů
+  (`views`/`num_favorers`) jsou oddělené od Etsy Stats visits.
+  Sběr je MCP X dvoufázově a jen čte Etsy API; seznam/přírůstky jsou
+  R, dashboard/GUI je ukazují samostatně a záporný rozdíl čítače je
+  reset/neznámý, ne záporný přírůstek.
+- Listing health (MCP R + GUI `/manager/health`) read-only hodnotí
+  licenci, delivery URL, soubory/obrázky, vazbu/sync, stav, cenu a
+  poplatky, návštěvnost/snapshoty a zálohu a navrhuje prioritizované
+  další kroky bez automatických změn.
+- Pět nových MCP nástrojů (celkem 204, R94/W83/X20/D7; write klíč
+  má po nasazení vidět 197), katalog a allowlist aktualizované.
+  Detail: `docs/qc-poplatky-snapshoty-health.md`. Čeká schválení
+  pushe, nasazení a živé ověření.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se

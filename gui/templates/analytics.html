@@ -22,6 +22,46 @@
   <button type="submit">Importovat objednávky</button>
 </form>
 
+<h2>Denní API snapshoty views/favorites</h2>
+<p class="muted">Samostatná evidence kumulativních čítačů <code>views</code> a <code>num_favorers</code> aktivních listingů z Etsy API. Není to Etsy Stats návštěvnost (visits, zdroje, fráze) a hodnoty se s ní nesčítají.</p>
+{% if d.api_snapshots.unknown %}
+<p class="muted">Neznámé: {{ d.api_snapshots.unknown | join("; ") }}.</p>
+{% elif d.api_snapshots.latest %}
+<table>
+  <thead><tr><th>Etsy listing</th><th>Poslední datum UTC</th><th>Views</th><th>Num favorers</th></tr></thead>
+  <tbody>
+  {% for row in d.api_snapshots.latest %}
+    <tr><td>{{ row.etsy_listing_id }}</td><td>{{ row.snapshot_date }}</td>
+      <td>{{ row.views if row.views is not none else "neznámé" }}</td>
+      <td>{{ row.num_favorers if row.num_favorers is not none else "neznámé" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if d.api_snapshots.increments %}
+<h3>Přírůstky mezi snapshoty</h3>
+<table>
+  <thead><tr><th>Etsy listing</th><th>Období</th><th>Views</th><th>Num favorers</th><th>Stav</th></tr></thead>
+  <tbody>
+  {% for row in d.api_snapshots.increments %}
+    <tr><td>{{ row.etsy_listing_id }}</td><td>{{ row.from_date }} – {{ row.to_date }}</td>
+      <td>{{ row.views_increment if row.views_increment is not none else "neznámé" }}</td>
+      <td>{{ row.num_favorers_increment if row.num_favorers_increment is not none else "neznámé" }}</td>
+      <td>{{ row.status }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% else %}
+<p>Zatím není uložený žádný API snapshot.</p>
+{% endif %}
+{% if d.db_exists %}
+<form method="post" action="/manager/analytics/collect-api-snapshots">
+  <label><input type="checkbox" name="confirm" required>
+    Potvrzuji read-only sběr z Etsy API; na Etsy se nic nezmění.</label>
+  <button type="submit">Uložit dnešní API snapshot</button>
+</form>
+{% endif %}
+
 {% if not d.db_exists %}
 <p class="muted">Databáze řídicí vrstvy zatím neexistuje. Založí ji import skladu na stránce
 <a href="/manager">Řídicí vrstva</a>, případně import CSV níže. KPI se ukážou po importu dat.</p>

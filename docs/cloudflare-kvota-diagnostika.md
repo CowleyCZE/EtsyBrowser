@@ -113,7 +113,7 @@ vyžaduje `owner_confirmed=true` až po výslovném souhlasu majitele
 s konkrétním odhadem a neprázdný `idempotency_key`. Job před sítí
 rezervuje celý odhad; nad strop skončí chybou bez vytvoření klienta.
 
-Celkem je 199 MCP nástrojů (R91/W82/X19/D7); write klíč vidí 192.
+Po bodu 128 bylo celkem 199 MCP nástrojů (R91/W82/X19/D7); write klíč viděl 192. Body 132–134 přidaly pět nástrojů, po noční dávce je celkem 204 (R94/W83/X20/D7) a write klíč má po nasazení vidět 197.
 
 ## Testy
 

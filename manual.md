@@ -194,9 +194,23 @@ nelze. Na Etsy se při tom nic nemaže ani nemění; produkt je pak znovu
 Potvrzené sazby pro ČR/EUR (majitel, 12. 12. 2026; bez DIČ): listing
 0,20 USD, transakční 6,5 %, platební zpracování 4 % + 0,30 EUR,
 regulatorní 0 %, DPH na poplatcích Etsy 21 %. Do databáze je idempotentně
-zapisuje `manager.pricing.seed_confirmed_fee_rates_cz`. Listing poplatek
-v USD kalkulátor přepočte jen kurzem dodaným volajícím; bez potvrzených
-sazeb pro danou zemi/měnu odmítne počítat.
+zapisuje `manager.pricing.seed_confirmed_fee_rates_cz`, MCP nástroj
+`manager_fee_rates_seed_cz` (W, výchozí dry-run) nebo potvrzené tlačítko
+v GUI `/manager/health`. Odlišná ručně upravená sazba je konflikt a seed
+nic nepřepíše ani částečně nevloží. Listing poplatek v USD kalkulátor
+přepočte jen kurzem dodaným volajícím; bez potvrzených sazeb pro danou
+zemi/měnu odmítne počítat.
+
+Body 131–134: kompozice po upscale prochází QC bránou (černý/bílý/
+prázdný obraz, ztráta variance, dlaždicování, barevná odchylka); auto
+režim při selhání Real-ESRGANu evidovaně fallbackuje na Lanczos a
+explicitní Real-ESRGAN selhání odmítne. Denní API snapshoty aktivních
+listingů (`views`/`num_favorers`, migrace v14) se sbírají read-only přes
+MCP X dvoufázově nebo potvrzeným tlačítkem v `/manager/analytics` a
+nejsou to Etsy Stats visits. `/manager/health` a MCP
+`manager_listing_health` read-only ukazují stav listingů a
+prioritizovaný další krok. Detail:
+[docs/qc-poplatky-snapshoty-health.md](./docs/qc-poplatky-snapshoty-health.md).
 
 ---
 
