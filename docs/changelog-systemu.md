@@ -474,6 +474,22 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   Detail: `docs/qc-poplatky-snapshoty-health.md`. Čeká schválení
   pushe, nasazení a živé ověření.
 
+## v2.24 — nasazení a živé ověření bodů 131–134 (24. 12. 2026)
+
+- Dávka byla po schválení majitele pushnuta do `main` commitem
+  `314fc54` (40 souborů) a vzdáleně nasazena na notebook; health
+  potvrdilo commit `314fc54d9556`, DB schéma v14 s integritou OK,
+  GUI 8080 a 197 nástrojů pro write scope.
+- Živý seed vložil 5 potvrzených CZ/EUR sazeb bez konfliktu.
+  Kalkulace pro 7,90 EUR při ilustrativním kurzu USD 0,90 dala
+  poplatky 1,59 EUR a čistý příspěvek 6,31 EUR.
+- První read-only API snapshot uložil 6 aktivních listingů bez chyb
+  (Japandi a Winter Botanical views/favorites 0/0, Two Storks 3/0,
+  Dramatic Seascape 3/0, Dunrobin 53/0, Prague Castle 35/0);
+  přírůstky jsou do druhého srovnatelného dne správně prázdné.
+- Listing health živě vrátil 11 produktů, poplatky i zálohu OK a
+  49 prioritizovaných dalších akcí bez automatických změn.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se
