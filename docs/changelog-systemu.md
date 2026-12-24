@@ -432,6 +432,22 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   vidí 192), katalog přegenerován. Detail:
   `docs/cloudflare-kvota-diagnostika.md`.
 
+## v2.22 — pilotní bundle a akceptace, body 119/122/129 (24. 12. 2026)
+
+- Pilot `SP-261223-01-B` JapandiBotanicalTrio prošel celým tokem
+  jen přes Muse/MCP s výjimkami majitele: schválené téma a prompty,
+  18 Cloudflare kandidátů za 4 395,96 neuronu, delegovaný výběr
+  E2/M1/F4, lokální kompozice a 12 mockupů, delivery ZIP na Drive,
+  licence complete 10/10 s krytými hashi a AI disclosure.
+- Real-ESRGAN na plné velikosti dal poškozené výstupy a timeout;
+  finální postery proto vznikly poctivě evidovaným Lanczosem a
+  prošly vizuální QC. Ověřené hashe modelu samy o sobě nestačí.
+- Po schválení č. 3 v GUI vznikl nepublikovaný Etsy draft
+  4647407078 za 7,90 EUR; sync 7/7 matched bez remote-only a
+  neověřených vazeb, sklad 7/7 zdravý. Analytika/report a DB i
+  cloud záloha ověřené. Publikace zůstává samostatné rozhodnutí.
+- Záznam: `docs/akceptace-muse-ovladani.md`.
+
 ## Pravidla dalšího verzování
 
 - Nová verze = nový záznam nahoře v chronologii níže, staré záznamy se
