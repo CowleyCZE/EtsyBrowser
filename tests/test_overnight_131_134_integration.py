@@ -50,8 +50,8 @@ def test_migrace_v13_na_v14_zachova_data(tmp_path):
 
     result = db.migrate(path)
     assert result["version_before"] == 13
-    assert result["version_after"] == 14
-    assert result["applied"] == [14]
+    assert result["version_after"] == 15
+    assert result["applied"] == [14, 15]
     conn = db.connect(path)
     try:
         assert conn.execute(
@@ -132,9 +132,9 @@ def test_mcp_seed_snapshoty_health_a_katalog(manager_db, monkeypatch):
     assert health.data["summary"]["products"] == 1
     assert health.data["fee_rates"]["status"] == "ok"
 
-    assert len(service_layer.TOOLS) == 204
+    assert len(service_layer.TOOLS) == 246
     assert Counter(access.TOOL_RISK.values()) == {
-        "R": 94, "W": 83, "X": 20, "D": 7}
+        "R": 116, "W": 92, "X": 31, "D": 7}
     assert access.TOOL_RISK["manager_fee_rates_seed_cz"] == "W"
     assert access.TOOL_RISK[
         "manager_listing_api_snapshots_collect"] == "X"

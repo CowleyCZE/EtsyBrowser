@@ -394,7 +394,7 @@ class JobManager:
             job.log_path = Path(row["log_path"])
         return job
 
-    def _persist(self, job: Job) -> None:
+    def _persist(self, job: Job, status: Optional[str] = None) -> None:
         self._db_write(
             "INSERT INTO jobs (id, name, status, progress, message, error, "
             "result_json, created, started, finished, heartbeat, "
@@ -408,7 +408,7 @@ class JobManager:
             "cancel_requested=MAX(jobs.cancel_requested, excluded.cancel_requested), "
             "timeout_seconds=excluded.timeout_seconds, owner=excluded.owner, "
             "log_path=excluded.log_path",
-            (job.id, job.name, job.status, job.progress, job.message,
+            (job.id, job.name, status or job.status, job.progress, job.message,
              job.error, _result_to_json(job.result), job.created, job.started,
              job.finished, job.heartbeat,
              1 if job.cancel_event.is_set() else 0, job.timeout_seconds,
@@ -703,7 +703,6 @@ class JobManager:
             error = (f"Úloha překročila časový limit "
                      f"{job.timeout_seconds:g} s a byla zrušena.")
         job.finished = time.time()
-        job.status = status
         if error:
             job.error = error
         if message:
@@ -712,7 +711,11 @@ class JobManager:
             job.progress = 100.0
         job.close_log()
         self._release_run_lock(job)
-        self._persist(job)
+        # Finální stav zveřejni až po zápisu do DB a snapshotu historie.
+        # Jinak může jiné vlákno vidět hotovou úlohu, zatímco cancel/list
+        # ještě pracují se starým aktivním záznamem.
+        self._persist(job, status=status)
+        job.status = status
         self._prune_logs()
 
     def _run(self, job: Job, func: Callable[..., Any], args: tuple, kwargs: dict) -> None:

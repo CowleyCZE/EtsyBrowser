@@ -453,7 +453,7 @@ def test_mcp_import_navstevnosti_migruje_starsi_databazi(tmp_path,
     assert result.data["new"] == 1
     conn = db.connect(path)
     try:
-        assert db.current_version(conn) == 14
+        assert db.current_version(conn) == 15
         assert conn.execute(
             "SELECT visits FROM traffic_analytics").fetchone()[0] == 7
     finally:

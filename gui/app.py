@@ -45,6 +45,7 @@ NAV = [
     ("/manager/analytics", "Analytika"),
     ("/manager/health", "Stav listingů"),
     ("/manager/monitoring", "Monitoring"),
+    ("/manager/autonomy", "Autonomie"),
     ("/health", "Co doplnit"),
     ("/diagnostics", "Diagnostika"),
     ("/mockups", "Mockupy"),
@@ -276,6 +277,161 @@ async def manager_approval_decide(request: Request, approval_id: int):
     label = "schváleno" if decision == "approved" else "zamítnuto"
     return redirect("/manager/approvals",
                     f"Schválení #{approval_id} bylo {label}.")
+
+
+# --- Autonomie a provoz (body 135–142) ---
+def _autonomy_conn(write=False):
+    from manager import db as manager_db, queries as manager_queries
+
+    db_path = manager_queries.manager_db_path()
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        return None
+    if write:
+        manager_db.migrate(db_path)
+    return manager_db.connect(db_path)
+
+
+@app.get("/manager/autonomy", response_class=HTMLResponse)
+def manager_autonomy_page(request: Request):
+    """Politika/pipeline/delivery/scheduler/objednávky/QC/experimenty."""
+    import json as _json
+
+    data = {"db_exists": False}
+    conn = _autonomy_conn(write=True)
+    if conn is None:
+        return render(request, "autonomy.html", d=data)
+    try:
+        from manager import (autonomy, experiments_autonomy, orders,
+                             pipeline, scheduler, visual_qc)
+
+        scheduler.ensure_default_tasks(conn)
+        conn.commit()
+        policy = autonomy.get_policy(conn)
+        fx_row = conn.execute(
+            "SELECT base_currency, quote_currency, rate, source, "
+            "fetched_at FROM fx_rates ORDER BY fetched_at DESC LIMIT 1"
+        ).fetchone()
+        data = {
+            "db_exists": True,
+            "policy": policy,
+            "policy_json": _json.dumps(
+                policy["policy"], ensure_ascii=False, indent=2),
+            "policies": autonomy.list_policies(conn, limit=20),
+            "decisions": autonomy.list_decisions(conn, limit=30),
+            "pipeline_runs": pipeline.list_runs(conn, limit=30),
+            "delivery_uploads": [dict(row) for row in conn.execute(
+                "SELECT * FROM delivery_uploads ORDER BY id DESC LIMIT 30")],
+            "tasks": scheduler.list_tasks(conn),
+            "watchdog_events": scheduler.list_watchdog_events(conn),
+            "orders": orders.list_orders(conn, limit=20),
+            "reviews": orders.list_reviews(conn, limit=20),
+            "order_issues": orders.list_issues(conn, limit=30),
+            "visual_qc": visual_qc.diagnostics(),
+            "experiments": experiments_autonomy.list_experiments(conn),
+            "fx": dict(fx_row) if fx_row else None,
+        }
+    except Exception:  # noqa: BLE001 - stránka nesmí spadnout na výjimce
+        logger.exception("Stránka autonomie selhala")
+        return _manager_error_page(request, _MANAGER_DB_ERROR)
+    finally:
+        conn.close()
+    return render(request, "autonomy.html", d=data)
+
+
+async def _autonomy_action(request: Request, action):
+    conn = _autonomy_conn(write=True)
+    if conn is None:
+        return redirect("/manager/autonomy",
+                        "Databáze řídicí vrstvy zatím neexistuje.", "bad")
+    try:
+        message = action(conn, await request.form())
+        conn.commit()
+    except (ValueError, PermissionError) as exc:
+        conn.rollback()
+        return redirect("/manager/autonomy", str(exc), "bad")
+    except Exception:  # noqa: BLE001 - srozumitelná chyba místo 500
+        conn.rollback()
+        logger.exception("Akce autonomie selhala")
+        return redirect("/manager/autonomy", _MANAGER_DB_ERROR, "bad")
+    finally:
+        conn.close()
+    return redirect("/manager/autonomy", message)
+
+
+@app.post("/manager/autonomy/policy/propose")
+async def manager_autonomy_policy_propose(request: Request):
+    import json as _json
+
+    from manager import autonomy
+
+    def action(conn, form):
+        autonomy.propose_policy(
+            conn, _json.loads(str(form.get("policy_json") or "{}")),
+            actor="owner_gui")
+        return "Návrh politiky byl uložen jako draft; aktivace je samostatná."
+
+    return await _autonomy_action(request, action)
+
+
+@app.post("/manager/autonomy/policy/{policy_id}/activate")
+async def manager_autonomy_policy_activate(request: Request, policy_id: int):
+    from manager import audit, autonomy
+
+    def action(conn, form):
+        autonomy.activate_policy(
+            conn, policy_id, authority=audit.owner_authority())
+        return f"Politika #{policy_id} byla majitelem aktivována."
+
+    return await _autonomy_action(request, action)
+
+
+@app.post("/manager/autonomy/policy/{policy_id}/disable")
+async def manager_autonomy_policy_disable(request: Request, policy_id: int):
+    from manager import audit, autonomy
+
+    def action(conn, form):
+        autonomy.disable_policy(
+            conn, policy_id, authority=audit.owner_authority())
+        return f"Politika #{policy_id} byla vypnuta."
+
+    return await _autonomy_action(request, action)
+
+
+@app.post("/manager/autonomy/kill-switch/engage")
+async def manager_autonomy_kill_engage(request: Request):
+    from manager import autonomy
+
+    def action(conn, form):
+        autonomy.engage_kill_switch(
+            conn, str(form.get("reason") or ""), actor="owner_gui")
+        return "Kill switch je zapnutý; autonomie je pozastavená."
+
+    return await _autonomy_action(request, action)
+
+
+@app.post("/manager/autonomy/kill-switch/release")
+async def manager_autonomy_kill_release(request: Request):
+    from manager import audit, autonomy
+
+    def action(conn, form):
+        autonomy.release_kill_switch(
+            conn, authority=audit.owner_authority())
+        return "Kill switch byl majitelem uvolněn."
+
+    return await _autonomy_action(request, action)
+
+
+@app.post("/manager/autonomy/scheduler/{task_key}/toggle")
+async def manager_autonomy_scheduler_toggle(request: Request, task_key: str):
+    from manager import scheduler
+
+    def action(conn, form):
+        scheduler.ensure_default_tasks(conn)
+        enabled = str(form.get("enabled") or "0") == "1"
+        scheduler.set_task_enabled(conn, task_key, enabled)
+        return f"Úloha {task_key} byla {'zapnuta' if enabled else 'vypnuta'}."
+
+    return await _autonomy_action(request, action)
 
 
 # --- Řídicí vrstva: kandidáti přímého generování (bod 126) ---

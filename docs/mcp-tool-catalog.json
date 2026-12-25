@@ -797,6 +797,25 @@
       "description": "Seznam úloh (stav, průběh, chyby) z fronty úloh GUI."
     },
     {
+      "name": "manager_accounting_export",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Účetní souhrn příjmů/DPH; neznámé poplatky nevymýšlí (R)."
+    },
+    {
       "name": "manager_ai_recommendation_add",
       "risk": "W",
       "scopes": [
@@ -905,6 +924,99 @@
       "dry_run": true,
       "idempotency_key": true,
       "description": "Provede schválenou změnu ceny v lokální evidenci (brána ceny, bod 41)."
+    },
+    {
+      "name": "manager_autonomy_decisions_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Audit rozhodnutí autonomní politiky bez tajemství (R)."
+    },
+    {
+      "name": "manager_autonomy_evaluate",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Vyhodnotí akci proti politice bez zápisu auditu (R)."
+    },
+    {
+      "name": "manager_autonomy_kill_switch_engage",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Okamžitě pozastaví autonomii (W); uvolnění jen majitel v GUI."
+    },
+    {
+      "name": "manager_autonomy_policy_get",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Aktivní/návrhová autonomní politika, kill switch a limity (R)."
+    },
+    {
+      "name": "manager_autonomy_policy_propose",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Navrhne novou verzi politiky jako draft (W)."
     },
     {
       "name": "manager_backup_database",
@@ -1310,6 +1422,98 @@
       "description": "Obnoví databázi řídicí vrstvy ze zálohy (D, dvoufázově, bod 107)."
     },
     {
+      "name": "manager_delivery_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Evidence Drive delivery uploadů, hashů a odkazů (R)."
+    },
+    {
+      "name": "manager_delivery_preview",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Náhled Drive delivery bez sítě/zápisu; zálohy odmítne (R)."
+    },
+    {
+      "name": "manager_delivery_revoke",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Odvolá anyone-with-link sdílení delivery, soubor nemaže (X)."
+    },
+    {
+      "name": "manager_delivery_upload",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Nahraje delivery ZIP na Drive a nastaví anyone-reader odkaz (X)."
+    },
+    {
+      "name": "manager_experiment_apply",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Provede experiment jen při allow aktivní politiky (X)."
+    },
+    {
       "name": "manager_experiment_baseline",
       "risk": "W",
       "scopes": [
@@ -1364,6 +1568,98 @@
       "description": "Založí experiment s hypotézou a právě jednou změnou."
     },
     {
+      "name": "manager_experiment_evaluate",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Vyhodnotí experiment ze snapshotů/objednávek po X dnech (W)."
+    },
+    {
+      "name": "manager_experiment_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Experimenty listingů včetně stavu a auditu (R)."
+    },
+    {
+      "name": "manager_experiment_plan",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Plán aplikace/rollbacku podle politiky; bez allow needs_owner (R)."
+    },
+    {
+      "name": "manager_experiment_propose",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Navrhne experiment titulu/tagů/ceny; na Etsy nic nemění (W)."
+    },
+    {
+      "name": "manager_experiment_rollback",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Vrátí baseline hodnoty jen při allow aktivní politiky (X)."
+    },
+    {
       "name": "manager_fee_rate_add",
       "risk": "W",
       "scopes": [
@@ -1398,6 +1694,25 @@
       "dry_run": true,
       "idempotency_key": true,
       "description": "Seed potvrzených CZ/EUR sazeb poplatků (W, bod 132)."
+    },
+    {
+      "name": "manager_fx_usd_eur",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Kurz USD/EUR z ECB/Frankfurteru s cache a evidencí zdroje (R)."
     },
     {
       "name": "manager_generation_asset_evidence_add",
@@ -2228,6 +2543,43 @@
       "description": "Listing health a prioritizovaný další krok (R, bod 134)."
     },
     {
+      "name": "manager_listing_inventory_get",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Inventory/variations listingu z Etsy API (R, živé čtení)."
+    },
+    {
+      "name": "manager_listing_inventory_update",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Upraví inventory; změna ceny vyžaduje price_change politiku (X)."
+    },
+    {
       "name": "manager_listing_link_mark_unverified",
       "risk": "W",
       "scopes": [
@@ -2281,6 +2633,42 @@
       "dry_run": false,
       "idempotency_key": false,
       "description": "Vazby produktů na Etsy listingy z databáze (R)."
+    },
+    {
+      "name": "manager_listing_media_operation",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Upload/rerank/delete média; delete politika sama nepovolí (X)."
+    },
+    {
+      "name": "manager_listing_renew",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zkontroluje expiraci a případně obnoví listing podle politiky (X)."
     },
     {
       "name": "manager_listing_version_restore",
@@ -2485,6 +2873,62 @@
       "description": "Fronta příležitostí seřazená podle skóre."
     },
     {
+      "name": "manager_order_issues_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Problémy doručení a návrhy odpovědí; nic se neodesílá (R)."
+    },
+    {
+      "name": "manager_orders_collect",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Read-only sběr receipts/transactions/reviews z Etsy API (X)."
+    },
+    {
+      "name": "manager_orders_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Importované objednávky bez osobních údajů kupujících (R)."
+    },
+    {
       "name": "manager_overview",
       "risk": "R",
       "scopes": [
@@ -2558,6 +3002,116 @@
       "dry_run": true,
       "idempotency_key": true,
       "description": "Uzavře pending-sync záznam po ruční reconciliaci (bod 115)."
+    },
+    {
+      "name": "manager_pipeline_advance",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Posune pipeline; externí kroky jen podle politiky (X)."
+    },
+    {
+      "name": "manager_pipeline_cancel",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zruší pipeline běh; dokončené kroky se nemažou (W)."
+    },
+    {
+      "name": "manager_pipeline_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Seznam pipeline běhů, volitelně podle stavu (R)."
+    },
+    {
+      "name": "manager_pipeline_retry",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Explicitně vrátí needs_owner/dead-letter krok k opakování (W)."
+    },
+    {
+      "name": "manager_pipeline_start",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Založí resumable pipeline běh produktu/bundlu (W)."
+    },
+    {
+      "name": "manager_pipeline_status",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Stav pipeline běhu a všech kroků/checkpointů (R)."
     },
     {
       "name": "manager_price_calculate",
@@ -2654,6 +3208,25 @@
       "description": "Vrátí blokery publikace listingu (licence, schválení, neověřená vazba)."
     },
     {
+      "name": "manager_repricing_proposal",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Návrh ceny z mediánu konkurence v mezích politiky (R)."
+    },
+    {
       "name": "manager_request_approval",
       "risk": "W",
       "scopes": [
@@ -2670,6 +3243,80 @@
       "dry_run": true,
       "idempotency_key": true,
       "description": "Založí žádost o schválení majitele (výroba/publikace/cena/mazání)."
+    },
+    {
+      "name": "manager_reviews_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Importované recenze s maskovanými citlivými údaji (R)."
+    },
+    {
+      "name": "manager_scheduler_run_now",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Spustí úlohu hned; externí jen podle politiky (X)."
+    },
+    {
+      "name": "manager_scheduler_set_enabled",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zapne/vypne jednu plánovanou úlohu; výchozí jsou vypnuté (W)."
+    },
+    {
+      "name": "manager_scheduler_status",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Plánované úlohy, poslední běhy a watchdog události (R)."
     },
     {
       "name": "manager_seasonal_calendar",
@@ -2709,6 +3356,43 @@
       "description": "Přidá sezónní termín do kalendáře země (čtení: manager_seasonal_calendar)."
     },
     {
+      "name": "manager_shop_section_manage",
+      "risk": "X",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "confirm_required": true,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Vytvoří/upraví/přiřadí sekci; mazání politika nepovolí (X)."
+    },
+    {
+      "name": "manager_shop_sections_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Sekce obchodu z Etsy API (R, živé čtení)."
+    },
+    {
       "name": "manager_transition_idea_to_production",
       "risk": "W",
       "scopes": [
@@ -2725,6 +3409,100 @@
       "dry_run": true,
       "idempotency_key": true,
       "description": "Převede příležitost do výroby; bez schválené brány výroby odmítne."
+    },
+    {
+      "name": "manager_visual_qc_analyze",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Vizuální QC obrázku; bez OCR text poctivě unknown (R)."
+    },
+    {
+      "name": "manager_visual_qc_diagnostics",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Dostupnost Pillow/NumPy/Tesseract OCR a podporované kontroly (R)."
+    },
+    {
+      "name": "manager_visual_qc_rank",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Seřadí kandidáty; doporučí jen jasného pass vítěze (R)."
+    },
+    {
+      "name": "manager_watchdog_run",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Zkontroluje disk/služby/jobů a zapíše výjimky (W)."
+    },
+    {
+      "name": "manager_watchdog_status",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Otevřené watchdog události a jejich závažnost (R)."
     },
     {
       "name": "manager_weekly_report",

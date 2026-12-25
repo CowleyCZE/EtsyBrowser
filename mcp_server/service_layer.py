@@ -1293,18 +1293,22 @@ def _draft_blockers(kind: str, folder: str, product: dict) -> list:
         listing_row = conn.execute(
             "SELECT id FROM listings WHERE product_id = ? "
             "ORDER BY id LIMIT 1", (product_id,)).fetchone()
+        from manager import publication
+
         approved = (
             (idea_id is not None and audit.has_approval(
                 conn, approval_type="production",
                 entity_type="product_ideas", entity_id=idea_id))
             or (listing_row is not None and audit.has_approval(
                 conn, approval_type="publication",
-                entity_type="listings", entity_id=listing_row[0])))
+                entity_type="listings", entity_id=listing_row[0]))
+            or (listing_row is not None and publication.autonomy_allow(
+                conn, listing_row[0], "draft") is not None))
         if not approved:
             blockers.append(
                 "chybí platné schválení výroby/publikace majitelem "
-                "(žádost přes manager_request_approval, rozhodnutí "
-                "jen majitel v GUI)")
+                "nebo rozhodnutí autonomní politiky (žádost přes "
+                "manager_request_approval, rozhodnutí jen majitel v GUI)")
         # Bod 125: publikovatelný draft přímého generování vyžaduje
         # úplný původ, výběr majitele, kryté hashe a AI disclosure
         # v popisu. Legacy explicitní draft se tím nemění.
@@ -1831,6 +1835,7 @@ TOOLS: Dict[str, Callable] = {
 # souboru, aby moduly mohly použít mcp_tool a helpery definované výše.
 # Risk třídy/confirm/open-world jsou v access.py (hlídá katalog test).
 from mcp_server import (  # noqa: E402
+    tools_autonomy,
     tools_etsy,
     tools_files,
     tools_manager,
@@ -1845,6 +1850,7 @@ TOOLS.update(tools_manager.TOOLS_115)
 TOOLS.update(tools_etsy.TOOLS_116)
 TOOLS.update(tools_files.TOOLS_117)
 TOOLS.update(tools_system.TOOLS_118)
+TOOLS.update(tools_autonomy.TOOLS_135_142)
 
 
 def call_tool(name: str, arguments: Optional[dict] = None) -> MCPToolResult:

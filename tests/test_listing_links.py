@@ -55,7 +55,7 @@ def test_migrace_v8_oznaci_existujici_vazby_jako_neoverene(tmp_path):
     conn.close()
 
     result = db.migrate(path)
-    assert result["applied"] == [8, 9, 10, 11, 12, 13, 14]
+    assert result["applied"] == [8, 9, 10, 11, 12, 13, 14, 15]
     conn = db.connect(path)
     try:
         row = conn.execute(

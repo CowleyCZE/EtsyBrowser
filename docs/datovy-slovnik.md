@@ -647,3 +647,16 @@ Zdroj plnění: read-only sběr aktivních listingů z Etsy API (bod 133). Kumul
 - `approvals` povoluje jen typy `production`, `publication`, `price_change`, `deletion` a rozhodnutí `pending`/`approved`/`rejected`; schválení platí 30 dní (`expires_at`) a je jednorázové (`consumed_at`).
 - Migrace v7 přidává CHECK constrainty (nezáporné ceny/skóre/metriky, rozsahy skóre a jistoty, `valid_to >= valid_from`, období) a unikátní indexy identity klíčových slov, nik, příležitostí, sazeb, návštěvnosti (včetně NULL listingu), výzkumů a snapshotů konkurence.
 - Checklist je jedinečný podle `(product_id, product_type)`, lokalizace podle `(listing_id, language)`, verze listingu podle `(listing_id, version)`, sezónní událost podle `(name, country, event_date)`.
+
+
+## Tabulky autonomie a provozu v15 (body 135–142)
+
+- `autonomy_policies` — verzované návrhy/aktivní politika, limity JSON, aktivátor a expirace.
+- `autonomy_decisions` — audit allow/deny/needs_owner s verzí politiky, sanitizovanými vstupy a hashem.
+- `autonomy_state` — singleton globálního kill switche; chybějící řádek = fail-closed.
+- `pipeline_runs`, `pipeline_steps` — resumable běhy, checkpointy, pokusy, retry/dead-letter/needs_owner.
+- `delivery_uploads` — Drive delivery ZIP, SHA-256, remote cesta, file ID, URL, sdílení a ověření.
+- `scheduled_tasks`, `scheduled_task_runs`, `watchdog_events` — plán, historie běhů a deduplikované výjimky.
+- `etsy_receipts`, `etsy_receipt_transactions`, `etsy_reviews`, `order_issues` — sanitizované objednávky/recenze a problémy bez odesílání odpovědí.
+- `listing_experiments` — baseline/návrh/aplikace/vyhodnocení/rollback experimentů v politice.
+- `fx_rates`, `listing_media_operations` — evidence kurzu USD/EUR a mediálních operací listingu.

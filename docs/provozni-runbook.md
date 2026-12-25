@@ -92,3 +92,22 @@ ruff check . --select E9,F63,F7,F82
 Testy běží offline (conftest blokuje síť). V GUI kontrolujte
 `/diagnostics` (klíče, token, upscaler, disk) a `/health` (co doplnit).
 Manuální body a jejich stav eviduje `vyvoj.md`.
+
+
+## Autonomie, scheduler a watchdog (body 135–142)
+
+- Po nasazení ověř health: DB schéma v15, 246 nástrojů celkem a 239
+  pro write scope, GUI `/manager/autonomy`, žádná aktivní politika a
+  všechny scheduler úlohy vypnuté.
+- Aktivaci politiky, zvýšení limitů a uvolnění kill switche dělá jen
+  majitel v GUI. Při incidentu nejdřív zapni kill switch; audit je v
+  `autonomy_decisions` a na stránce autonomie.
+- Scheduler jednotky nainstaluj `bash deploy/scheduler-setup.sh`;
+  timer se sám nezapne. Po schválení majitelem
+  `systemctl --user enable --now etsybrowser-scheduler.timer` a
+  jednotlivé úlohy zapínej v GUI.
+- Drive delivery ověř na testovacím ZIPu: upload, anyone-reader odkaz,
+  velikost/SHA-256, revoke přes `rclone link --unlink`. Zálohy nikdy
+  nesdílej.
+- Objednávky: chybějící OAuth scope je blocker, ne důvod vymýšlet data.
+- Vizuální QC bez tesseractu vrací text/vodoznak `unknown`.

@@ -1283,6 +1283,32 @@ CREATE INDEX idx_listing_api_snapshots_date
     ON listing_api_snapshots(snapshot_date);
 """
 
+# v15 (25. 12. 2026, body 135–142): autonomní politika a audit
+# rozhodnutí, pipeline běhy/kroky, Drive delivery evidence, scheduler/
+# watchdog, objednávky/recenze, experimenty a listing operace/FX.
+# Schémata vlastní jednotlivé manager moduly; migrace je jen spojuje,
+# aby se definice tabulek neduplikovala. Výchozí politika i úlohy jsou
+# vypnuté a aktivace autonomie zůstává výhradně na majiteli v GUI.
+from manager.autonomy import SCHEMA_V15_POLICY_SQL as _SCHEMA_V15_POLICY
+from manager.drive_delivery import SCHEMA_V15_DELIVERY_SQL as _SCHEMA_V15_DELIVERY
+from manager.experiments_autonomy import (
+    SCHEMA_V15_EXPERIMENTS_SQL as _SCHEMA_V15_EXPERIMENTS,
+)
+from manager.listing_ops import SCHEMA_V15_LISTING_OPS_SQL as _SCHEMA_V15_LISTING_OPS
+from manager.orders import SCHEMA_V15_ORDERS_SQL as _SCHEMA_V15_ORDERS
+from manager.pipeline import SCHEMA_V15_PIPELINE_SQL as _SCHEMA_V15_PIPELINE
+from manager.scheduler import SCHEMA_V15_SCHEDULER_SQL as _SCHEMA_V15_SCHEDULER
+
+_SCHEMA_V15 = "\n".join((
+    _SCHEMA_V15_POLICY,
+    _SCHEMA_V15_PIPELINE,
+    _SCHEMA_V15_DELIVERY,
+    _SCHEMA_V15_SCHEDULER,
+    _SCHEMA_V15_ORDERS,
+    _SCHEMA_V15_EXPERIMENTS,
+    _SCHEMA_V15_LISTING_OPS,
+))
+
 # Verze migrací: (číslo verze, SQL). Nové migrace se přidávají na konec,
 # existující se nikdy neupravují.
 MIGRATIONS: list[tuple[int, str]] = [
@@ -1300,6 +1326,7 @@ MIGRATIONS: list[tuple[int, str]] = [
     (12, _SCHEMA_V12),
     (13, _SCHEMA_V13),
     (14, _SCHEMA_V14),
+    (15, _SCHEMA_V15),
 ]
 
 

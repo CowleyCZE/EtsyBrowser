@@ -214,6 +214,22 @@ prioritizovaný další krok. Detail:
 
 ---
 
+## Autonomie a provoz (body 135–142)
+
+Stránka **Autonomie** (`/manager/autonomy`) je jediné místo, kde majitel
+aktivuje autonomní politiku, zvyšuje limity a uvolňuje kill switch.
+MCP může politiku jen navrhnout jako draft a kill switch zapnout.
+Výchozí politika i všechny scheduler úlohy jsou vypnuté; bez aktivní
+politiky se externí pipeline/delivery/experiment/listing akce zastaví
+na `needs_owner`.
+
+Na stránce jsou přehledy pipeline běhů, Drive delivery evidencí,
+scheduleru/watchdogu, objednávek/recenzí/problémů, vizuálního QC,
+experimentů a FX. Scheduler timer se instaluje přes
+`bash deploy/scheduler-setup.sh` a výchozí se nezapíná; zapnutí je
+vědomý krok majitele. Podrobný popis, bezpečnostní hranice a MCP
+nástroje jsou v `docs/autonomie-a-provoz.md`.
+
 ## Selector Recorder
 
 Nástroj pro automatické zaznamenávání CSS selektorů z Etsy formulářů. Umožňuje dynamickou konfiguraci bez nutnosti ruční úpravy kódu.

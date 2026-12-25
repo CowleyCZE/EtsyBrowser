@@ -1,6 +1,6 @@
 # Pokrytí GUI funkcí MCP nástroji (body 116–134)
 
-Tabulka mapuje **všechny routy `gui/app.py`** (88 rout `@app.get`/`@app.post`
+Tabulka mapuje **všechny routy `gui/app.py`** (96 rout `@app.get`/`@app.post`
 + mount `/static`, stav po bodu 134) na MCP nástroj, nebo na zdůvodněnou
 výjimku. Žádný řádek není prázdný: funkce, které přes MCP záměrně nejdou,
 mají v sloupci „MCP nástroj / výjimka“ důvod a v poznámce náhradní cestu.
@@ -140,3 +140,16 @@ Stručně; detail a risk třídy drží katalog nástrojů. Bez značky = existu
 | Přenos souborů | Upload do fronty/produktu/importů, download, náhledy, seznam souborů | `file_upload_begin/chunk/commit/abort` (117), `file_download` (117), `file_preview` (117), `file_list` (117); tajemství denylist, karanténa + SHA-256 |
 | Vzdálená aktualizace | Aktualizace notebooku z origin/main, restart služeb, health | `etsybrowser_system_update` (118, X dvoufázově, ff-only, dirty tree odmítnut), `etsybrowser_system_update_status` (118) |
 | Seed/demo data | Testovací ideje a sezónní seed v manageru | **VÝJIMKA** — vývojová/testovací data, ne provozní funkce |
+
+
+## Autonomie (body 135–142)
+
+| GUI routa | Funkce | MCP nástroj | Poznámka |
+|---|---|---|---|
+| `GET /manager/autonomy` | Politika, audit, pipeline, delivery, scheduler/watchdog, objednávky, QC, experimenty, FX | `manager_autonomy_policy_get`, `manager_pipeline_list`, `manager_delivery_list`, `manager_scheduler_status`, `manager_orders_list`, `manager_visual_qc_diagnostics`, `manager_experiment_list`, `manager_fx_usd_eur` | Přehled; živé Etsy čtení sekcí/inventory má vlastní R nástroje. |
+| `POST /manager/autonomy/policy/propose` | Návrh politiky | `manager_autonomy_policy_propose` | Jen draft. |
+| `POST /manager/autonomy/policy/{id}/activate` | Aktivace politiky | **VÝJIMKA majitele** | MCP aktivaci nemá. |
+| `POST /manager/autonomy/policy/{id}/disable` | Vypnutí politiky | **VÝJIMKA majitele** | MCP vypnutí konkrétní verze nemá; kill switch zapnout umí. |
+| `POST /manager/autonomy/kill-switch/engage` | Zapnutí kill switche | `manager_autonomy_kill_switch_engage` | Bezpečnostní pozastavení. |
+| `POST /manager/autonomy/kill-switch/release` | Uvolnění kill switche | **VÝJIMKA majitele** | MCP release nemá. |
+| `POST /manager/autonomy/scheduler/{task}/toggle` | Zapnutí/vypnutí úlohy | `manager_scheduler_set_enabled` | Výchozí vypnuté. |

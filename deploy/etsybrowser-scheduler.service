@@ -1,0 +1,16 @@
+# EtsyBrowser scheduler/watchdog tick (bod 138).
+# Placeholdery __REPO_DIR__ a __PYTHON__ dosadí deploy/scheduler-setup.sh.
+# Jednotlivé úlohy jsou v DB výchozí vypnuté a externí úlohy navíc
+# potřebují allow aktivní autonomní politiky.
+[Unit]
+Description=EtsyBrowser scheduler a watchdog tick
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__REPO_DIR__
+EnvironmentFile=-__REPO_DIR__/.env
+ExecStart=__PYTHON__ -m manager.scheduler_tick
+TimeoutStartSec=30min
+Nice=10

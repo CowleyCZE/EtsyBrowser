@@ -496,3 +496,19 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   nemění. Drobné opravy dokumentace bez změny systému verzi nezvyšují.
 - Změna rozhodnutí majitele, architektury, bran, sazeb nebo rozsahu
   sortimentu vždy znamená nový záznam s datem a odkazem na důkaz.
+
+
+## 25. 12. 2026 — Body 135–142 autonomie a provoz (lokálně)
+
+- DB migrace v15: autonomní politika/audit/kill switch, pipeline,
+  Drive delivery, scheduler/watchdog, objednávky/recenze, experimenty,
+  FX a listing media operace.
+- 42 nových MCP nástrojů; celkem 246 (R116/W92/X31/D7), write scope
+  239. Aktivace politiky, zvýšení limitů a release kill switche jsou
+  jen majitel v GUI `/manager/autonomy` (96 GUI rout).
+- Výchozí politika i scheduler úlohy jsou vypnuté; externí akce
+  vyžadují dry-run + confirm token + allow aktivní politiky.
+- Nový souhrn `docs/autonomie-a-provoz.md`; aktualizované README,
+  manual, MCP pokrytí/katalog, datový slovník, runbook a vyvoj.
+- Čeká push, nasazení a živé ověření rclone delivery, Etsy orders
+  scope, OCR a scheduler výchozího stavu.

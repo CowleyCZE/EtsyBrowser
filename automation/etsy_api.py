@@ -976,6 +976,77 @@ class EtsyClient:
         emit("etsy_api", logging.ERROR, f"❌ Digitální soubor {name} se nepodařilo nahrát.")
         return False
 
+    def request_json(self, method: str, path: str, **kwargs) -> dict:
+        """JSON požadavek na relativní Etsy API cestu (body 139/142).
+
+        Chybu vrací jako výjimku se statusem, aby volající mohl
+        rozlišit chybějící OAuth scope od prázdného výsledku a nic
+        si nevymýšlel. Cesta musí být relativní k BASE_URL.
+        """
+        if not str(path).startswith("/application/"):
+            raise ValueError("Etsy API cesta musí začínat /application/.")
+        response = self._request(method, f"{self.BASE_URL}{path}", **kwargs)
+        if response.status_code >= 400:
+            error = RuntimeError(
+                f"Etsy API HTTP {response.status_code}: "
+                f"{response.text[:300]}")
+            error.status_code = response.status_code  # type: ignore[attr-defined]
+            raise error
+        if not response.content:
+            return {}
+        payload = response.json()
+        return payload if isinstance(payload, dict) else {"results": payload}
+
+    def delete_listing_image(self, listing_id: str, image_id: str) -> bool:
+        """Smaže obrázek listingu; oprávnění řeší úzká brána bodu 142."""
+        url = (f"{self.BASE_URL}/application/shops/{self.shop_id}"
+               f"/listings/{listing_id}/images/{image_id}")
+        try:
+            return self._request("DELETE", url).status_code in (200, 204)
+        except (EtsyAuthError, requests.RequestException):
+            return False
+
+    def delete_listing_file(self, listing_id: str, file_id: str) -> bool:
+        """Smaže digitální soubor listingu; oprávnění řeší bod 142."""
+        url = (f"{self.BASE_URL}/application/shops/{self.shop_id}"
+               f"/listings/{listing_id}/files/{file_id}")
+        try:
+            return self._request("DELETE", url).status_code in (200, 204)
+        except (EtsyAuthError, requests.RequestException):
+            return False
+
+    def rerank_listing_image(self, listing_id: str, image_id: str,
+                             rank: int) -> bool:
+        """Změní pořadí existujícího obrázku bez nového uploadu."""
+        url = (f"{self.BASE_URL}/application/shops/{self.shop_id}"
+               f"/listings/{listing_id}/images")
+        try:
+            response = self._request(
+                "POST", url,
+                data={"listing_image_id": image_id, "rank": int(rank)})
+            return response.status_code in (200, 201)
+        except (EtsyAuthError, requests.RequestException, ValueError):
+            return False
+
+    def get_listing_inventory(self, listing_id: str) -> Optional[dict]:
+        """Inventory/variations listingu, None při chybě API."""
+        try:
+            return self.request_json(
+                "GET", f"/application/listings/{listing_id}/inventory")
+        except Exception:  # noqa: BLE001 - volající hlásí unknown
+            return None
+
+    def update_listing_inventory(self, listing_id: str,
+                                 products: list) -> bool:
+        """Nahradí inventory; cenu předem hlídá politika bodu 141/142."""
+        try:
+            self.request_json(
+                "PUT", f"/application/listings/{listing_id}/inventory",
+                json={"products": products})
+            return True
+        except Exception:  # noqa: BLE001 - výsledek je poctivě False
+            return False
+
     def get_listing_files(self, listing_id: str) -> Optional[list]:
         """Vrátí seznam digitálních souborů listingu (None při chybě)."""
         url = f"{self.BASE_URL}/application/shops/{self.shop_id}/listings/{listing_id}/files"

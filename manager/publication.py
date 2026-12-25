@@ -516,6 +516,30 @@ def _available_publication_approval(conn: sqlite3.Connection,
         entity_id=listing_id)
 
 
+def autonomy_allow(conn: sqlite3.Connection, listing_id: int,
+                   action: str) -> dict | None:
+    """Ověřené evidované allow aktivní autonomní politiky (bod 135).
+
+    Není to schválení majitele a nevytváří ho; jen ověří poslední
+    autonomy_decision proti stále použitelné politice. Chybějící
+    tabulka/politika/kill switch vrací None (fail-closed).
+    """
+    try:
+        from manager import autonomy
+
+        row = conn.execute(
+            "SELECT id FROM autonomy_decisions WHERE action = ? "
+            "AND entity_type = 'listings' AND entity_id = ? "
+            "AND decision = 'allow' ORDER BY id DESC LIMIT 1",
+            (action, listing_id)).fetchone()
+        if row is None:
+            return None
+        return autonomy.verify_policy_decision(
+            conn, int(row[0]), action=action, listing_id=listing_id)
+    except Exception:  # noqa: BLE001 - brána musí zůstat fail-closed
+        return None
+
+
 def _readiness_blockers(conn: sqlite3.Connection, product_id: int) -> list[str]:
     """Nesplněný readiness checklist produktu blokuje publikaci (bod 96).
 
@@ -601,7 +625,8 @@ def publication_blockers(conn: sqlite3.Connection, listing_id: int) -> list[str]
             blockers.append(
                 f"evidenci přímého generování nelze ověřit: {exc}")
     blockers.extend(_readiness_blockers(conn, product_id))
-    if _available_publication_approval(conn, listing_id) is None:
+    if _available_publication_approval(conn, listing_id) is None \
+            and autonomy_allow(conn, listing_id, "publish") is None:
         if conn.execute(
                 "SELECT 1 FROM approvals WHERE approval_type = 'publication' "
                 "AND entity_type = 'listings' AND entity_id = ? "
@@ -609,9 +634,12 @@ def publication_blockers(conn: sqlite3.Connection, listing_id: int) -> list[str]
                 (listing_id,)).fetchone():
             blockers.append(
                 "schválení publikace už bylo použito nebo expirovalo; "
-                "je potřeba nové schválení majitele")
+                "je potřeba nové schválení majitele nebo platné "
+                "rozhodnutí autonomní politiky")
         else:
-            blockers.append("chybí schválení publikace majitelem")
+            blockers.append(
+                "chybí schválení publikace majitelem nebo platné "
+                "rozhodnutí autonomní politiky")
     return blockers
 
 

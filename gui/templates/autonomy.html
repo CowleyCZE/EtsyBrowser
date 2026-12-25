@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Autonomie a provoz{% endblock %}
+{% block content %}
+<h1>Autonomie a provoz</h1>
+<p class="muted">Body 135–142: politika, pipeline, Drive delivery, scheduler/watchdog, objednávky, vizuální QC, experimenty a listing operace. Autonomie je výchozí vypnutá; aktivaci, zvýšení limitů a uvolnění kill switche může provést jen majitel zde v GUI.</p>
+
+{% if not d.db_exists %}
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Založí ji import skladu na stránce <a href="/manager">Řídicí vrstva</a>.</p>
+{% else %}
+<section>
+  <h2>Autonomní politika</h2>
+  <p>Stav: <strong>{{ d.policy.status }}</strong>, použitelná: <strong>{{ "ano" if d.policy.usable else "ne" }}</strong>,
+  kill switch: <strong>{{ "zapnutý" if d.policy.kill_switch else "vypnutý" }}</strong>,
+  verze: {{ d.policy.version or "—" }}, platnost do: {{ d.policy.expires_at or "—" }}</p>
+  <pre>{{ d.policy_json }}</pre>
+
+  <h3>Navrhnout novou verzi politiky</h3>
+  <p class="muted">JSON se uloží jen jako draft. Aktivace je samostatné tlačítko majitele níže.</p>
+  <form method="post" action="/manager/autonomy/policy/propose">
+    <textarea name="policy_json" rows="14" cols="100">{{ d.policy_json }}</textarea><br>
+    <button type="submit">Uložit návrh politiky</button>
+  </form>
+
+  <h3>Verze politiky</h3>
+  <table>
+    <tr><th>Verze</th><th>Stav</th><th>Vytvořil</th><th>Aktivoval</th><th>Platnost</th><th>Akce majitele</th></tr>
+    {% for p in d.policies %}
+    <tr>
+      <td>{{ p.version }}</td><td>{{ p.status }}</td><td>{{ p.created_by }}</td>
+      <td>{{ p.activated_by or "—" }}</td><td>{{ p.expires_at or "—" }}</td>
+      <td>
+        <form method="post" action="/manager/autonomy/policy/{{ p.id }}/activate" style="display:inline">
+          <button type="submit">Aktivovat</button>
+        </form>
+        <form method="post" action="/manager/autonomy/policy/{{ p.id }}/disable" style="display:inline">
+          <button type="submit">Vypnout</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+
+  <h3>Kill switch</h3>
+  <form method="post" action="/manager/autonomy/kill-switch/engage">
+    <label>Důvod <input type="text" name="reason" required></label>
+    <button type="submit">Okamžitě pozastavit autonomii</button>
+  </form>
+  <form method="post" action="/manager/autonomy/kill-switch/release">
+    <button type="submit">Uvolnit kill switch (jen majitel)</button>
+  </form>
+
+  <h3>Audit rozhodnutí</h3>
+  <table>
+    <tr><th>Čas</th><th>Akce</th><th>Rozhodnutí</th><th>Politika</th><th>Důvody</th></tr>
+    {% for x in d.decisions %}
+    <tr><td>{{ x.created_at }}</td><td>{{ x.action }}</td><td>{{ x.decision }}</td>
+    <td>{{ x.policy_version or "—" }}</td><td>{{ x.reasons|join("; ") }}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section>
+  <h2>Pipeline běhy</h2>
+  <table>
+    <tr><th>ID</th><th>SKU/titul</th><th>Stav</th><th>Krok</th><th>Aktualizováno</th></tr>
+    {% for r in d.pipeline_runs %}
+    <tr><td>{{ r.id }}</td><td>{{ r.sku or r.title or "—" }}</td><td>{{ r.status }}</td>
+    <td>{{ r.current_step or "—" }}</td><td>{{ r.updated_at }}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section>
+  <h2>Drive delivery</h2>
+  <p class="muted">Delivery ZIPy se sdílejí anyone-with-link jen pro čtení; zálohy se nikdy nesdílejí a mají oddělenou cestu.</p>
+  <table>
+    <tr><th>ID</th><th>Produkt</th><th>Stav</th><th>Ověření</th><th>SHA-256</th><th>Odkaz</th></tr>
+    {% for u in d.delivery_uploads %}
+    <tr><td>{{ u.id }}</td><td>{{ u.product_id }}</td><td>{{ u.status }}</td>
+    <td>{{ u.verification_status }}</td><td><code>{{ (u.sha256 or "")[:16] }}</code></td>
+    <td>{% if u.delivery_url %}<a href="{{ u.delivery_url }}">delivery</a>{% else %}—{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section>
+  <h2>Scheduler a watchdog</h2>
+  <table>
+    <tr><th>Úloha</th><th>Plán</th><th>Riziko</th><th>Zapnuto</th><th>Další běh</th><th>Akce</th></tr>
+    {% for t in d.tasks %}
+    <tr><td>{{ t.task_key }}</td><td>{{ t.cadence }} {{ t.run_at_time }}</td><td>{{ t.risk }}</td>
+    <td>{{ "ano" if t.enabled else "ne" }}</td><td>{{ t.next_run_at or "—" }}</td>
+    <td>
+      <form method="post" action="/manager/autonomy/scheduler/{{ t.task_key }}/toggle">
+        <input type="hidden" name="enabled" value="{{ 0 if t.enabled else 1 }}">
+        <button type="submit">{{ "Vypnout" if t.enabled else "Zapnout" }}</button>
+      </form>
+    </td></tr>
+    {% endfor %}
+  </table>
+  <h3>Watchdog události</h3>
+  <ul>
+    {% for e in d.watchdog_events %}
+    <li><strong>{{ e.severity }}</strong> {{ e.check_key }} — {{ e.detail }} ({{ e.status }})</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section>
+  <h2>Objednávky, recenze a problémy</h2>
+  <p>Objednávky: {{ d.orders|length }}, recenze: {{ d.reviews|length }}, otevřené problémy: {{ d.order_issues|length }}.
+  Návrhy odpovědí se nikdy neodesílají bez majitele.</p>
+  <ul>
+    {% for i in d.order_issues %}
+    <li><strong>{{ i.issue_type }}</strong> ({{ i.severity }}): {{ i.detail }}</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section>
+  <h2>Vizuální QC</h2>
+  <p>Pillow: {{ d.visual_qc.pillow }}, NumPy: {{ d.visual_qc.numpy }},
+  Tesseract OCR: {{ d.visual_qc.tesseract or "chybí — text/vodoznak zůstane unknown" }}.</p>
+</section>
+
+<section>
+  <h2>Experimenty</h2>
+  <table>
+    <tr><th>ID</th><th>Listing</th><th>Typ</th><th>Stav</th><th>Vyhodnotit po dnech</th></tr>
+    {% for e in d.experiments %}
+    <tr><td>{{ e.id }}</td><td>{{ e.listing_id }}</td><td>{{ e.experiment_type }}</td>
+    <td>{{ e.status }}</td><td>{{ e.evaluate_after_days }}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section>
+  <h2>Listing operace a FX</h2>
+  <p>Sekce, inventory, média a renew jsou dostupné přes MCP s úzkým oprávněním; mazání politika sama nikdy nepovolí.
+  Poslední evidovaný kurz USD/EUR: {{ d.fx or "unknown" }}.</p>
+</section>
+{% endif %}
+{% endblock %}

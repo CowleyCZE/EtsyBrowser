@@ -318,7 +318,7 @@ def test_119_akceptacni_scenar_jen_pres_mcp(env, monkeypatch):
     # 1) Health.
     health = call("etsybrowser_health")
     assert health.ok, health.error
-    assert health.data["tools_visible"] == 204
+    assert health.data["tools_visible"] == 246
 
     # 2) Import výzkumu.
     research = call("research_import", text=json.dumps(
@@ -423,4 +423,4 @@ def test_117_118_nove_nastroje_v_registru_a_katalogu():
         assert access.TOOL_RISK[name] == risk
         assert name in service_layer.TOOLS
     assert "etsybrowser_system_update" in access.CONFIRM_TOOLS
-    assert len(service_layer.TOOLS) == 204
+    assert len(service_layer.TOOLS) == 246

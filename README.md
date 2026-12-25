@@ -52,7 +52,7 @@ Přehled stránek: Přehled (`/`), Generovat (`/generate`), Sklad produktů
 (`/products`), Řídicí vrstva (`/manager`), Příležitosti
 (`/manager/opportunities`), Schválení (`/manager/approvals`), Analytika
 (`/manager/analytics`, včetně importu CSV exportů), Monitoring
-(`/manager/monitoring`), Co doplnit
+(`/manager/monitoring`), Autonomie (`/manager/autonomy`), Co doplnit
 (`/health`), Diagnostika (`/diagnostics`), Mockupy (`/mockups`), Selenium
 upload (`/uploader`), Migrace (`/migrate`), Úlohy (`/jobs`), Etsy připojení
 (`/etsy`) a Nastavení (`/settings`). Schválení bran a import CSV jdou
@@ -84,10 +84,15 @@ vypnout env proměnnou. Vystavení pro Muse jen cestou `/mcp` přes
 Tailscale Serve: `bash deploy/muse-setup.sh` a
 [docs/muse-ovladani-navod.md](./docs/muse-ovladani-navod.md); napojení
 dalších klientů: [docs/mcp-a-ai-konektory.md](./docs/mcp-a-ai-konektory.md).
-204 nástrojů (R94/W83/X20/D7) pokrývá výrobu, produkty/mockupy,
+246 nástrojů (R116/W92/X31/D7; write scope 239) pokrývá výrobu, produkty/mockupy,
 manager zápisy, živý Etsy, přenos souborů (chunk upload/download
 s hashem a karanténou), šifrovanou zálohu na Google Drive
-i vzdálenou aktualizaci; tabulka pokrytí
+i vzdálenou aktualizaci a body 135–142: autonomní politiku s kill
+switchem, pipeline, Drive delivery, scheduler/watchdog, objednávky/
+recenze, vizuální QC, experimenty a listing operace/FX. Autonomie je
+výchozí vypnutá a aktivuje ji jen majitel v GUI `/manager/autonomy`;
+souhrn je v [docs/autonomie-a-provoz.md](./docs/autonomie-a-provoz.md).
+Tabulka pokrytí
 GUI rout a výjimek
 majitele je v [docs/mcp-pokryti-gui.md](./docs/mcp-pokryti-gui.md),
 katalog v `docs/mcp-tool-catalog.json`.
@@ -309,6 +314,7 @@ python -m src.uploader --mode single --product-id 1
 | [docs/audit-api-vs-selenium.md](./docs/audit-api-vs-selenium.md) | API vs. Selenium fallback |
 | [docs/testovaci-strategie.md](./docs/testovaci-strategie.md) | Offline testy a baseline |
 | [docs/changelog-systemu.md](./docs/changelog-systemu.md) | Verzování dokumentu systému |
+| [docs/autonomie-a-provoz.md](./docs/autonomie-a-provoz.md) | Autonomní politika, pipeline, delivery, scheduler, objednávky, QC, experimenty a limity majitele (body 135–142) |
 | [docs/audit-funkci-2026-12-22.md](./docs/audit-funkci-2026-12-22.md) | Audit funkcí GUI vs. MCP (body 91–119) |
 | [docs/cloudove-zalohy.md](./docs/cloudove-zalohy.md) | Šifrovaná záloha na Google Drive přes rclone, retence a test obnovy |
 | [docs/navstevnost-analytika.md](./docs/navstevnost-analytika.md) | Snapshot návštěvnosti z Etsy Stats, dimenze, dashboard a týdenní rytmus |
