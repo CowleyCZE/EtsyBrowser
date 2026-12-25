@@ -697,11 +697,11 @@ def test_rotate_revoke_failure_keeps_new_active(env):
 def test_redact_rclone_output():
     dirty = (
         f"access_token={TOKEN} Bearer {TOKEN} "
-        f'"refresh_token": "{TOKEN}" client_secret=GOCSPX-abc123 '
+        f'"refresh_token": "{TOKEN}" client_secret=test-client-secret-value '
         "https://example.com/?access_token=xyz&ok=1")
     cleaned = redact_rclone_output(dirty)
     assert TOKEN not in cleaned
-    assert "GOCSPX-abc123" not in cleaned
+    assert "test-client-secret-value" not in cleaned
     assert "access_token=xyz" not in cleaned
     assert "***" in cleaned
 

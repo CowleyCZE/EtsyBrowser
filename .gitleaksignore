@@ -7,3 +7,7 @@
 00440b383b860b1becd07c2df994b9c563ac8386:automation/debug_gemini_curl.py:hardcoded-api-key-assignment:15
 # Falešná testovací hodnota tokenu (není tajemství), přejmenována na test-*.
 dc48149a9798511563f05fbfe9a54dc62c69dfcc:tests/test_token_refresh.py:hardcoded-api-key-assignment:65
+# Falešné testovací hodnoty v sanitizačních testech (nejsou tajemství),
+# přejmenovány na test-*; fingerprinty jen pro historii commitu 1e510f9.
+1e510f9dee03cb3dc4425696ab87b25d4ef0d80b:tests/test_drive_delivery.py:generic-api-key:700
+1e510f9dee03cb3dc4425696ab87b25d4ef0d80b:tests/test_autonomy_policy.py:generic-api-key:419

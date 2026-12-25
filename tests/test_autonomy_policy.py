@@ -416,7 +416,7 @@ def test_unknown_action_and_actor_rejected(conn):
 
 def test_evaluate_audits_and_sanitizes_inputs(conn):
     _activate(conn)
-    context = _publish_context(api_key="sk-tajne123456",
+    context = _publish_context(api_key="test-api-key-value",
                                note="password=hunter2",
                                nested={"token": "abc", "ok": "viditelné"})
     result = autonomy.evaluate(conn, "publish", context,
@@ -427,7 +427,7 @@ def test_evaluate_audits_and_sanitizes_inputs(conn):
     assert latest["id"] == result["decision_id"]
     assert latest["decision"] == "allow"
     stored = json.dumps(latest["inputs"], ensure_ascii=False)
-    assert "sk-tajne" not in stored
+    assert "test-api-key-value" not in stored
     assert "hunter2" not in stored
     assert "api_key" not in stored
     assert latest["inputs"]["nested"] == {"ok": "viditelné"}
