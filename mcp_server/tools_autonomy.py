@@ -371,9 +371,14 @@ def manager_delivery_upload(product_id: int, zip_path: str,
             return _plan("delivery_upload",
                          blockers=preview.get("blockers") or [],
                          preview=preview)
+        from manager.publication import license_evidence_status
+
         evaluation = _policy_eval(
             conn, "delivery",
-            {"product_id": product_id, "zip_sha256": preview.get("sha256")},
+            {"product_id": product_id, "zip_sha256": preview.get("sha256"),
+             "license_complete": bool(
+                 license_evidence_status(conn, product_id).get("complete")),
+             "blockers": preview.get("blockers") or []},
             entity_type="products", entity_id=product_id)
         _require_allow(evaluation, "Drive delivery")
         return drive_delivery.upload_delivery(
