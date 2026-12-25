@@ -874,7 +874,8 @@ def _evaluate_rules(action: str, context: dict,
         ("margin_percent", ("margin_percent",),
          policy["min_margin_percent"], action == "publish"),
         ("qc_score", ("qc_score",), policy["min_qc_score"],
-         action in ("delivery", "draft", "publish")),
+         policy["min_qc_score"] > 0
+         and action in ("delivery", "draft", "publish")),
     )
     for field, aliases, minimum, required in score_rules:
         value = _context_number(context, aliases, field, needs)
