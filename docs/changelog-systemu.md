@@ -515,5 +515,7 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   politika bez aktivní verze a 6 scheduler úloh vypnutých.
 - Živě ověřeno: tesseract 5.3.4, ECB kurz USD/EUR, shop sections
   (0) a inventory Japandi (999 ks, 7,90 EUR).
-- Zbývá živý Drive delivery upload/revoke; objednávky blokuje
-  chybějící Etsy OAuth scope (receipts HTTP 403).
+- Živě ověřeno 25. 12. 2026: Drive delivery upload Japandi ZIPu
+  (size/hash/link), anyone-reader odkaz i revoke; původní delivery
+  URL obnovena. Po OAuth reautorizaci se scope transactions_r
+  staženy 3 receipts, 3 transakce a 1 recenze bez chyb.
