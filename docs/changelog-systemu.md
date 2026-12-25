@@ -498,7 +498,7 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   sortimentu vždy znamená nový záznam s datem a odkazem na důkaz.
 
 
-## 25. 12. 2026 — Body 135–142 autonomie a provoz (lokálně)
+## 25. 12. 2026 — Body 135–142 autonomie a provoz
 
 - DB migrace v15: autonomní politika/audit/kill switch, pipeline,
   Drive delivery, scheduler/watchdog, objednávky/recenze, experimenty,
@@ -510,5 +510,10 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   vyžadují dry-run + confirm token + allow aktivní politiky.
 - Nový souhrn `docs/autonomie-a-provoz.md`; aktualizované README,
   manual, MCP pokrytí/katalog, datový slovník, runbook a vyvoj.
-- Čeká push, nasazení a živé ověření rclone delivery, Etsy orders
-  scope, OCR a scheduler výchozího stavu.
+- Pushnuto commity 1e510f9 a 6b948dc a nasazeno na notebook;
+  health DB v15 integrita OK, GUI 8080, write scope 239 nástrojů,
+  politika bez aktivní verze a 6 scheduler úloh vypnutých.
+- Živě ověřeno: tesseract 5.3.4, ECB kurz USD/EUR, shop sections
+  (0) a inventory Japandi (999 ks, 7,90 EUR).
+- Zbývá živý Drive delivery upload/revoke; objednávky blokuje
+  chybějící Etsy OAuth scope (receipts HTTP 403).
