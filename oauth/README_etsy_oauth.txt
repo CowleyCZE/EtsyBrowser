@@ -25,7 +25,7 @@ BEZPEČNOST
 - Redirect URI musí přesně odpovídat adrese registrované u Etsy.
 
 ROZSAH OPRÁVNĚNÍ
-Výchozí ETSY_SCOPES zachovává původní nastavení: shops_r listings_r listings_w.
+Výchozí ETSY_SCOPES zachovává původní nastavení: shops_r listings_r listings_w transactions_r.
 Pokud nepotřebuješ zapisovat nabídky, odeber listings_w. Oprávnění tokenu nelze později rozšířit pouhým refresh tokenem; pro jiné scopes je potřeba znovu autorizovat.
 
 POŽADAVKY

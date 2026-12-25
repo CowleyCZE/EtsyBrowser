@@ -36,7 +36,7 @@ TOKEN_URL = "https://api.etsy.com/v3/public/oauth/token"
 SHOP_URL_TEMPLATE = "https://api.etsy.com/v3/application/users/{user_id}/shops"
 
 DEFAULT_REDIRECT_URI = "http://localhost:3003/oauth/redirect"
-DEFAULT_SCOPES = "shops_r listings_r listings_w"
+DEFAULT_SCOPES = "shops_r listings_r listings_w transactions_r"
 CALLBACK_TIMEOUT_SECONDS = 300
 HTTP_TIMEOUT = (5, 20)  # (připojení, čtení)
 
@@ -425,6 +425,13 @@ def authorize(log=print) -> dict[str, Any]:
     shared_secret = required_env("ETSY_SHARED_SECRET")
     redirect_uri = os.getenv("ETSY_REDIRECT_URI", DEFAULT_REDIRECT_URI).strip()
     scopes = os.getenv("ETSY_SCOPES", DEFAULT_SCOPES).strip()
+    # Starší lokální ETSY_SCOPES nesmí při reautorizaci tiše vynechat
+    # scope potřebný pro objednávky/recenze (bod 139).
+    scope_items = scopes.split()
+    for required in DEFAULT_SCOPES.split():
+        if required not in scope_items:
+            scope_items.append(required)
+    scopes = " ".join(scope_items)
 
     if not scopes:
         raise EtsyOAuthError("ETSY_SCOPES nesmí být prázdné.")
