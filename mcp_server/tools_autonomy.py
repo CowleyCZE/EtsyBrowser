@@ -11,6 +11,9 @@ Bezpečnostní pravidla integrace:
   schválení majitele podle typu akce;
 - mazání obrázků/souborů/sekcí politika sama nikdy nepovolí;
 - žádný nástroj nevrací tajemství ani si nevymýšlí chybějící data.
+- i čtecí nástroje používají ``_write_conn``, aby se po aktualizaci
+  nejdřív aplikovala migrace v15; jinak by první volání po nasazení
+  selhalo na chybějících tabulkách, dokud by majitel neotevřel GUI.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from mcp_server.service_layer import (
     _validate_allowed_path,
     mcp_tool,
 )
-from mcp_server.tools_manager import _plan, _read_conn, _write_conn
+from mcp_server.tools_manager import _plan, _write_conn
 
 
 def _json_arg(value: Any, default: Any) -> Any:
@@ -99,7 +102,7 @@ def manager_autonomy_policy_get() -> dict:
     """Aktivní/návrhová autonomní politika, kill switch a limity (R)."""
     from manager import autonomy
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return {"policy": autonomy.get_policy(conn),
                 "policies": autonomy.list_policies(conn, limit=10)}
 
@@ -131,7 +134,7 @@ def manager_autonomy_decisions_list(limit: int = 50) -> dict:
     """Audit rozhodnutí autonomní politiky bez tajemství (R)."""
     from manager import autonomy
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return {"decisions": autonomy.list_decisions(conn, limit=limit)}
 
 
@@ -140,7 +143,7 @@ def manager_autonomy_evaluate(action: str, context_json: str = "{}",
                               entity_type: str = "",
                               entity_id: int | None = None) -> dict:
     """Vyhodnotí akci proti politice bez zápisu auditu (R)."""
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return _policy_eval(
             conn, action, _json_arg(context_json, {}),
             entity_type=entity_type, entity_id=entity_id, record=False)
@@ -276,7 +279,7 @@ def manager_pipeline_status(run_id: int) -> dict:
     """Stav pipeline běhu a všech kroků/checkpointů (R)."""
     from manager import pipeline
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return pipeline.get_run(conn, run_id)
 
 
@@ -285,7 +288,7 @@ def manager_pipeline_list(status: str = "", limit: int = 50) -> dict:
     """Seznam pipeline běhů, volitelně podle stavu (R)."""
     from manager import pipeline
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return {"runs": pipeline.list_runs(
             conn, status=status or None, limit=limit)}
 
@@ -299,7 +302,7 @@ def manager_pipeline_advance(run_id: int, max_steps: int = 14,
     from manager import pipeline
 
     if dry_run:
-        with _read_conn() as conn:
+        with _write_conn() as conn:
             run = pipeline.get_run(conn, run_id)
         return _plan("pipeline_advance", run_id=run_id,
                      status=run.get("status"),
@@ -347,7 +350,7 @@ def manager_delivery_preview(product_id: int, zip_path: str) -> dict:
     from manager import drive_delivery
 
     path = _validate_allowed_path(zip_path, _allowed_roots())
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return drive_delivery.preview_delivery(conn, product_id, path)
 
 
@@ -398,7 +401,7 @@ def manager_delivery_revoke(upload_id: int, dry_run: bool = True,
 def manager_delivery_list(product_id: int | None = None,
                           limit: int = 50) -> dict:
     """Evidence Drive delivery uploadů, hashů a odkazů (R)."""
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         sql = "SELECT * FROM delivery_uploads"
         params: list = []
         if product_id is not None:
@@ -476,7 +479,8 @@ def manager_scheduler_status() -> dict:
     """Plánované úlohy, poslední běhy a watchdog události (R)."""
     from manager import scheduler
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
+        scheduler.ensure_default_tasks(conn)
         return {"tasks": scheduler.list_tasks(conn),
                 "runs": scheduler.list_runs(conn, limit=20),
                 "watchdog_events": scheduler.list_watchdog_events(conn)}
@@ -519,7 +523,7 @@ def manager_watchdog_status() -> dict:
     """Otevřené watchdog události a jejich závažnost (R)."""
     from manager import scheduler
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return {"events": scheduler.list_watchdog_events(conn)}
 
 
@@ -567,7 +571,7 @@ def manager_orders_list(limit: int = 50, offset: int = 0) -> dict:
     """Importované objednávky bez osobních údajů kupujících (R)."""
     from manager import orders
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return {"orders": orders.list_orders(
             conn, limit=limit, offset=offset)}
 
@@ -577,7 +581,7 @@ def manager_reviews_list(limit: int = 50, offset: int = 0) -> dict:
     """Importované recenze s maskovanými citlivými údaji (R)."""
     from manager import orders
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return {"reviews": orders.list_reviews(
             conn, limit=limit, offset=offset)}
 
@@ -588,7 +592,7 @@ def manager_order_issues_list(status: str = "open",
     """Problémy doručení a návrhy odpovědí; nic se neodesílá (R)."""
     from manager import orders
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return {"issues": orders.list_issues(
             conn, status=status, limit=limit)}
 
@@ -599,7 +603,7 @@ def manager_accounting_export(date_from: str, date_to: str,
     """Účetní souhrn příjmů/DPH; neznámé poplatky nevymýšlí (R)."""
     from manager import orders
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         result = orders.accounting_export(
             conn, date_from, date_to, format=export_format)
     return result if isinstance(result, dict) else {"csv": result}
@@ -624,7 +628,7 @@ def manager_visual_qc_analyze(path: str,
     from manager import visual_qc
 
     image_path = _validate_allowed_path(path, _allowed_roots())
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         forbidden = list(_json_arg(forbidden_terms_json, []))
         # Zakázané termíny bere i z aktivní politiky, pokud existuje.
         from manager import autonomy
@@ -699,7 +703,7 @@ def manager_experiment_list(listing_id: int | None = None,
     """Experimenty listingů včetně stavu a auditu (R)."""
     from manager import experiments_autonomy
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         return {"experiments": experiments_autonomy.list_experiments(
             conn, listing_id=listing_id, status=status or None)}
 
@@ -807,7 +811,7 @@ def manager_repricing_proposal(current_price: float,
     """Návrh ceny z mediánu konkurence v mezích politiky (R)."""
     from manager import autonomy, experiments_autonomy
 
-    with _read_conn() as conn:
+    with _write_conn() as conn:
         policy = autonomy.get_policy(conn)["policy"]
     return experiments_autonomy.repricing_proposal(
         current_price, _json_arg(competitor_prices_json, []),
