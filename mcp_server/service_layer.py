@@ -305,7 +305,8 @@ def mcp_tool(name: str) -> Callable:
                 error = f"{type(exc).__name__}: {exc}"
                 logger.exception("MCP nástroj %s selhal", name)
             if ok and dry_run and name in access.CONFIRM_TOOLS \
-                    and isinstance(data, dict):
+                    and isinstance(data, dict) \
+                    and data.get("confirm_token_allowed") is not False:
                 data = {**data, **access.issue_confirm_token(
                     name, arguments, scope)}
             duration = int((time.monotonic() - start) * 1000)

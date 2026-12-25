@@ -430,6 +430,17 @@ def test_accounting_export_json_and_csv(conn):
     assert rows[0]["gross"] == "20.00"
     assert rows[0]["fees"] == "3.00"
 
+    # Bez jakékoli evidence poplatků/refundů export nesmí padnout
+    # na prázdném součtu; hodnoty jsou unknown, známý součet 0.
+    conn.execute("DELETE FROM orders")
+    conn.commit()
+    no_evidence = orders.accounting_export(conn, day, day, format="json")
+    eur = no_evidence["by_currency"][0]
+    assert eur["fees"] is None and eur["fees_known"] == 0.0
+    assert eur["fees_missing_count"] == 2
+    assert eur["refunds"] is None and eur["refunds_known"] == 0.0
+    assert eur["refunds_missing_count"] == 2
+
     empty = orders.accounting_export(conn, "2020-01-01", "2020-01-31",
                                      format="json")
     assert empty["orders_count"] == 0 and empty["by_currency"] == []

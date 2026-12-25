@@ -1404,10 +1404,13 @@ def accounting_export(conn: sqlite3.Connection, date_from, date_to,
                     missing += 1
                 else:
                     values.append(Decimal(str(value)))
-            entry[label] = (float(sum(values).quantize(
+            # sum([]) je int 0 bez quantize; start Decimal drží typ
+            # i pro prázdnou evidenci (všechny hodnoty chybí).
+            known_total = sum(values, Decimal(0))
+            entry[label] = (float(known_total.quantize(
                 Decimal("0.01"))) if not missing else None)
             entry[f"{label}_known"] = float(
-                sum(values).quantize(Decimal("0.01")))
+                known_total.quantize(Decimal("0.01")))
             entry[f"{label}_missing_count"] = missing
         breakdown.append(entry)
 

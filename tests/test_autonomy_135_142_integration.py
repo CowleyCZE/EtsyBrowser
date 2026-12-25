@@ -121,6 +121,29 @@ def test_publikacni_brana_uzna_jen_platne_rozhodnuti_politiky(tmp_path):
         conn.close()
 
 
+def test_media_delete_dry_run_nevydava_confirm_token():
+    # Destruktivní mazání vyžaduje owner/admin; dry-run nesmí tvrdit
+    # ready ani vydat použitelný confirm_token (politika nestačí).
+    preview = service_layer.call_tool(
+        "manager_listing_media_operation",
+        {"operation": "delete_image", "etsy_listing_id": 4647407078,
+         "target_id": 123, "dry_run": True})
+    assert preview.ok, preview.error
+    assert preview.data["ready"] is False
+    assert preview.data["blockers"]
+    assert preview.data["plan"]["requires_owner"] is True
+    assert "confirm_token" not in preview.data
+
+    # Nedestruktivní operace token z dry-runu dál dostane.
+    rerank = service_layer.call_tool(
+        "manager_listing_media_operation",
+        {"operation": "rerank_image", "etsy_listing_id": 4647407078,
+         "target_id": 123, "rank": 2, "dry_run": True})
+    assert rerank.ok, rerank.error
+    assert rerank.data["ready"] is True
+    assert rerank.data["confirm_token"]
+
+
 def test_scheduler_setup_je_bezpecny_dry_run():
     script = (ROOT / "deploy/scheduler-setup.sh").read_text(encoding="utf-8")
     assert "--dry-run" in script

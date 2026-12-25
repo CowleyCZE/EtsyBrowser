@@ -48,6 +48,24 @@ def _policy_eval(conn, action: str, context: dict, *,
         entity_id=entity_id, actor="muse", record=record)
 
 
+def _destructive_plan(action: str, plan: dict) -> dict:
+    """Dry-run destruktivní akce: bez owner/admin se token nevydá.
+
+    Mazání média/sekce politika sama nikdy nepovolí a MCP nemá
+    cestu, jak owner_approved získat, takže ready=True a použitelný
+    confirm_token by byly zavádějící (fail-closed).
+    """
+    if plan.get("requires_owner"):
+        return _plan(
+            action,
+            blockers=[
+                ("Destruktivní akce vyžaduje schválení majitele/admin "
+                 "scope; autonomní politika ani confirm_token ji "
+                 "samy nepovolí.")],
+            plan=plan, confirm_token_allowed=False)
+    return _plan(action, plan=plan)
+
+
 def _require_allow(evaluation: dict, action_label: str) -> None:
     if evaluation.get("decision") != "allow":
         reasons = "; ".join(evaluation.get("reasons") or [])
@@ -850,7 +868,7 @@ def manager_shop_section_manage(action: str, title: str = "",
         action, client.shop_id, title=title or None,
         section_id=section_id, listing_id=listing_id)
     if dry_run:
-        return _plan("shop_section_manage", plan=plan)
+        return _destructive_plan("shop_section_manage", plan)
     with _write_conn() as conn:
         evaluation = _policy_eval(
             conn, "sync", {"section_action": action},
@@ -909,7 +927,7 @@ def manager_listing_media_operation(operation: str, etsy_listing_id: int,
         operation, etsy_listing_id, target_id=target_id, rank=rank,
         file_path=path)
     if dry_run:
-        return _plan("listing_media_operation", plan=plan)
+        return _destructive_plan("listing_media_operation", plan)
     with _write_conn() as conn:
         evaluation = _policy_eval(
             conn, "sync", {"media_operation": operation},
