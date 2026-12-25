@@ -503,7 +503,7 @@ def manager_scheduler_set_enabled(task_key: str, enabled: bool,
                      enabled=bool(enabled))
     with _write_conn() as conn:
         scheduler.ensure_default_tasks(conn)
-        return scheduler.set_task_enabled(conn, task_key, bool(enabled))
+        return scheduler.set_task_enabled(conn, task_key, bool(enabled), "muse")
 
 
 @mcp_tool("manager_scheduler_run_now")

@@ -29,10 +29,10 @@
       <td>{{ p.version }}</td><td>{{ p.status }}</td><td>{{ p.created_by }}</td>
       <td>{{ p.activated_by or "—" }}</td><td>{{ p.expires_at or "—" }}</td>
       <td>
-        <form method="post" action="/manager/autonomy/policy/{{ p.id }}/activate" style="display:inline">
+        <form method="post" action="/manager/autonomy/policy/{{ p.policy_id }}/activate" style="display:inline">
           <button type="submit">Aktivovat</button>
         </form>
-        <form method="post" action="/manager/autonomy/policy/{{ p.id }}/disable" style="display:inline">
+        <form method="post" action="/manager/autonomy/policy/{{ p.policy_id }}/disable" style="display:inline">
           <button type="submit">Vypnout</button>
         </form>
       </td>

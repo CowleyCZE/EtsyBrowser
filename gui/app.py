@@ -367,7 +367,7 @@ async def manager_autonomy_policy_propose(request: Request):
     def action(conn, form):
         autonomy.propose_policy(
             conn, _json.loads(str(form.get("policy_json") or "{}")),
-            actor="owner_gui")
+            actor="owner")
         return "Návrh politiky byl uložen jako draft; aktivace je samostatná."
 
     return await _autonomy_action(request, action)
@@ -403,7 +403,7 @@ async def manager_autonomy_kill_engage(request: Request):
 
     def action(conn, form):
         autonomy.engage_kill_switch(
-            conn, str(form.get("reason") or ""), actor="owner_gui")
+            conn, str(form.get("reason") or ""), actor="owner")
         return "Kill switch je zapnutý; autonomie je pozastavená."
 
     return await _autonomy_action(request, action)
@@ -428,7 +428,7 @@ async def manager_autonomy_scheduler_toggle(request: Request, task_key: str):
     def action(conn, form):
         scheduler.ensure_default_tasks(conn)
         enabled = str(form.get("enabled") or "0") == "1"
-        scheduler.set_task_enabled(conn, task_key, enabled)
+        scheduler.set_task_enabled(conn, task_key, enabled, "owner")
         return f"Úloha {task_key} byla {'zapnuta' if enabled else 'vypnuta'}."
 
     return await _autonomy_action(request, action)
