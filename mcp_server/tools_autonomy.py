@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 from mcp_server.service_layer import (
-    _allowed_roots,
     _validate_allowed_path,
     mcp_tool,
 )
@@ -349,7 +348,7 @@ def manager_delivery_preview(product_id: int, zip_path: str) -> dict:
     """Náhled Drive delivery bez sítě/zápisu; zálohy odmítne (R)."""
     from manager import drive_delivery
 
-    path = _validate_allowed_path(zip_path, _allowed_roots())
+    path = _validate_allowed_path(zip_path, zip_path, "Delivery ZIP")
     with _write_conn() as conn:
         return drive_delivery.preview_delivery(conn, product_id, path)
 
@@ -363,7 +362,7 @@ def manager_delivery_upload(product_id: int, zip_path: str,
     """Nahraje delivery ZIP na Drive a nastaví anyone-reader odkaz (X)."""
     from manager import drive_delivery
 
-    path = _validate_allowed_path(zip_path, _allowed_roots())
+    path = _validate_allowed_path(zip_path, zip_path, "Delivery ZIP")
     with _write_conn() as conn:
         preview = drive_delivery.preview_delivery(
             conn, product_id, path, listing_id=listing_id)
@@ -632,7 +631,7 @@ def manager_visual_qc_analyze(path: str,
     """Vizuální QC obrázku; bez OCR text poctivě unknown (R)."""
     from manager import visual_qc
 
-    image_path = _validate_allowed_path(path, _allowed_roots())
+    image_path = _validate_allowed_path(path, path, "Obrázek pro vizuální QC")
     with _write_conn() as conn:
         forbidden = list(_json_arg(forbidden_terms_json, []))
         # Zakázané termíny bere i z aktivní politiky, pokud existuje.
@@ -654,7 +653,7 @@ def manager_visual_qc_rank(items_json: str,
     for item in items:
         if isinstance(item, dict) and item.get("path"):
             item["path"] = str(_validate_allowed_path(
-                item["path"], _allowed_roots()))
+                item["path"], item["path"], "Kandidát pro vizuální QC"))
     return visual_qc.rank_candidates(
         items, forbidden_terms=_json_arg(forbidden_terms_json, []))
 
@@ -904,7 +903,7 @@ def manager_listing_media_operation(operation: str, etsy_listing_id: int,
     """Upload/rerank/delete média; delete politika sama nepovolí (X)."""
     from manager import listing_ops
 
-    path = (str(_validate_allowed_path(file_path, _allowed_roots()))
+    path = (str(_validate_allowed_path(file_path, file_path, "Mediální soubor listingu"))
             if file_path else None)
     plan = listing_ops.media_plan(
         operation, etsy_listing_id, target_id=target_id, rank=rank,
