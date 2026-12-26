@@ -2302,7 +2302,9 @@ def manager_generation_compose_candidate(
     text_position/color, background/border, focal_x/y,
     brightness/contrast/color/sharpness, master_width/height,
     print_size_tokens, upscaler_mode auto/lanczos/realesrgan,
-    mockups a template_mockups s licenční evidencí. Vznikne master,
+    mockups, stored_mockup_templates (jména šablon z editoru
+    mockupů, bod 143; jen usable_for_creation z mockup_templates)
+    a template_mockups s licenční evidencí. Vznikne master,
     tiskové JPG sRGB 300 DPI, delivery ZIP, náhledy/vlastní mockupy,
     product_files, licenční evidence kryjící hashe a provenance.
     """
@@ -2328,36 +2330,50 @@ def manager_generation_compose_candidate(
 def manager_generation_mockups_create(
         candidate_id: int, own_scenes: bool = True,
         template_mockups: Optional[List[Dict[str, Any]]] = None,
+        stored_mockup_templates: Optional[List[str]] = None,
         replace_mockups: bool = False, dry_run: bool = False,
         idempotency_key: str = "") -> dict:
     """Přidá/nahradí mockupy z masteru kandidáta (W, bod 127).
 
-    Vlastní syntetické scény nemají externí assety. Externí šablona
-    musí mít template_path, config rámu, source/license/proof_path/
-    allowed_use a volitelně sha256; staré šablony neznámého původu
-    se pro přímé generování nepoužijí.
+    Vlastní syntetické scény nemají externí assety.
+    stored_mockup_templates jsou jména šablon uložených v editoru
+    mockupů (bod 143): rám se bere z editoru a licence z registru;
+    použitelné jsou jen šablony s usable_for_creation=True
+    z mockup_templates, ostatní se fail-closed odmítnou s důvodem.
+    Externí šablona v template_mockups musí mít template_path,
+    config rámu, source/license/proof_path/allowed_use a volitelně
+    sha256.
     """
     from manager import composition
 
     if template_mockups is not None \
             and not isinstance(template_mockups, list):
         raise ValueError("template_mockups musí být seznam šablon.")
+    if stored_mockup_templates is not None and not isinstance(
+            stored_mockup_templates, list):
+        raise ValueError(
+            "stored_mockup_templates musí být seznam jmen šablon "
+            "z editoru mockupů.")
     if dry_run:
         # Validace šablon a existence kandidáta bez zápisu.
-        composition._normalize_options(
-            {"template_mockups": template_mockups or []},
+        normalized = composition._normalize_options(
+            {"template_mockups": template_mockups or [],
+             "stored_mockup_templates": stored_mockup_templates or []},
             allowed_roots=_allowed_roots())
         return _plan(
             "generation_mockups_create",
             _ref_blockers([("generation_candidates", candidate_id,
                             "Kandidát")]),
             candidate_id=int(candidate_id), own_scenes=own_scenes,
-            template_count=len(template_mockups or []),
+            template_count=len(normalized["template_mockups"]),
+            stored_mockup_templates=normalized[
+                "stored_mockup_templates"],
             replace_mockups=replace_mockups)
     with _write_conn() as conn:
         return composition.create_candidate_mockups(
             conn, int(candidate_id), own_scenes=own_scenes,
             template_mockups=template_mockups or [],
+            stored_mockup_templates=stored_mockup_templates or [],
             replace_mockups=replace_mockups,
             allowed_roots=_allowed_roots())
 

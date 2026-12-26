@@ -503,7 +503,12 @@ def manager_license_status(product_id: int) -> dict:
 
 @mcp_tool("mockup_templates")
 def mockup_templates() -> List[dict]:
-    """Seznam šablon mockupů s konfigurací a stavem."""
+    """Seznam šablon editoru mockupů s rámem, licencí a použitelností.
+
+    usable_for_creation=True jen s rámem z editoru a ověřenou
+    licenční evidencí (bod 143); takové šablony lze při vytváření
+    vybrat jménem přes stored_mockup_templates.
+    """
     from gui import mockups
 
     return mockups.list_templates()

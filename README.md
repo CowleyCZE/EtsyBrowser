@@ -62,7 +62,7 @@ chyby; GET přehledy migraci nespouští, migrace běží při zápisových
 akcích (před migrací
 vznikne záloha).
 
-Stránka **Mockupy** umožňuje vyzkoušet šablonu s vlastním obrázkem (nahrání souboru, obrázek z fronty `_To_Edit` nebo zdrojový obrázek produktu ze skladu), náhled vykreslí stejná funkce jako při generování produktů a výsledný mockup lze stáhnout nebo uložit přímo do `02_Marketing_Assets` vybraného produktu.
+Stránka **Mockupy** umožňuje vyzkoušet šablonu s vlastním obrázkem (nahrání souboru, obrázek z fronty `_To_Edit` nebo zdrojový obrázek produktu ze skladu), náhled vykreslí stejná funkce jako při generování produktů a výsledný mockup lze stáhnout nebo uložit přímo do `02_Marketing_Assets` vybraného produktu. Šablony uložené v editoru mockupů lze při vytváření produktů vybrat jménem (`stored_mockup_templates`, bod 143); rám se bere z editoru a podmínkou je licenční evidence šablony uložená v editoru (`data/mockup_template_licenses.json`), bez ní se šablona fail-closed odmítne.
 
 ### Instalace závislostí (pro CLI)
 
@@ -438,7 +438,7 @@ zneplatnění uniklého klíče, rotace údajů a živá ověření na Etsy).
 ## 📝 Poznámky
 
 - **Kvalita tisku**: Generátor automaticky vytváří soubory s vysokým rozlišením (300 DPI) vhodné pro velkoformátový tisk
-- **Mockupy**: Šablony se nacházejí v `automation/1_Mockup_Sablony`. Jejich koordináty lze ladit v GUI editoru šablon (`/mockups/editor`); starý kalibrační server byl odstraněn (bod 93)
+- **Mockupy**: Šablony se nacházejí v `automation/1_Mockup_Sablony`. Jejich koordináty i licenční evidenci pro vytváření produktů lze ladit v GUI editoru šablon (`/mockups/editor`, bod 143); starý kalibrační server byl odstraněn (bod 93)
 - **Konfigurace**: Hlavní konfigurace je v `config.json` (Selenium) a `.env` (Auto Etsy)
 
 ---

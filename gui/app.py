@@ -478,6 +478,7 @@ def manager_candidates_page(request: Request, product_id: str = "",
     data = {"db_exists": False, "schema_ready": False, "products": [],
             "batches": [], "candidates": [], "retention": None,
             "fonts": [], "font_errors": [], "upscaler": None,
+            "stored_mockup_templates": [],
             "print_sizes": core.print_sizes_settings(core.read_config()),
             "cloudflare": None, "cloudflare_estimate": None,
             "cloudflare_error": "",
@@ -489,6 +490,7 @@ def manager_candidates_page(request: Request, product_id: str = "",
         data["font_errors"] = font_registry["errors"]
         data["upscaler"] = composition.upscaler_diagnostics(
             core.read_config(), allowed_roots=_candidate_roots())
+        data["stored_mockup_templates"] = mockups.list_templates()
     except Exception:  # noqa: BLE001 - stránka nesmí spadnout
         logger.exception("Diagnostika kompozice selhala")
     try:
@@ -781,6 +783,9 @@ async def manager_candidate_compose(request: Request, candidate_id: int):
                 str(value) for value in form.getlist("print_size_token")],
             "upscaler_mode": str(form.get("upscaler_mode", "auto")),
             "mockups": form.get("mockups") == "on",
+            "stored_mockup_templates": [
+                str(value) for value in
+                form.getlist("stored_mockup_template")],
         }
         if not options["print_size_tokens"]:
             options["print_size_tokens"] = None
@@ -860,6 +865,9 @@ async def manager_candidate_mockups(request: Request, candidate_id: int):
                 conn, candidate_id,
                 own_scenes=form.get("own_scenes") == "on",
                 template_mockups=templates,
+                stored_mockup_templates=[
+                    str(value) for value in
+                    form.getlist("stored_mockup_template")],
                 replace_mockups=form.get("replace_mockups") == "on",
                 allowed_roots=_candidate_roots())
         finally:
@@ -1612,6 +1620,12 @@ def _editor_page(request: Request, name: str, errors=None, mode=None, points=Non
         return _not_found(request)
     saved_mode, saved_points = mockups.editor_points(name)
     entry = mockups._config_index().get(name)
+    try:
+        license_detail = mockups.template_license(name)
+    except Exception:  # noqa: BLE001 - editor nesmí spadnout na licenci
+        logger.exception("Licence šablony %s se nepodařila načíst", name)
+        license_detail = {"license_status": "invalid", "license": None,
+                          "usable_for_creation": False, "blockers": []}
     return templates.TemplateResponse(
         request, "mockup_editor.html",
         {"nav": NAV, "path": request.url.path, "active_href": active_href(request.url.path), "flash": request.query_params.get("msg"),
@@ -1619,7 +1633,8 @@ def _editor_page(request: Request, name: str, errors=None, mode=None, points=Non
          "name": name, "width": width, "height": height,
          "mode": mode or saved_mode, "points": saved_points if points is None else points,
          "cats": mockups.categories(), "category": category or (entry[0] if entry else ""),
-         "configured": entry is not None},
+         "configured": entry is not None,
+         "license_detail": license_detail},
         status_code=status_code,
     )
 
@@ -1643,6 +1658,28 @@ async def mockup_editor_save(request: Request):
         return _editor_page(request, name, errors, mode if mode in ("perspective", "rect") else None,
                             parsed, " ".join(category.split()), status_code=400)
     return redirect(_mockups_back(name), "Rám šablony byl uložen. Níže vidíš náhled s novým nastavením.")
+
+
+@app.post("/mockups/editor/license")
+async def mockup_editor_license(request: Request):
+    """Licenční evidence uložené šablony z editoru (bod 143)."""
+    form = await request.form()
+    name = str(form.get("template", ""))
+    entry = {
+        key: str(form.get(key, "")).strip()
+        for key in ("source", "author", "license", "license_url",
+                    "proof_path", "allowed_use", "verified_on",
+                    "restrictions")
+    }
+    errors = mockups.save_template_license(name, entry)
+    if errors:
+        return redirect(
+            f"/mockups/editor?template={quote(name)}",
+            errors[0], "bad")
+    return redirect(
+        _mockups_back(name),
+        "Licence šablony byla uložena. Šablona je teď použitelná "
+        "při vytváření produktů.")
 
 
 @app.post("/mockups/editor/remove")

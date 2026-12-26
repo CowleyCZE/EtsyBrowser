@@ -259,12 +259,16 @@ v MCP a propojení na Muse neexistuje.
 - [x] 141. Experimenty a repricing v politice: návrh/aplikace/vyhodnocení/rollback titulu/tagů/ceny, baseline metriky a unknown při chybějících datech, repricing z mediánu konkurence v limitech; bez allow jen návrh/needs_owner; MCP/GUI | Priorita: P2 | Závislosti: 133, 135, 139 | Ověření: offline metriky/rollback/repricing | Hotovo a nasazeno 25. 12. 2026 (commity 1e510f9 a 6b948dc, DB v15, 239 write nástrojů); živě ověřen výchozí bezpečný stav
 - [x] 142. Listing media/sections/renew/FX a úzký admin scope: sekce, inventory/variations, upload/rerank/delete médií dvoufázově, renew/expirace, ECB/Frankfurter kurz s cache/stale/unknown, delete nikdy jen podle politiky; MCP/GUI | Priorita: P2 | Závislosti: 135 | Ověření: offline mock API/FX; živě read-only sekce/inventory/FX | Hotovo a nasazeno 25. 12. 2026 (commity 1e510f9 a 6b948dc, DB v15, 239 write nástrojů); živě ověřen výchozí bezpečný stav
 
+## V. Šablony editoru mockupů při vytváření
+
+- [~] 143. Uložené šablony editoru mockupů při vytváření produktů: výběr jménem přes stored_mockup_templates v kompozici i mockupech z masteru (MCP i GUI kandidátů), rám z editoru (data/mockup_templates.json), registr licenční evidence data/mockup_template_licenses.json s SHA-256, mockup_templates/mockup_template_get hlásí license_status/usable_for_creation/blockers, mockup_template_save a GUI editor umí uložit license_evidence; šablona bez doloženého původu/licence se fail-closed odmítne | Priorita: P1 | Závislosti: 114, 127 | Ověření: tests/test_stored_mockup_templates.py (bez licence odmítnutí, registrace, kompozice+mockupy, MCP/GUI editor) + související sady; živě po nasazení ověřit seznam šablon a blockerů | Lokálně hotovo 26. 12. 2026, čeká push/nasazení; [MANUÁLNĚ] majitel doloží původ/licenci starých 13 šablon, do té doby nejsou použitelné
+
 ## Statistika
 
-- Celkem bodů: 142 (67 hotových archivováno, historie zůstává v gitu; naposledy bod 84 archivován 22. 12. 2026 při auditu funkcí)
-- P1: 59
+- Celkem bodů: 143 (67 hotových archivováno, historie zůstává v gitu; naposledy bod 84 archivován 22. 12. 2026 při auditu funkcí)
+- P1: 60
 - P2: 52
 - P3: 12
-- [MANUÁLNĚ]: 17
+- [MANUÁLNĚ]: 18
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
 - Stav k 25. 12. 2026: body 135–142 implementované, pushnuté a nasazené (1e510f9 + 6b948dc, DB v15); 135–142 uzavřené po živém ověření Drive delivery i objednávek/recenzí

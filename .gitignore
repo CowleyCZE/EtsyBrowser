@@ -90,6 +90,9 @@ data/.sku_registry.lock
 # Dočasný obrázek pro náhledy mockupů v GUI
 data/mockup_preview/
 
+# Lokální registr licencí šablon mockupů (bod 143; zálohuje se zvlášť)
+data/mockup_template_licenses.json
+
 # Uložené průzkumy trhu (lokální data)
 data/research/
 

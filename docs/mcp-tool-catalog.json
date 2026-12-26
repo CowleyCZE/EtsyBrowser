@@ -3743,7 +3743,7 @@
       "confirm_required": false,
       "dry_run": false,
       "idempotency_key": false,
-      "description": "Seznam šablon mockupů s konfigurací a stavem."
+      "description": "Seznam šablon editoru mockupů s rámem, licencí a použitelností."
     },
     {
       "name": "print_sizes_get",

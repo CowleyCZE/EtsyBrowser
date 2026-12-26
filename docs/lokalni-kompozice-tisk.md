@@ -105,13 +105,28 @@ sRGB, DPI, metriku ostrosti, počty výstupů, členy ZIPu a varování.
 
 Vlastní syntetické scény nemají externí assety: stěna, podlaha, rám,
 pasparta, stín a rostlina jsou vykreslené lokálně přes Pillow.
-Starých 13 šablon z `automation/1_Mockup_Sablony/` se přímé
-generování nedotýká, protože jejich původ/licence nejsou doložené.
 
-Externí šablona se použije jen s explicitní evidencí: cesta šablony,
-config rámu (`x/y/w/h` nebo čtyři `corners`), zdroj, autor, licence,
-doklad, povolené použití, datum ověření a SHA-256 šablony. Mockupy
-lze z existujícího masteru přidat nebo nahradit bez nové kompozice.
+Šablony uložené v editoru mockupů (`automation/1_Mockup_Sablony/`,
+rám kalibrovaný v GUI `/mockups/editor` do
+`data/mockup_templates.json`) se při vytváření vybírají jménem přes
+`stored_mockup_templates` (bod 143) v kompozici i v mockupech
+z masteru; v GUI kandidátů jsou jako zaškrtávátka. Rám se bere
+z editoru, takže Muse nemusí posílat cestu ani config. Podmínkou je
+licenční evidence v `data/mockup_template_licenses.json` (zdroj,
+autor, licence, existující doklad v povolených kořenech, komerční
+povolené použití, datum ověření a SHA-256 aktuálního PNG), kterou
+lze uložit v editoru šablony nebo přes `mockup_template_save`
+s `license_evidence`. `mockup_templates`/`mockup_template_get`
+hlásí `license_status`, `usable_for_creation` a `blockers`;
+šablona bez doloženého původu/licence (aktuálně starých 13) se
+fail-closed odmítne s přesným důvodem a tiše se nenahradí
+syntetickou scénou.
+
+Externí šablona mimo editor se použije jen s explicitní evidencí:
+cesta šablony, config rámu (`x/y/w/h` nebo čtyři `corners`), zdroj,
+autor, licence, doklad, povolené použití, datum ověření a SHA-256
+šablony. Mockupy lze z existujícího masteru přidat nebo nahradit
+bez nové kompozice.
 
 ## Licenční evidence a brána
 
@@ -143,6 +158,10 @@ MCP nástroje bodu 127:
 - `manager_generation_font_register` (W, dry-run),
 - `manager_generation_upscaler_diagnostics` (R, volitelný benchmark),
 - `manager_generation_compose_candidate` (W, dry-run plán),
-- `manager_generation_mockups_create` (W, dry-run).
+- `manager_generation_mockups_create` (W, dry-run;
+  `stored_mockup_templates` = jména šablon z editoru mockupů).
+- `mockup_templates` / `mockup_template_get` (R) hlásí u uložených
+  šablon rám, poměr, SHA-256, stav licence a použitelnost;
+  `mockup_template_save` (W) umí s rámem uložit i `license_evidence`.
 
 Po bodu 127 bylo celkem 195 nástrojů (R88/W82/X18/D7); write klíč viděl 188. Bod 128 přidal další čtyři nástroje a body 132–134 dalších pět; po noční dávce je celkem 204 nástrojů (R94/W83/X20/D7), write klíč má po nasazení vidět 197.

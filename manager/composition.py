@@ -11,10 +11,14 @@ poctivě označený Lanczos fallback. Po upscale běží QC brána
 podezřelé dlaždicování a hrubá barevná odchylka). V režimu auto
 QC selhání, timeout i chyba Real-ESRGANu vedou na evidovaný
 Lanczos fallback; explicitní režim realesrgan místo toho jasně
-odmítne. Staré mockup šablony neznámého
-původu se nepoužívají: mockup vznikne buď jako vlastní syntetická
-scéna vykreslená kódem EtsyBrowseru, nebo ze šablony s explicitní
-licenční evidencí a hashem.
+odmítne. Mockup vznikne buď jako vlastní syntetická scéna
+vykreslená kódem EtsyBrowseru, nebo ze šablony s explicitní
+licenční evidencí a hashem. Šablony uložené v editoru mockupů
+(``automation/1_Mockup_Sablony`` + rám z ``data/mockup_templates.json``,
+bod 143) se při vytváření vybírají jménem přes
+``stored_mockup_templates``; použitelné jsou až s licenční evidencí
+v ``data/mockup_template_licenses.json`` kryjící aktuální SHA-256
+šablony, takže šablony neznámého původu dál fail-closed odmítnou.
 
 Všechny výstupy se registrují do ``product_files`` a licenční
 evidence fontu/upscaleru/mockupu kryje SHA-256 finálních, resp.
@@ -56,6 +60,15 @@ from src import print_sizes as print_size_defs
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FONT_REGISTRY_PATH = PROJECT_ROOT / "data" / "font_registry.json"
 FONT_REGISTRY_SCHEMA_VERSION = 1
+# Uložené šablony editoru mockupů (bod 143): PNG + kalibrace rámu
+# z GUI editoru a samostatný registr licenční evidence, aby uložení
+# rámu v editoru evidenci nikdy nepřepsalo.
+MOCKUP_TEMPLATES_DIR = PROJECT_ROOT / "automation" / "1_Mockup_Sablony"
+MOCKUP_TEMPLATES_JSON = PROJECT_ROOT / "data" / "mockup_templates.json"
+MOCKUP_TEMPLATE_LICENSES_PATH = (
+    PROJECT_ROOT / "data" / "mockup_template_licenses.json")
+MOCKUP_TEMPLATE_LICENSES_SCHEMA_VERSION = 1
+MAX_TEMPLATE_MOCKUPS = 8
 COMPOSITION_SCHEMA_VERSION = 1
 QUALITY_CONTROL_SCHEMA_VERSION = 1
 # QC prahy (bod 131) jsou záměrně konzervativní a zdrojově relativní:
@@ -293,6 +306,293 @@ def register_font(entry: dict, *, registry_path=None,
     return {"font": validated, "registry_path": str(path),
             "count": len(fonts)}
 
+
+
+# ---------------------------------------------------------------------------
+# Uložené šablony editoru mockupů (bod 143)
+# ---------------------------------------------------------------------------
+
+def _mockup_paths(templates_dir=None, templates_json=None,
+                  license_registry_path=None) -> tuple:
+    return (
+        Path(templates_dir or MOCKUP_TEMPLATES_DIR),
+        Path(templates_json or MOCKUP_TEMPLATES_JSON),
+        Path(license_registry_path or MOCKUP_TEMPLATE_LICENSES_PATH),
+    )
+
+
+def _stored_template_file(name, templates_dir=None) -> Path:
+    """Bezpečně vyřeší PNG šablonu editoru; jen holé jméno souboru."""
+    clean = _clean(name)
+    if (not clean or clean in (".", "..") or "/" in clean
+            or "\\" in clean or Path(clean).suffix.lower() != ".png"):
+        raise ValueError(
+            f"Neplatné jméno uložené šablony mockupu: {clean!r}. "
+            "Použij jméno z mockup_templates, např. sablona_byt_1.png.")
+    base = Path(templates_dir or MOCKUP_TEMPLATES_DIR).resolve()
+    path = (base / clean).resolve()
+    if path.parent != base or not path.is_file():
+        raise ValueError(
+            f"Uložená šablona mockupu {clean} neexistuje v {base}. "
+            "Seznam je v mockup_templates.")
+    return path
+
+
+def _load_mockup_template_configs(templates_json=None) -> dict:
+    """filename -> {category, config} z data/mockup_templates.json."""
+    _dir, json_path, _licenses = _mockup_paths(
+        templates_json=templates_json)
+    try:
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"Konfiguraci šablon mockupů nelze přečíst: "
+            f"{json_path} ({exc})") from exc
+    index = {}
+    if isinstance(data, dict):
+        for category, configs in data.items():
+            if not isinstance(configs, list):
+                continue
+            for cfg in configs:
+                if isinstance(cfg, dict) and cfg.get("filename"):
+                    index[str(cfg["filename"])] = {
+                        "category": str(category), "config": cfg}
+    return index
+
+
+def _load_mockup_template_licenses(license_registry_path=None) -> dict:
+    _dir, _json, path = _mockup_paths(
+        license_registry_path=license_registry_path)
+    if not path.is_file():
+        return {}
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"Registr licencí šablon mockupů nelze přečíst: "
+            f"{path} ({exc})") from exc
+    templates = document.get("templates") if isinstance(
+        document, dict) else None
+    if not isinstance(templates, dict):
+        raise ValueError(
+            f"Registr licencí šablon mockupů má neplatný formát: {path}")
+    return templates
+
+
+def _template_ratio(config) -> float | None:
+    if not isinstance(config, dict):
+        return None
+    try:
+        if (config.get("w") or config.get("width")) and (
+                config.get("h") or config.get("height")):
+            return (float(config.get("w") or config["width"])
+                    / float(config.get("h") or config["height"]))
+        corners = config.get("corners")
+        if corners:
+            xs = [float(point[0]) for point in corners]
+            ys = [float(point[1]) for point in corners]
+            return (max(xs) - min(xs)) / max(max(ys) - min(ys), 1)
+    except (TypeError, ValueError, ZeroDivisionError, IndexError):
+        return None
+    return None
+
+
+def validate_stored_mockup_template_license(
+        name, entry, *, templates_dir=None, templates_json=None,
+        allowed_roots=None) -> dict:
+    """Ověří licenční evidenci uložené šablony bez zápisu.
+
+    Šablona musí existovat a mít v editoru uložený rám; evidence musí
+    mít zdroj, licenci, existující doklad v povolených kořenech a
+    komerční allowed_use. SHA-256 se spočítá z aktuálního souboru a
+    případný evidovaný hash s ním musí sedět.
+    """
+    path = _stored_template_file(name, templates_dir)
+    configs = _load_mockup_template_configs(templates_json)
+    if path.name not in configs:
+        raise ValueError(
+            f"Šablona {path.name} nemá v editoru uložený rám "
+            "(data/mockup_templates.json); nejdřív ho kalibruj "
+            "v editoru mockupů.")
+    if not isinstance(entry, dict):
+        raise ValueError(
+            "Licenční evidence šablony musí být objekt se source, "
+            "license, proof_path a allowed_use.")
+    evidence = _validate_evidence_fields(
+        entry, f"Licence šablony {path.name}")
+    proof_path = _existing_allowed_file(
+        evidence["proof_path"],
+        f"Doklad licence šablony {path.name}", allowed_roots)
+    digest = publication.sha256_file(path)
+    expected = _clean(entry.get("sha256")).lower()
+    if expected and expected != digest:
+        raise ValueError(
+            f"SHA-256 šablony {path.name} nesedí s evidencí: "
+            f"{digest} != {expected}.")
+    return {
+        **evidence,
+        "proof_path": str(proof_path),
+        "sha256": digest,
+    }
+
+
+def register_stored_mockup_template_license(
+        name, entry, *, templates_dir=None, templates_json=None,
+        license_registry_path=None, allowed_roots=None) -> dict:
+    """Zaregistruje/aktualizuje licenci uložené šablony (bod 143)."""
+    validated = validate_stored_mockup_template_license(
+        name, entry, templates_dir=templates_dir,
+        templates_json=templates_json, allowed_roots=allowed_roots)
+    _dir, _json, path = _mockup_paths(
+        license_registry_path=license_registry_path)
+    templates = _load_mockup_template_licenses(path)
+    templates[_clean(name)] = validated
+    _atomic_write_json(path, {
+        "schema_version": MOCKUP_TEMPLATE_LICENSES_SCHEMA_VERSION,
+        "templates": dict(sorted(templates.items())),
+    })
+    return {
+        "template": _clean(name),
+        "license": validated,
+        "registry_path": str(path),
+        "count": len(templates),
+    }
+
+
+def _stored_template_entry(name, path, configs, licenses, *,
+                           templates_json=None,
+                           allowed_roots=None) -> dict:
+    entry = configs.get(name)
+    config = entry["config"] if entry else None
+    category = entry["category"] if entry else ""
+    mode = ("none" if config is None else
+            "perspective" if "corners" in config else "rect")
+    ratio = _template_ratio(config)
+    blockers = []
+    if config is None:
+        blockers.append(
+            "chybí rám uložený v editoru mockupů "
+            "(data/mockup_templates.json)")
+    raw_license = licenses.get(name)
+    license_evidence = None
+    if not isinstance(raw_license, dict):
+        license_status = "missing"
+        blockers.append(
+            "chybí licenční evidence v "
+            "data/mockup_template_licenses.json (původ/licence "
+            "šablony nejsou doložené)")
+    else:
+        try:
+            license_evidence = validate_stored_mockup_template_license(
+                name, raw_license, templates_dir=path.parent,
+                templates_json=templates_json,
+                allowed_roots=allowed_roots)
+        except ValueError as exc:
+            license_status = "invalid"
+            blockers.append(str(exc))
+        else:
+            license_status = "verified"
+    return {
+        "name": name,
+        "category": category,
+        "mode": mode,
+        "mode_label": {
+            "none": "bez konfigurace",
+            "perspective": "perspektiva (4 rohy)",
+            "rect": "obdélník",
+        }[mode],
+        "configured": config is not None,
+        "config": config,
+        "ratio": round(ratio, 2) if ratio else None,
+        "panorama": bool(ratio and ratio >= 1.6),
+        "sha256": publication.sha256_file(path),
+        "license_status": license_status,
+        "license": license_evidence,
+        "usable_for_creation": not blockers,
+        "blockers": blockers,
+    }
+
+
+def list_stored_mockup_templates(
+        *, templates_dir=None, templates_json=None,
+        license_registry_path=None, allowed_roots=None) -> dict:
+    """Šablony editoru mockupů vč. stavu licence a použitelnosti.
+
+    ``usable_for_creation`` je True jen pro šablonu s rámem uloženým
+    v editoru a ověřenou licenční evidencí kryjící aktuální SHA-256;
+    ostatní se při vytváření fail-closed odmítnou a důvod je
+    v ``blockers``.
+    """
+    base, json_path, licenses_path = _mockup_paths(
+        templates_dir, templates_json, license_registry_path)
+    configs = _load_mockup_template_configs(json_path)
+    licenses = _load_mockup_template_licenses(licenses_path)
+    templates = []
+    if base.is_dir():
+        for path in sorted(base.iterdir()):
+            if not path.is_file() or path.suffix.lower() != ".png":
+                continue
+            templates.append(_stored_template_entry(
+                path.name, path, configs, licenses,
+                templates_json=json_path,
+                allowed_roots=allowed_roots))
+    return {
+        "templates_dir": str(base),
+        "templates_json": str(json_path),
+        "license_registry_path": str(licenses_path),
+        "count": len(templates),
+        "usable_count": sum(
+            1 for item in templates if item["usable_for_creation"]),
+        "templates": templates,
+    }
+
+
+def get_stored_mockup_template(
+        name, *, templates_dir=None, templates_json=None,
+        license_registry_path=None, allowed_roots=None) -> dict:
+    """Detail jedné uložené šablony vč. licence a blockerů."""
+    path = _stored_template_file(name, templates_dir)
+    _base, json_path, licenses_path = _mockup_paths(
+        templates_dir, templates_json, license_registry_path)
+    return _stored_template_entry(
+        path.name, path,
+        _load_mockup_template_configs(json_path),
+        _load_mockup_template_licenses(licenses_path),
+        templates_json=json_path, allowed_roots=allowed_roots)
+
+
+def resolve_stored_mockup_template(
+        name, *, templates_dir=None, templates_json=None,
+        license_registry_path=None, allowed_roots=None) -> dict:
+    """Uložená šablona jako normalizovaná šablona kompozice.
+
+    Rám se bere z editoru (data/mockup_templates.json), licence
+    z registru bodu 143. Bez rámu nebo ověřené licence ValueError
+    s přesným důvodem; nic se tiše nenahradí syntetickou scénou.
+    """
+    detail = get_stored_mockup_template(
+        name, templates_dir=templates_dir,
+        templates_json=templates_json,
+        license_registry_path=license_registry_path,
+        allowed_roots=allowed_roots)
+    if not detail["usable_for_creation"]:
+        raise ValueError(
+            f"Uloženou šablonu {detail['name']} nelze při vytváření "
+            "použít: " + "; ".join(detail["blockers"])
+            + ". Doplň evidenci v editoru mockupů (licence šablony), "
+            "nebo vyber jinou šablonu z mockup_templates.")
+    path = _stored_template_file(detail["name"], templates_dir)
+    evidence = detail["license"]
+    return {
+        "stored_template": detail["name"],
+        "category": detail["category"],
+        "template_path": str(path),
+        "sha256": detail["sha256"],
+        "config": detail["config"],
+        **evidence,
+    }
 
 # ---------------------------------------------------------------------------
 # Upscaler: ověřený Real-ESRGAN nebo poctivý Lanczos fallback
@@ -919,7 +1219,10 @@ def _number(value, label: str, minimum: float, maximum: float,
 
 
 def _normalize_options(options=None, *, image_config=None,
-                       allowed_roots=None, registry_path=None) -> dict:
+                       allowed_roots=None, registry_path=None,
+                       mockup_templates_dir=None,
+                       mockup_templates_json=None,
+                       mockup_license_registry_path=None) -> dict:
     raw = options if isinstance(options, dict) else {}
     title = _clean(raw.get("text_title") or raw.get("title"))
     subtitle = _clean(raw.get("text_subtitle") or raw.get("subtitle"))
@@ -974,13 +1277,55 @@ def _normalize_options(options=None, *, image_config=None,
         raise ValueError(
             "upscaler_mode musí být auto, lanczos nebo realesrgan.")
     template_mockups = raw.get("template_mockups") or []
-    if not isinstance(template_mockups, list) \
-            or len(template_mockups) > 8:
-        raise ValueError("template_mockups musí být seznam nejvýš 8 šablon.")
+    if not isinstance(template_mockups, list):
+        raise ValueError("template_mockups musí být seznam šablon.")
+    # Uložené šablony editoru mockupů (bod 143): jména souborů
+    # z mockup_templates; rám i licence se doplní z editoru/registru.
+    stored_raw = raw.get("stored_mockup_templates") or []
+    if isinstance(stored_raw, str):
+        stored_raw = [stored_raw]
+    if not isinstance(stored_raw, list):
+        raise ValueError(
+            "stored_mockup_templates musí být seznam jmen šablon "
+            "z editoru mockupů (mockup_templates).")
+    stored_names = []
+    for item in stored_raw:
+        if isinstance(item, dict):
+            name = _clean(item.get("stored_template")
+                          or item.get("name") or item.get("template"))
+        else:
+            name = _clean(item)
+        if not name:
+            raise ValueError(
+                "stored_mockup_templates obsahuje prázdné jméno šablony.")
+        if name not in stored_names:
+            stored_names.append(name)
+    if len(template_mockups) + len(stored_names) > MAX_TEMPLATE_MOCKUPS:
+        raise ValueError(
+            f"Celkem nejvýš {MAX_TEMPLATE_MOCKUPS} šablon mockupů "
+            "(template_mockups + stored_mockup_templates).")
     templates = []
+    for name in stored_names:
+        templates.append(resolve_stored_mockup_template(
+            name, templates_dir=mockup_templates_dir,
+            templates_json=mockup_templates_json,
+            license_registry_path=mockup_license_registry_path,
+            allowed_roots=allowed_roots))
     for index, item in enumerate(template_mockups, start=1):
         if not isinstance(item, dict):
             raise ValueError(f"Šablona mockupu {index} musí být objekt.")
+        stored_name = _clean(item.get("stored_template"))
+        if stored_name and not (item.get("template_path")
+                                or item.get("path")):
+            resolved = resolve_stored_mockup_template(
+                stored_name, templates_dir=mockup_templates_dir,
+                templates_json=mockup_templates_json,
+                license_registry_path=mockup_license_registry_path,
+                allowed_roots=allowed_roots)
+            if stored_name not in stored_names:
+                stored_names.append(stored_name)
+            templates.append(resolved)
+            continue
         evidence = _validate_evidence_fields(
             item, f"Šablona mockupu {index}")
         template_path = _existing_allowed_file(
@@ -1032,6 +1377,7 @@ def _normalize_options(options=None, *, image_config=None,
         "print_size_tokens": tokens,
         "upscaler_mode": upscaler_mode,
         "mockups": bool(raw.get("mockups", True)),
+        "stored_mockup_templates": stored_names,
         "template_mockups": templates,
     }
 
@@ -1558,7 +1904,9 @@ def _options_hash(options: dict, diagnostics: dict) -> str:
 
 def plan_composition(conn, candidate_id: int, options=None, *,
                      image_config=None, allowed_roots=None,
-                     registry_path=None) -> dict:
+                     registry_path=None, mockup_templates_dir=None,
+                     mockup_templates_json=None,
+                     mockup_license_registry_path=None) -> dict:
     """Dry-run plán kompozice bez zápisu souborů."""
     try:
         candidate, product, folder, _source = _candidate_and_product(
@@ -1566,7 +1914,10 @@ def plan_composition(conn, candidate_id: int, options=None, *,
         cfg = image_config if isinstance(image_config, dict) else {}
         normalized = _normalize_options(
             options, image_config=cfg, allowed_roots=allowed_roots,
-            registry_path=registry_path)
+            registry_path=registry_path,
+            mockup_templates_dir=mockup_templates_dir,
+            mockup_templates_json=mockup_templates_json,
+            mockup_license_registry_path=mockup_license_registry_path)
         master_size = _master_size(candidate, normalized)
         sizes = _print_sizes(master_size, normalized["print_size_tokens"])
         diagnostics = upscaler_diagnostics(
@@ -1846,7 +2197,11 @@ def _sync_composition_licenses(conn, product: dict, candidate: dict,
                     allowed_use=template["allowed_use"],
                     restrictions=(
                         f"template={template['template_path']}; "
-                        f"template_sha256={template['sha256']}; "
+                        + (f"stored_template="
+                           f"{template['stored_template']}; "
+                           f"category={template.get('category') or ''}; "
+                           if template.get("stored_template") else "")
+                        + f"template_sha256={template['sha256']}; "
                         f"{template.get('restrictions') or ''}").strip(),
                     covered_assets=[
                         item["path"] for item in template_outputs],
@@ -1865,11 +2220,16 @@ def _sync_composition_licenses(conn, product: dict, candidate: dict,
 
 def compose_candidate(conn, candidate_id: int, options=None, *,
                       image_config=None, allowed_roots=None,
-                      registry_path=None) -> dict:
+                      registry_path=None, mockup_templates_dir=None,
+                      mockup_templates_json=None,
+                      mockup_license_registry_path=None) -> dict:
     """Vyrobí master, tisky, ZIP, náhledy/mockupy a licenční evidenci."""
     plan = plan_composition(
         conn, candidate_id, options, image_config=image_config,
-        allowed_roots=allowed_roots, registry_path=registry_path)
+        allowed_roots=allowed_roots, registry_path=registry_path,
+        mockup_templates_dir=mockup_templates_dir,
+        mockup_templates_json=mockup_templates_json,
+        mockup_license_registry_path=mockup_license_registry_path)
     if not plan["ready"]:
         raise ValueError("; ".join(plan["blockers"]))
     candidate, product, folder, source_path = _candidate_and_product(
@@ -2041,8 +2401,12 @@ def compose_candidate(conn, candidate_id: int, options=None, *,
 def create_candidate_mockups(conn, candidate_id: int, *,
                              own_scenes: bool = True,
                              template_mockups=None,
+                             stored_mockup_templates=None,
                              replace_mockups: bool = False,
-                             allowed_roots=None) -> dict:
+                             allowed_roots=None,
+                             mockup_templates_dir=None,
+                             mockup_templates_json=None,
+                             mockup_license_registry_path=None) -> dict:
     """Přidá/nahradí mockupy z existujícího masteru kandidáta."""
     candidate, product, folder, _source = _candidate_and_product(
         conn, candidate_id)
@@ -2061,9 +2425,15 @@ def create_candidate_mockups(conn, candidate_id: int, *,
     if master_path is None or publication.sha256_file(master_path) \
             != master_output.get("sha256"):
         raise ValueError("Master kandidáta chybí nebo nesedí jeho SHA-256.")
-    normalized_templates = _normalize_options(
-        {"template_mockups": template_mockups or []},
-        allowed_roots=allowed_roots)["template_mockups"]
+    normalized_options = _normalize_options(
+        {"template_mockups": template_mockups or [],
+         "stored_mockup_templates": stored_mockup_templates or []},
+        allowed_roots=allowed_roots,
+        mockup_templates_dir=mockup_templates_dir,
+        mockup_templates_json=mockup_templates_json,
+        mockup_license_registry_path=mockup_license_registry_path)
+    normalized_templates = normalized_options["template_mockups"]
+    normalized_stored = normalized_options["stored_mockup_templates"]
     if not own_scenes and not normalized_templates:
         raise ValueError(
             "Vyber vlastní syntetické scény nebo evidovanou šablonu.")
@@ -2103,14 +2473,21 @@ def create_candidate_mockups(conn, candidate_id: int, *,
     if normalized_templates:
         if replace_mockups:
             options["template_mockups"] = normalized_templates
+            options["stored_mockup_templates"] = normalized_stored
         else:
             existing = options.get("template_mockups") or []
             known = {item.get("sha256") for item in existing}
             options["template_mockups"] = existing + [
                 item for item in normalized_templates
                 if item["sha256"] not in known]
+            stored = list(options.get("stored_mockup_templates") or [])
+            for name in normalized_stored:
+                if name not in stored:
+                    stored.append(name)
+            options["stored_mockup_templates"] = stored
     elif replace_mockups:
         options["template_mockups"] = []
+        options["stored_mockup_templates"] = []
     composition["mockups_used"] = True
     composition["required_asset_kinds"] = sorted(set(
         composition.get("required_asset_kinds") or [])

@@ -20,6 +20,9 @@ from manager.atomic_json import atomic_write_json
 
 TEMPLATES_DIR = core.PROJECT_ROOT / "automation" / "1_Mockup_Sablony"
 TEMPLATES_JSON = core.PROJECT_ROOT / "data" / "mockup_templates.json"
+# Registr licenční evidence uložených šablon (bod 143); rám z editoru
+# a licence jsou oddělené, aby uložení rámu evidenci nepřepsalo.
+LICENSES_JSON = core.PROJECT_ROOT / "data" / "mockup_template_licenses.json"
 PREVIEW_DIR = core.PROJECT_ROOT / "data" / "mockup_preview"
 ART_NAME = "art.png"
 
@@ -53,37 +56,52 @@ def _config_index() -> Dict[str, Tuple[str, Dict[str, Any]]]:
     return index
 
 
+def license_roots() -> List[Path]:
+    """Povolené kořeny pro doklad licence šablony (jako kandidáti)."""
+    return [core.WAREHOUSE_DIR, core.TO_EDIT_DIR.parent,
+            core.ARCHIVE_DIR, core.PROJECT_ROOT / "data"]
+
+
 def list_templates() -> List[Dict[str, Any]]:
-    if not TEMPLATES_DIR.is_dir():
-        return []
-    index = _config_index()
-    items: List[Dict[str, Any]] = []
-    for path in sorted(TEMPLATES_DIR.iterdir()):
-        if not path.is_file() or path.suffix.lower() != ".png":
-            continue
-        category, cfg = index.get(path.name, ("", None))
-        if cfg is None:
-            mode, label = "none", "bez konfigurace"
-        elif "corners" in cfg:
-            mode, label = "perspective", "perspektiva (4 rohy)"
-        else:
-            mode, label = "rect", "obdélník"
-        ratio = None
-        if cfg:
-            try:
-                if (cfg.get("w") or cfg.get("width")) and (cfg.get("h") or cfg.get("height")):
-                    ratio = float(cfg.get("w") or cfg["width"]) / float(cfg.get("h") or cfg["height"])
-                elif cfg.get("corners"):
-                    xs = [float(c[0]) for c in cfg["corners"]]
-                    ys = [float(c[1]) for c in cfg["corners"]]
-                    ratio = (max(xs) - min(xs)) / max(max(ys) - min(ys), 1)
-            except (TypeError, ValueError, ZeroDivisionError):
-                ratio = None
-        items.append({"name": path.name, "category": category, "mode": mode, "mode_label": label,
-                      "configured": cfg is not None,
-                      "ratio": round(ratio, 2) if ratio else None,
-                      "panorama": bool(ratio and ratio >= 1.6)})
-    return items
+    """Uložené šablony editoru vč. licence a použitelnosti (bod 143).
+
+    Jedna implementace v manager.composition, aby GUI, MCP
+    mockup_templates i vytváření produktů viděly stejný stav:
+    rám z editoru, SHA-256, license_status a usable_for_creation.
+    """
+    from manager import composition
+
+    result = composition.list_stored_mockup_templates(
+        templates_dir=TEMPLATES_DIR, templates_json=TEMPLATES_JSON,
+        license_registry_path=LICENSES_JSON,
+        allowed_roots=license_roots())
+    return result["templates"]
+
+
+def template_license(name: str) -> Dict[str, Any]:
+    """Detail uložené šablony vč. licence/blockerů pro editor."""
+    from manager import composition
+
+    return composition.get_stored_mockup_template(
+        name, templates_dir=TEMPLATES_DIR,
+        templates_json=TEMPLATES_JSON,
+        license_registry_path=LICENSES_JSON,
+        allowed_roots=license_roots())
+
+
+def save_template_license(name: str, entry: Dict[str, Any]) -> List[str]:
+    """Uloží licenční evidenci šablony; vrací chyby (prázdné = OK)."""
+    from manager import composition
+
+    try:
+        composition.register_stored_mockup_template_license(
+            name, entry, templates_dir=TEMPLATES_DIR,
+            templates_json=TEMPLATES_JSON,
+            license_registry_path=LICENSES_JSON,
+            allowed_roots=license_roots())
+    except ValueError as exc:
+        return [str(exc)]
+    return []
 
 
 def template_path(name: str) -> Path:

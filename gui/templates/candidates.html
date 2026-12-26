@@ -427,6 +427,24 @@ mažou, metadata a SHA-256 zůstávají.</p>
             <input type="checkbox" name="mockups" checked>
             Vytvořit náhledy a vlastní syntetické mockupy
           </label>
+          <fieldset>
+            <legend>Šablony z editoru mockupů (bod 143)</legend>
+            {% if d.stored_mockup_templates %}
+            {% for item in d.stored_mockup_templates %}
+            <label class="check">
+              <input type="checkbox" name="stored_mockup_template"
+                     value="{{ item.name }}"
+                     {{ 'disabled' if not item.usable_for_creation else '' }}>
+              {{ item.name }} ({{ item.category or 'bez kategorie' }}{% if item.ratio %}, rám {{ item.ratio }}:1{% endif %})
+              {% if item.usable_for_creation %}– licence ověřená
+              {% else %}– nelze použít: {{ item.blockers | join('; ') }}{% endif %}
+            </label>
+            {% endfor %}
+            {% else %}
+            <p class="muted">V editoru mockupů nejsou žádné šablony.</p>
+            {% endif %}
+          </fieldset>
+
           <button class="btn" type="submit">Vyrobit master, tisky, ZIP a mockupy</button>
         </form>
       </details>
@@ -440,6 +458,24 @@ mažou, metadata a SHA-256 zůstávají.</p>
             Vlastní syntetické scény (bez externích assetů)</label>
           <label class="check"><input type="checkbox" name="replace_mockups">
             Nahradit dosavadní mockupy</label>
+          <fieldset>
+            <legend>Šablony z editoru mockupů (bod 143)</legend>
+            {% if d.stored_mockup_templates %}
+            {% for item in d.stored_mockup_templates %}
+            <label class="check">
+              <input type="checkbox" name="stored_mockup_template"
+                     value="{{ item.name }}"
+                     {{ 'disabled' if not item.usable_for_creation else '' }}>
+              {{ item.name }} ({{ item.category or 'bez kategorie' }}{% if item.ratio %}, rám {{ item.ratio }}:1{% endif %})
+              {% if item.usable_for_creation %}– licence ověřená
+              {% else %}– nelze použít: {{ item.blockers | join('; ') }}{% endif %}
+            </label>
+            {% endfor %}
+            {% else %}
+            <p class="muted">V editoru mockupů nejsou žádné šablony.</p>
+            {% endif %}
+          </fieldset>
+
           <details>
             <summary>Evidovaná externí šablona (volitelně)</summary>
             <label>Cesta šablony <input name="template_path"></label>

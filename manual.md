@@ -126,8 +126,11 @@ Bod 127 přidává lokální kompozici a tisk vybraného kandidáta v GUI
 `/manager/candidates` i přes MCP: registr licencovaných fontů
 (`data/font_registry.json`), text/okraje/pozadí/ořez/barvy, master
 (výchozí nejdelší strana 5400 px), prodejní tiskové velikosti JPEG
-sRGB 300 DPI, delivery ZIP, náhledy a vlastní syntetické mockupy
-nebo evidované externí šablony. Real-ESRGAN se použije jen
+sRGB 300 DPI, delivery ZIP, náhledy a vlastní syntetické mockupy,
+šablony uložené v editoru mockupů vybrané jménem
+(`stored_mockup_templates`, bod 143; rám z editoru, podmínkou je
+licenční evidence v `data/mockup_template_licenses.json`) nebo
+evidované externí šablony. Real-ESRGAN se použije jen
 s existující binárkou/modely a očekávanými SHA-256 v `config.json`;
 jinak kompozice použije poctivě označený Lanczos fallback. Font,
 upscaler a mockup evidence kryje SHA-256 finálních, resp.

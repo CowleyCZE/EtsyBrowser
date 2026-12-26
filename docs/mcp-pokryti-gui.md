@@ -1,6 +1,6 @@
 # Pokrytí GUI funkcí MCP nástroji (body 116–134)
 
-Tabulka mapuje **všechny routy `gui/app.py`** (96 rout `@app.get`/`@app.post`
+Tabulka mapuje **všechny routy `gui/app.py`** (97 rout `@app.get`/`@app.post`
 + mount `/static`, stav po bodu 134) na MCP nástroj, nebo na zdůvodněnou
 výjimku. Žádný řádek není prázdný: funkce, které přes MCP záměrně nejdou,
 mají v sloupci „MCP nástroj / výjimka“ důvod a v poznámce náhradní cestu.
@@ -30,8 +30,8 @@ a schvalovací/licenční brány řídicí vrstvy platí stejně jako v GUI.
 | `POST /manager/approvals/{id}/decide` | Rozhodnutí o schválení | **VÝJIMKA** — rozhoduje jen majitel | MCP rozhodnutí nevystavuje; schválení/veto jen v GUI (owner authority). |
 | `GET /manager/candidates` | Dávky/kandidáti, kontaktní list, kontroly, výběr, retence, fonty/upscaler/kompozice/mockupy, Cloudflare kvóta/diagnostika/odhad | `manager_generation_batches_list`, `manager_generation_batch_detail`, `manager_generation_candidates_list`, `manager_generation_retention_preview` (126), `manager_generation_fonts_list`, `manager_generation_upscaler_diagnostics` (127), `manager_generation_cloudflare_diagnostics`, `manager_generation_quota_status`, `manager_generation_quota_estimate` (128) | Složená stránka bodů 126–128. Živé generování nemá GUI tlačítko; MCP `manager_generation_cloudflare_generate` (X, dvoufázově) až po potvrzení majitele. |
 | `POST /manager/candidates/fonts` | Registrace licencovaného fontu | `manager_generation_font_register` (127) | Font i doklad v povolených kořenech, SHA-256 do registru. |
-| `POST /manager/candidates/{id}/compose` | Lokální kompozice a tisk vybraného kandidáta vč. QC brány | `manager_generation_compose_candidate` (127, 131) | Master/tisky/ZIP/náhledy/mockupy, QC metriky/fallback a licenční hashe. |
-| `POST /manager/candidates/{id}/mockups` | Mockupy z masteru kandidáta | `manager_generation_mockups_create` (127) | Vlastní scény nebo evidovaná externí šablona. |
+| `POST /manager/candidates/{id}/compose` | Lokální kompozice a tisk vybraného kandidáta vč. QC brány | `manager_generation_compose_candidate` (127, 131, 143) | Master/tisky/ZIP/náhledy/mockupy vč. šablon z editoru mockupů, QC metriky/fallback a licenční hashe. |
+| `POST /manager/candidates/{id}/mockups` | Mockupy z masteru kandidáta | `manager_generation_mockups_create` (127, 143) | Vlastní scény, šablony z editoru mockupů nebo evidovaná externí šablona. |
 | `POST /manager/candidates/migrate` | Aktualizace DB na schéma kandidátů | `manager_import_product_files` | Zápisová migrace se zálohou; MCP import migruje existující DB. |
 | `POST /manager/candidates/batches` | Založení dávky kandidátů | `manager_generation_batch_create` (126) | Nic negeneruje. |
 | `POST /manager/candidates/{id}/decide` | Kontroly a výběr/zamítnutí kandidáta majitelem | `manager_generation_candidate_checks_set`, `manager_generation_candidate_select`, `manager_generation_candidate_reject` (125–126) | MCP výběr/zamítnutí jen s `owner_confirmed=true` po rozhodnutí majitele. |
@@ -79,8 +79,9 @@ a schvalovací/licenční brány řídicí vrstvy platí stejně jako v GUI.
 | `POST /mockups/art/from-queue` | Art z fronty | `mockup_render_source` (114, `source_type='queue'`) | — |
 | `POST /mockups/art/from-product` | Art z produktu | `mockup_render_source` (114, `source_type='product'`) | — |
 | `POST /mockups/save` | Uložení mockupu k produktu | `mockup_save_to_product`, `mockup_save_source_to_product` (114) | Druhý s explicitním zdrojem. |
-| `GET /mockups/editor` | Editor rámu šablony | `mockup_template_get` (114) | Body/kategorie/velikost; kreslení rámu je GUI, data jdou přes MCP. |
-| `POST /mockups/editor/save` | Uložení rámu šablony | `mockup_template_save` (114) | — |
+| `GET /mockups/editor` | Editor rámu a licence šablony | `mockup_template_get` (114, 143) | Body/kategorie/velikost/licence/použitelnost; kreslení rámu je GUI, data jdou přes MCP. |
+| `POST /mockups/editor/save` | Uložení rámu šablony | `mockup_template_save` (114) | Volitelně i `license_evidence`. |
+| `POST /mockups/editor/license` | Uložení licence šablony | `mockup_template_save` (143, `license_evidence`) | Registr `data/mockup_template_licenses.json`. |
 | `POST /mockups/editor/remove` | Smazání konfigurace šablony | `mockup_template_remove` (114) | — |
 | `GET /uploader` | Selenium upload: CSV, selektory, údaje | `csv_products_get` (116), `selectors_status` (116), `fallback_log_list` (116) | Přihlašovací údaje jen jako ano/ne v předkontrole uploadu. |
 | `POST /uploader/csv` | Uložení products.csv | `csv_products_save` (116) | Validace řádků jako GUI editor. |

@@ -56,7 +56,7 @@
 <div class="card">
   <h2>2. Šablona</h2>
   {% if items %}
-  <p class="muted">Náhledy šablon obsahují ukázkovou grafiku v rámu — při vykreslení ji celou nahradí tvůj obrázek z kroku 1. Klikni na šablonu pro náhled. Šablony bez konfigurace se vykreslí s výchozími rozměry; polohu rámu nastavíš v editoru šablony (tlačítko pod náhledem).</p>
+  <p class="muted">Náhledy šablon obsahují ukázkovou grafiku v rámu — při vykreslení ji celou nahradí tvůj obrázek z kroku 1. Klikni na šablonu pro náhled. Šablony bez konfigurace se vykreslí s výchozími rozměry; polohu rámu i licenci pro vytváření produktů nastavíš v editoru šablony (tlačítko pod náhledem).</p>
   <div class="grid">
     {% for t in items %}
     <a class="product {{ 'selected' if selected and selected.name == t.name else '' }}" href="/mockups?template={{ t.name | urlencode }}">
@@ -66,6 +66,8 @@
         <span class="muted">{{ t.category or 'bez kategorie' }}</span>
         <span class="muted {{ '' if t.configured else 'warn-text' }}">{{ t.mode_label }}{% if t.ratio %} · rám {{ t.ratio }}:1{% endif %}</span>
         {% if t.panorama %}<span class="muted warn-text">Panoramatický rám – portrétní obrázek se silně ořízne.</span>{% endif %}
+        {% if t.usable_for_creation %}<span class="muted">Licence ověřená – použitelná při vytváření produktů.</span>
+        {% else %}<span class="muted warn-text">Při vytváření produktů nelze použít: {{ t.blockers | join('; ') }}</span>{% endif %}
       </div>
     </a>
     {% endfor %}

@@ -519,3 +519,19 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   (size/hash/link), anyone-reader odkaz i revoke; původní delivery
   URL obnovena. Po OAuth reautorizaci se scope transactions_r
   staženy 3 receipts, 3 transakce a 1 recenze bez chyb.
+
+## 26. 12. 2026 — Bod 143 šablony editoru mockupů při vytváření
+
+- Kompozice i mockupy z masteru umí vybrat šablonu uloženou
+  v editoru mockupů jménem (`stored_mockup_templates`); rám se bere
+  z `data/mockup_templates.json`, v GUI kandidátů jsou šablony jako
+  zaškrtávátka.
+- Nový registr licenční evidence
+  `data/mockup_template_licenses.json` (zdroj/autor/licence/doklad/
+  povolené použití/SHA-256); `mockup_templates` a
+  `mockup_template_get` hlásí stav licence, použitelnost a blockery,
+  `mockup_template_save` i GUI editor umí evidenci uložit.
+- Šablona bez doloženého původu/licence se při vytváření
+  fail-closed odmítne; starých 13 šablon tak čeká na doložení
+  majitelem. Počet MCP nástrojů se nemění (246, write scope 239),
+  GUI má 97 rout.

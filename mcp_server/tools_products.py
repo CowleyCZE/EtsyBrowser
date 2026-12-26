@@ -1022,7 +1022,11 @@ def mockup_save_source_to_product(kind: str, folder: str, template: str,
 
 @mcp_tool("mockup_template_get")
 def mockup_template_get(template: str) -> dict:
-    """Detail šablony mockupu (R): rám, kategorie, velikost, body editoru."""
+    """Detail šablony mockupu (R): rám, kategorie, velikost, body editoru.
+
+    Vč. licenční evidence a usable_for_creation (bod 143): šablonu
+    lze při vytváření použít jen s ověřenou licencí, blockers říká proč ne.
+    """
     from gui import mockups
 
     try:
@@ -1039,6 +1043,13 @@ def mockup_template_get(template: str) -> dict:
             "points": points,
             "config": mockups.template_config(template),
             "ratio": entry.get("ratio"),
+            "panorama": entry.get("panorama", False),
+            "sha256": entry.get("sha256"),
+            "license_status": entry.get("license_status", "missing"),
+            "license": entry.get("license"),
+            "usable_for_creation": entry.get(
+                "usable_for_creation", False),
+            "blockers": entry.get("blockers", []),
             "categories": mockups.categories()}
 
 
@@ -1098,6 +1109,7 @@ def _validate_template_points(template: str, category: str, mode: str,
 @mcp_tool("mockup_template_save")
 def mockup_template_save(template: str, category: str, mode: str,
                          points: List[List[int]],
+                         license_evidence: Optional[Dict[str, Any]] = None,
                          dry_run: bool = False,
                          idempotency_key: str = "") -> dict:
     """Uloží rám/kategorii šablony mockupu (W, editor šablon).
@@ -1105,25 +1117,54 @@ def mockup_template_save(template: str, category: str, mode: str,
     mode 'perspective' = 4 rohy (TL, TR, BR, BL), 'rect' = 2 rohy
     obdélníku; body v pixelech šablony. Validace i atomický zápis
     do data/mockup_templates.json stejné jako GUI editor.
-    dry_run=True jen zvaliduje a vrátí současnou a novou konfiguraci.
+    Volitelná license_evidence (source/license/proof_path/
+    allowed_use, volitelně author/license_url/verified_on/
+    restrictions/sha256) se uloží do registru licencí šablon
+    (bod 143); teprve pak je šablona usable_for_creation při
+    vytváření produktů. dry_run=True jen zvaliduje a vrátí
+    současnou a novou konfiguraci.
     """
     from gui import mockups
 
     clean_points = _validate_template_points(template, category, mode,
                                              points)
     clean_category = " ".join(str(category).split())
+    if license_evidence is not None and not isinstance(
+            license_evidence, dict):
+        raise ValueError("license_evidence musí být objekt evidence.")
     plan = {"action": "mockup_template_save", "template": template,
             "category": clean_category, "mode": mode,
             "points": clean_points,
-            "current_config": mockups.template_config(template)}
+            "current_config": mockups.template_config(template),
+            "license_evidence": license_evidence}
     if dry_run:
+        # Licenci zvaliduj proti současnému rámu, pokud existuje;
+        # bez rámu ji ověří až živé uložení po zápisu rámu.
+        if license_evidence and mockups.template_config(template):
+            from manager import composition
+
+            composition.validate_stored_mockup_template_license(
+                template, license_evidence,
+                templates_dir=mockups.TEMPLATES_DIR,
+                templates_json=mockups.TEMPLATES_JSON,
+                allowed_roots=mockups.license_roots())
         return {"dry_run": True, **plan}
     errors = mockups.save_template_config(
         template, clean_category, mode, json.dumps(clean_points))
     if errors:
         raise ValueError(" ".join(errors))
-    return {**plan, "saved": True,
-            "config": mockups.template_config(template)}
+    result = {**plan, "saved": True,
+              "config": mockups.template_config(template)}
+    if license_evidence:
+        errors = mockups.save_template_license(
+            template, license_evidence)
+        if errors:
+            raise ValueError(" ".join(errors))
+        detail = mockups.template_license(template)
+        result["license_status"] = detail["license_status"]
+        result["license"] = detail["license"]
+        result["usable_for_creation"] = detail["usable_for_creation"]
+    return result
 
 
 @mcp_tool("mockup_template_remove")

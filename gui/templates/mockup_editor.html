@@ -35,8 +35,59 @@
     <label id="newcat-wrap" hidden>Název nové kategorie
       <input type="text" name="category_new" maxlength="60">
     </label>
-    <p class="muted">Generování bundlů a produktů používá kategorie „Obyčejný byt“, „Střední třída“ a „Luxusní sídlo“. Šablona v jiné kategorii se použije jen v ručním náhledu.</p>
+    <p class="muted">Generování bundlů a produktů používá kategorie „Obyčejný byt“, „Střední třída“ a „Luxusní sídlo“. Při vytváření produktů se šablona vybírá jménem bez ohledu na kategorii; potřebuje uložený rám a ověřenou licenci níže.</p>
     <button class="btn" type="submit">Uložit rám šablony</button>
+  </form>
+
+  <h2>Licence šablony (pro vytváření produktů)</h2>
+  {% if license_detail.usable_for_creation %}
+  <p>Licence je ověřená, šablonu lze při vytváření produktů vybrat
+  jménem (stored_mockup_templates). Zdroj:
+  {{ license_detail.license.source }}, licence:
+  {{ license_detail.license.license }}.</p>
+  {% else %}
+  <p class="muted">Šablonu zatím nelze při vytváření produktů použít:
+  {{ license_detail.blockers | join('; ') }}. Doplň původ a licenci;
+  doklad ulož do skladu, archivu nebo data/ projektu a zadej jeho cestu.</p>
+  {% endif %}
+  <form method="post" action="/mockups/editor/license">
+    <input type="hidden" name="template" value="{{ name }}">
+    <label>Zdroj šablony
+      <input name="source" required
+             value="{{ license_detail.license.source if license_detail.license else '' }}"
+             placeholder="např. vlastní generování / Creative Fabrica / název balíčku">
+    </label>
+    <label>Autor
+      <input name="author"
+             value="{{ license_detail.license.author if license_detail.license else '' }}">
+    </label>
+    <label>Licence
+      <input name="license" required
+             value="{{ license_detail.license.license if license_detail.license else '' }}"
+             placeholder="např. vlastní šablona / Subscription License">
+    </label>
+    <label>URL licence
+      <input name="license_url"
+             value="{{ license_detail.license.license_url if license_detail.license else '' }}">
+    </label>
+    <label>Cesta k dokladu licence
+      <input name="proof_path" required
+             value="{{ license_detail.license.proof_path if license_detail.license else '' }}"
+             placeholder="data/… nebo cesta ve skladu/archivu">
+    </label>
+    <label>Povolené použití
+      <input name="allowed_use" required
+             value="{{ license_detail.license.allowed_use if license_detail.license else 'prodej digitálního wall-art produktu' }}">
+    </label>
+    <label>Ověřeno dne
+      <input name="verified_on" type="date"
+             value="{{ license_detail.license.verified_on if license_detail.license else '' }}">
+    </label>
+    <label>Omezení
+      <input name="restrictions"
+             value="{{ license_detail.license.restrictions if license_detail.license else '' }}">
+    </label>
+    <button class="btn secondary" type="submit">Uložit licenci šablony</button>
   </form>
 
   {% if configured %}
