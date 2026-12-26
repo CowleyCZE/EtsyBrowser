@@ -241,7 +241,7 @@ def research_prompt(theme: str = "") -> dict:
 
 
 @mcp_tool("research_start")
-def research_start(theme: str = "", dry_run: bool = False,
+def research_start(theme: str = "", dry_run: bool = True,
                    idempotency_key: str = "") -> dict:
     """Spustí samotný průzkum trhu jako úlohu; vrací job_id.
 
@@ -311,7 +311,7 @@ def research_import(text: str, dry_run: bool = False,
 
 
 @mcp_tool("research_build_bundle")
-def research_build_bundle(research_id: str, dry_run: bool = False,
+def research_build_bundle(research_id: str, dry_run: bool = True,
                           idempotency_key: str = "") -> dict:
     """Vytvoří bundle z uloženého/importovaného průzkumu jako úlohu.
 
@@ -351,7 +351,7 @@ def research_build_bundle(research_id: str, dry_run: bool = False,
 # ---------------------------------------------------------------------------
 
 @mcp_tool("generation_bundle_start")
-def generation_bundle_start(theme: str = "", dry_run: bool = False,
+def generation_bundle_start(theme: str = "", dry_run: bool = True,
                             idempotency_key: str = "") -> dict:
     """Vygeneruje bundle (průzkum + obrazy + mockupy + SEO) jako úlohu.
 
@@ -378,7 +378,7 @@ def generation_bundle_start(theme: str = "", dry_run: bool = False,
 @mcp_tool("generation_variants_start")
 def generation_variants_start(prompt: str, count: int = 3,
                               purpose: str = "variant",
-                              dry_run: bool = False,
+                              dry_run: bool = True,
                               idempotency_key: str = "") -> dict:
     """Vygeneruje 2–4 varianty návrhu, nebo pozadí mockupů, jako úlohu.
 
@@ -421,7 +421,7 @@ def generation_variants_start(prompt: str, count: int = 3,
 
 @mcp_tool("generation_solo_start")
 def generation_solo_start(files: list[str] | None = None,
-                          dry_run: bool = False,
+                          dry_run: bool = True,
                           idempotency_key: str = "") -> dict:
     """Zpracuje obrázky vstupní fronty na Single produkty (SOLO) jako úlohu.
 
@@ -456,7 +456,7 @@ def generation_solo_start(files: list[str] | None = None,
 
 @mcp_tool("generation_topics_start")
 def generation_topics_start(topics: dict[str, str],
-                            dry_run: bool = False,
+                            dry_run: bool = True,
                             idempotency_key: str = "") -> dict:
     """Uloží témata k souborům fronty a spustí jejich SOLO zpracování.
 
@@ -511,7 +511,7 @@ def _prompts_counts(data: dict) -> dict:
 
 
 @mcp_tool("generation_list_start")
-def generation_list_start(dry_run: bool = False,
+def generation_list_start(dry_run: bool = True,
                           idempotency_key: str = "") -> dict:
     """Vygeneruje produkty podle data/prompts.json jako úlohu.
 

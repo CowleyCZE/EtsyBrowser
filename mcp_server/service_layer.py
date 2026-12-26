@@ -980,7 +980,7 @@ def _seo_prompt(theme: str, visual_style: str) -> str:
 
 @mcp_tool("start_seo_generation")
 def start_seo_generation(theme: str, visual_style: str = "",
-                         dry_run: bool = False,
+                         dry_run: bool = True,
                          idempotency_key: str = "") -> dict:
     """Spustí generování SEO textů (Groq) jako úlohu; vrací job_id.
 
@@ -1013,7 +1013,7 @@ def start_seo_generation(theme: str, visual_style: str = "",
 @mcp_tool("start_image_generation")
 def start_image_generation(prompt: str, width: int = 0, height: int = 0,
                            model: str = "", seed: int = 0,
-                           dry_run: bool = False,
+                           dry_run: bool = True,
                            idempotency_key: str = "") -> dict:
     """Spustí generování obrázku (Pollinations) jako úlohu; vrací job_id.
 
@@ -1376,7 +1376,7 @@ def _draft_job(product_dir: str) -> str:
 
 
 @mcp_tool("start_etsy_sync")
-def start_etsy_sync(dry_run: bool = False,
+def start_etsy_sync(dry_run: bool = True,
                     idempotency_key: str = "") -> dict:
     """Stáhne listingy z Etsy a aktualizuje lokální evidenci; vrací job_id.
 
