@@ -556,3 +556,18 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   Research dělá majitel ručně na free účtu (rozpočet 0 €). Návod
   pro začátečníka, limity free plánu a soukromí:
   `docs/gemini-deep-research.md`.
+
+## 26. 12. 2026 — Uzavření bodů 143 a 144
+
+- Bod 143 uzavřen: commit `c3e2758` nasazený na notebooku (součást
+  špičky `6b75a47`, GUI 8080, DB v15), majitel prohlásil vlastní
+  původ všech 13 šablon, licence zaregistrovaná a živě ověřeno
+  13/13 `usable_for_creation`. Kanonické obálky `x/y/w/h`
+  z editoru u `sablona_byt_2`, `sablona_byt_4` a
+  `sablona_luxus_1` zapsány do `data/mockup_templates.json`
+  v mainu, aby lokální normalizace neblokovala aktualizace.
+- Bod 144 uzavřen: commit `c373b9c` nasazený spolu s auditními
+  commity ETS-01–04 (notebook na `6b75a47`, 242 write nástrojů),
+  prompt/list i import dry-run živě ověřené a první ruční rešerše
+  majitele z Gemini Deep Research uložená přes GUI
+  (`research_run_id` 4, 44 811 znaků, 49 zdrojových URL).
