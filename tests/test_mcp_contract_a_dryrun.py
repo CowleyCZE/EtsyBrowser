@@ -47,9 +47,16 @@ def test_x_a_d_nastroje_maji_vychozi_dry_run_true():
         "X/D nástroje bez výchozího dry_run=True: " + ", ".join(offenders))
 
 
+# Dvoufázové nástroje, které registr rizik řadí do W (lokální zápis),
+# ne X/D – dvoufázovost u nich plyne z destruktivního úklidu souborů,
+# ne z externího přístupu. Výjimka je vědomá, viz docs/evidence-generovani.md.
+CONFIRM_W_VYJIMKY = {"manager_generation_retention_cleanup"}
+
+
 def test_confirm_nastroje_maji_confirm_token_a_jsou_x_nebo_d():
     for name in sorted(access.CONFIRM_TOOLS):
-        assert access.TOOL_RISK[name] in ("X", "D"), name
+        if name not in CONFIRM_W_VYJIMKY:
+            assert access.TOOL_RISK[name] in ("X", "D"), name
         assert "confirm_token" in _signature(name).parameters, name
 
 
