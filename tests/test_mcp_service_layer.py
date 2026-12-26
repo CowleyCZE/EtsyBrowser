@@ -202,7 +202,7 @@ def test_seo_generovani_jako_ukola_s_mockem(manager_db, tmp_path, monkeypatch):
                                                 log_dir=tmp_path))
 
     result = service_layer.call_tool("start_seo_generation",
-                                     {"theme": "Botanical"})
+                                     {"theme": "Botanical", "dry_run": False})
     assert result.ok, result.error
     job_id = result.data["job_id"]
     assert job_id
@@ -230,7 +230,8 @@ def test_seo_generovani_bez_klice_selze_do_ukolu(manager_db, tmp_path, monkeypat
                         lambda: jobs.JobManager(history_path=tmp_path / "jobs.json",
                                                 log_dir=tmp_path))
 
-    result = service_layer.call_tool("start_seo_generation", {"theme": "Test"})
+    result = service_layer.call_tool("start_seo_generation",
+                                    {"theme": "Test", "dry_run": False})
     assert result.ok, result.error
     job_id = result.data["job_id"]
 
@@ -267,7 +268,7 @@ def test_generovani_obrazku_jako_ukola_s_mockem(manager_db, tmp_path, monkeypatc
 
     result = service_layer.call_tool("start_image_generation",
                                      {"prompt": "botanical wall art", "width": 512,
-                                      "height": 512})
+                                      "height": 512, "dry_run": False})
     assert result.ok, result.error
     job_id = result.data["job_id"]
 
