@@ -447,3 +447,10 @@ zneplatnění uniklého klíče, rotace údajů a živá ověření na Etsy).
 ## 📜 Licence
 
 MIT License
+
+## Mapa modulů a pravidla pro agenty
+
+- Mapa modulů (produkty, mockupy, SEO, objednávky a účetní export, GUI,
+  MCP server, autonomní nástroje): [docs/mapa-modulu.md](./docs/mapa-modulu.md)
+- Příkazy pro spuštění/testy a bezpečnostní pravidla: [AGENTS.md](./AGENTS.md)
+- Rozhodnutí o uzavřeném PR #2: [docs/rozhodnuti-pr2.md](./docs/rozhodnuti-pr2.md)
