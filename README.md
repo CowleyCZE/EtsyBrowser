@@ -84,7 +84,7 @@ vypnout env proměnnou. Vystavení pro Muse jen cestou `/mcp` přes
 Tailscale Serve: `bash deploy/muse-setup.sh` a
 [docs/muse-ovladani-navod.md](./docs/muse-ovladani-navod.md); napojení
 dalších klientů: [docs/mcp-a-ai-konektory.md](./docs/mcp-a-ai-konektory.md).
-246 nástrojů (R116/W92/X31/D7; write scope 239) pokrývá výrobu, produkty/mockupy,
+249 nástrojů (R118/W93/X31/D7; write scope 242) pokrývá výrobu, produkty/mockupy,
 manager zápisy, živý Etsy, přenos souborů (chunk upload/download
 s hashem a karanténou), šifrovanou zálohu na Google Drive
 i vzdálenou aktualizaci a body 135–142: autonomní politiku s kill
@@ -315,6 +315,7 @@ python -m src.uploader --mode single --product-id 1
 | [docs/testovaci-strategie.md](./docs/testovaci-strategie.md) | Offline testy a baseline |
 | [docs/changelog-systemu.md](./docs/changelog-systemu.md) | Verzování dokumentu systému |
 | [docs/autonomie-a-provoz.md](./docs/autonomie-a-provoz.md) | Autonomní politika, pipeline, delivery, scheduler, objednávky, QC, experimenty a limity majitele (body 135–142) |
+| [docs/gemini-deep-research.md](./docs/gemini-deep-research.md) | Gemini Deep Research jako ruční bezplatný zdroj rešerší: generátor zadání a import zprávy v GUI `/manager/research` (bod 144) |
 | [docs/audit-funkci-2026-12-22.md](./docs/audit-funkci-2026-12-22.md) | Audit funkcí GUI vs. MCP (body 91–119) |
 | [docs/cloudove-zalohy.md](./docs/cloudove-zalohy.md) | Šifrovaná záloha na Google Drive přes rclone, retence a test obnovy |
 | [docs/navstevnost-analytika.md](./docs/navstevnost-analytika.md) | Snapshot návštěvnosti z Etsy Stats, dimenze, dashboard a týdenní rytmus |

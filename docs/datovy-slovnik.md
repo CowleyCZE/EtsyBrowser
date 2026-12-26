@@ -530,7 +530,13 @@ Zdroj plnění: import složek skladu podle SKU (`import_products`) / evidence p
 | `evidence_profile` | TEXT | ano | legacy/direct_generation (v11, bod 125) |
 
 ### `research_runs`
-Zdroj plnění: import uložených výzkumů (`import_research_runs`).
+Zdroj plnění: import uložených výzkumů (`import_research_runs`) a ruční
+rešerše Gemini Deep Research (`manager.gemini_research`, bod 144) se
+`source='gemini_deep_research'`; u nich je v `parameters` JSON celý text
+zprávy, URL zdrojů (`source_urls`, případně `sources_missing`),
+`content_sha256` a šablona/trh/jazyk, `result_file_path` je
+`gemini_deep_research:<sha256>` (idempotence importu) a `run_at` datum
+rešerše. Postup: [gemini-deep-research.md](./gemini-deep-research.md).
 | Pole | Typ | Povinné | Vazba / poznámka |
 |---|---|---|---|
 | `id` | INTEGER | ano | primární klíč |

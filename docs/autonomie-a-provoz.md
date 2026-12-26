@@ -2,8 +2,8 @@
 
 Stav: lokálně implementováno 25. 12. 2026, čeká na push, nasazení na
 notebook a živé ověření. Aktuální cílový stav po nasazení: DB schéma
-**v15**, **246 MCP nástrojů (R116/W92/X31/D7)**, write scope vidí
-**239**, GUI má **97 rout** včetně `/manager/autonomy`.
+**v15**, **249 MCP nástrojů (R118/W93/X31/D7)**, write scope vidí
+**242**, GUI má **99 rout** včetně `/manager/autonomy`.
 
 „Plná autonomie“ zde neznamená neomezenou volnost. Majitel jednou
 nastaví a v GUI aktivuje politiku s limity; systém uvnitř nich pracuje

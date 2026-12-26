@@ -535,3 +535,24 @@ změna doložená (kód, dokument nebo commit). Pracovní název celku
   fail-closed odmítne; starých 13 šablon tak čeká na doložení
   majitelem. Počet MCP nástrojů se nemění (246, write scope 239),
   GUI má 97 rout.
+
+## 26. 12. 2026 — Bod 144 Gemini Deep Research jako ruční zdroj rešerší
+
+- Nový `manager/gemini_research.py`: šablony zadání pro trendy,
+  konkurenci a SEO/niche otázky wall-artu pro evropský trh (povinné
+  citace s URL a datum) a import hotové zprávy do `research_runs`
+  se `source='gemini_deep_research'` bez migrace schématu; text,
+  URL zdrojů a metadata v `parameters` JSON, idempotence přes
+  SHA-256 obsahu, zpráva bez zdrojů se jen označí.
+- GUI `/manager/research`: generátor zadání ke zkopírování, import
+  vloženého textu/Markdownu nebo `.md`/`.txt` exportu z Google Docs
+  a seznam uložených rešerší (99 GUI rout).
+- Tři MCP nástroje `manager_gemini_research_prompt` (R),
+  `manager_gemini_research_import` (W, dry-run) a
+  `manager_gemini_research_list` (R); celkem 249 nástrojů
+  (R118/W93/X31/D7), write scope 242, katalog a pokrytí GUI
+  aktualizované.
+- Žádné API, API klíč ani automatizace prohlížeče: běh Deep
+  Research dělá majitel ručně na free účtu (rozpočet 0 €). Návod
+  pro začátečníka, limity free plánu a soukromí:
+  `docs/gemini-deep-research.md`.

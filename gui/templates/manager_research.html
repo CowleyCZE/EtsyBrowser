@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}Rešerše Gemini Deep Research – EtsyBrowser{% endblock %}
+{% block content %}
+<h1>Rešerše: Gemini Deep Research</h1>
+<p class="muted">Ruční bezplatný zdroj rešerší (bod 144): tady si vygeneruješ
+zadání, spustíš ho sám v aplikaci Gemini (Deep Research) a hotovou zprávu
+sem vložíš nebo nahraješ. Uloží se do databáze řídicí vrstvy jako výzkum
+se zdrojem <code>gemini_deep_research</code>. Žádné API ani klíč se
+nepoužívá. Postup krok za krokem: <code>docs/gemini-deep-research.md</code>.
+Do Gemini neposílej citlivá data a citace zprávy před použitím v SEO
+nebo výrobě ověř — rešerše nenahrazuje licenční evidenci ani schválení
+výroby.</p>
+
+<h2>1. Vygenerovat zadání</h2>
+<form method="get" action="/manager/research">
+  <label>Šablona
+    <select name="template_kind">
+      {% for t in templates %}
+      <option value="{{ t.kind }}" {% if t.kind == template_kind %}selected{% endif %}>{{ t.label }} — {{ t.description }}</option>
+      {% endfor %}
+    </select>
+  </label><br>
+  <label>Téma / dotaz
+    <input type="text" name="topic" value="{{ topic }}" size="80"
+           placeholder="např. japandi botanical wall art pro obývací pokoj">
+  </label><br>
+  <label>Trh
+    <input type="text" name="market" value="{{ market }}" size="80">
+  </label><br>
+  <label>Jazyk
+    <input type="text" name="language" value="{{ language }}" size="80">
+  </label><br>
+  <button class="btn" type="submit">Vygenerovat zadání</button>
+</form>
+
+{% if prompt %}
+<h3>Zadání pro Gemini Deep Research</h3>
+<p class="muted">Zkopíruj zadání, v Gemini zapni Deep Research, vlož ho
+a počkej na hotovou zprávu.</p>
+<textarea id="gemini-prompt" readonly rows="18"
+          style="width:100%;font-family:monospace;font-size:12px">{{ prompt }}</textarea><br>
+<button class="btn" type="button" id="copy-gemini-prompt">Zkopírovat zadání</button>
+<span class="muted" id="copy-gemini-done"></span>
+<script>
+  document.getElementById('copy-gemini-prompt').addEventListener('click', function () {
+    var box = document.getElementById('gemini-prompt');
+    var done = function () {
+      document.getElementById('copy-gemini-done').textContent = 'Zkopírováno.';
+    };
+    box.select();
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(box.value).then(done, function () {
+        document.execCommand('copy'); done();
+      });
+    } else {
+      document.execCommand('copy'); done();
+    }
+  });
+</script>
+{% endif %}
+
+<h2>2. Importovat hotovou zprávu</h2>
+<p class="muted">Vlož text zprávy (Markdown) z Gemini, nebo nahraj export
+z Google Docs jako soubor .md/.txt. Stačí jedno z toho; když vyplníš
+obojí, použije se soubor. Opakovaný import téže zprávy duplicitu
+nevytvoří.</p>
+<form method="post" action="/manager/research/import" enctype="multipart/form-data">
+  <label>Dotaz / téma rešerše
+    <input type="text" name="query" value="{{ topic }}" size="80" required>
+  </label><br>
+  <label>Datum rešerše
+    <input type="date" name="run_at" value="{{ today }}" required>
+  </label>
+  <label>Šablona
+    <select name="template_kind">
+      <option value="">— bez šablony —</option>
+      {% for t in templates %}
+      <option value="{{ t.kind }}" {% if t.kind == template_kind %}selected{% endif %}>{{ t.label }}</option>
+      {% endfor %}
+    </select>
+  </label><br>
+  <label>Trh
+    <input type="text" name="market" value="{{ market }}" size="80">
+  </label><br>
+  <label>Jazyk
+    <input type="text" name="language" value="{{ language }}" size="80">
+  </label><br>
+  <label>Text zprávy<br>
+    <textarea name="report_text" rows="14"
+              style="width:100%;font-family:monospace;font-size:12px"
+              placeholder="Sem vlož celou zprávu z Gemini Deep Research včetně zdrojů…"></textarea>
+  </label><br>
+  <label>…nebo soubor exportu (.md/.txt)
+    <input type="file" name="report_file" accept=".md,.txt,text/markdown,text/plain">
+  </label><br>
+  <button class="btn" type="submit">Uložit rešerši</button>
+</form>
+
+<h2>Uložené Gemini rešerše</h2>
+{% if not db_exists %}
+<p class="muted">Databáze řídicí vrstvy zatím neexistuje. Vznikne uložením
+první rešerše výše, nebo importem na stránce
+<a href="/manager">Řídicí vrstva</a>.</p>
+{% elif reports %}
+<table>
+  <thead><tr><th>Datum</th><th>Dotaz</th><th>Šablona</th><th>Zdroje</th><th>Velikost</th></tr></thead>
+  <tbody>
+  {% for r in reports %}
+    <tr>
+      <td>{{ r.run_at }}</td>
+      <td>{{ r.query }}</td>
+      <td>{{ r.template_kind or "—" }}</td>
+      <td>{% if r.sources_missing %}<span class="muted">⚠ bez URL zdrojů</span>
+          {% else %}{{ r.source_urls|length }}{% endif %}</td>
+      <td>{{ r.char_count or "?" }} znaků</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Zatím žádná uložená Gemini rešerše.</p>
+{% endif %}
+{% endblock %}

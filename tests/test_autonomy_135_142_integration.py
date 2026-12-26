@@ -43,10 +43,10 @@ def test_migrace_v15_zalozi_tabulky_a_vypnute_vychozi(tmp_path):
 
 
 def test_mcp_registrace_pocty_a_bez_aktivace_politiky():
-    assert len(service_layer.TOOLS) == 246
+    assert len(service_layer.TOOLS) == 249
     assert Counter(access.TOOL_RISK.values()) == {
-        "R": 116, "W": 92, "X": 31, "D": 7}
-    assert len(access.tools_for_scope("write")) == 239
+        "R": 118, "W": 93, "X": 31, "D": 7}
+    assert len(access.tools_for_scope("write")) == 242
     assert "manager_autonomy_policy_activate" not in service_layer.TOOLS
     assert "manager_autonomy_kill_switch_release" not in service_layer.TOOLS
     catalog = json.loads(

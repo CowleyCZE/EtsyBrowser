@@ -40,6 +40,7 @@ NAV = [
     ("/products", "Sklad produktů"),
     ("/manager", "Řídicí vrstva"),
     ("/manager/opportunities", "Příležitosti"),
+    ("/manager/research", "Rešerše (Gemini)"),
     ("/manager/approvals", "Schválení"),
     ("/manager/candidates", "Kandidáti"),
     ("/manager/analytics", "Analytika"),
@@ -222,6 +223,115 @@ def manager_import(request: Request):
     data = manager_queries.overview()
     return _manager_render(request, "manager.html", data, category="",
                            status="", period="", import_report=report)
+
+
+# --- Řídicí vrstva: Gemini Deep Research, ruční rešerše (bod 144) ---
+@app.get("/manager/research", response_class=HTMLResponse)
+def manager_research_page(request: Request, template_kind: str = "trend",
+                          topic: str = "", market: str = "",
+                          language: str = ""):
+    """Generátor zadání + importér zprávy + seznam uložených rešerší.
+
+    Běh Deep Research je ruční v prohlížeči majitele (free plán, žádné
+    API); stránka jen připraví zadání a uloží hotovou zprávu do
+    research_runs. Seznam se čte read-only, databázi nezakládá.
+    """
+    from manager import gemini_research, queries as manager_queries
+
+    market = market.strip() or gemini_research.DEFAULT_MARKET
+    language = language.strip() or gemini_research.DEFAULT_LANGUAGE
+    prompt = ""
+    if topic.strip():
+        try:
+            prompt = gemini_research.build_prompt(
+                template_kind, topic, market=market, language=language)
+        except ValueError as exc:
+            return redirect("/manager/research", str(exc), "bad")
+    db_path = manager_queries.manager_db_path()
+    db_exists = db_path.is_file() and db_path.stat().st_size > 0
+    reports = []
+    if db_exists:
+        from manager import db as manager_db
+
+        try:
+            conn = manager_db.connect(db_path)
+            try:
+                reports = gemini_research.list_reports(conn, limit=20)
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001 - stránka nesmí spadnout
+            logger.exception("Seznam Gemini rešerší selhal")
+            return _manager_error_page(request, _MANAGER_DB_ERROR)
+    return render(
+        request, "manager_research.html",
+        templates=gemini_research.template_kinds(),
+        template_kind=template_kind, topic=topic, market=market,
+        language=language, prompt=prompt, reports=reports,
+        db_exists=db_exists, today=datetime.now().date().isoformat())
+
+
+@app.post("/manager/research/import")
+async def manager_research_import(request: Request):
+    """Uloží zprávu z Gemini Deep Research do research_runs (bod 144).
+
+    Text z formuláře, nebo nahraný export .md/.txt (soubor má
+    přednost). Validace i idempotence jsou v manager.gemini_research;
+    chyba se ukáže jako flash, ne 500.
+    """
+    from manager import (db as manager_db, gemini_research,
+                         queries as manager_queries)
+
+    form = await request.form()
+    report_text = str(form.get("report_text", ""))
+    upload = form.get("report_file")
+    if upload is not None and getattr(upload, "filename", ""):
+        raw = await upload.read()
+        if len(raw) > gemini_research.MAX_REPORT_CHARS * 4:
+            return redirect(
+                "/manager/research",
+                "Nahraný soubor je příliš velký; zkrať zprávu, nebo ji "
+                "vlož jako text.", "bad")
+        try:
+            report_text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return redirect(
+                "/manager/research",
+                "Soubor nejde přečíst jako UTF-8 text; exportuj zprávu "
+                "z Google Docs jako Markdown/text, nebo ji vlož ručně.",
+                "bad")
+    db_path = manager_queries.manager_db_path()
+    try:
+        manager_db.migrate(db_path)
+        conn = manager_db.connect(db_path)
+        try:
+            result = gemini_research.import_report(
+                conn,
+                query=str(form.get("query", "")),
+                report_text=report_text,
+                run_at=str(form.get("run_at", "")),
+                template_kind=str(form.get("template_kind", "")),
+                market=str(form.get("market", "")),
+                language=str(form.get("language", "")),
+                imported_via="gui")
+        finally:
+            conn.close()
+    except ValueError as exc:
+        return redirect("/manager/research", str(exc), "bad")
+    except Exception:  # noqa: BLE001 - srozumitelná chyba místo 500
+        logger.exception("Import Gemini rešerše selhal")
+        return redirect("/manager/research", _MANAGER_DB_ERROR, "bad")
+    if result["duplicate"]:
+        message = (f"Rešerše #{result['research_run_id']} už v databázi "
+                   "je; duplicita nevznikla.")
+    else:
+        message = (f"Rešerše uložena jako výzkum "
+                   f"#{result['research_run_id']} "
+                   f"({len(result['source_urls'])} zdrojů).")
+    if result["sources_missing"]:
+        message += (" Pozor: zpráva nemá URL zdrojů — citace doplň "
+                    "a ověř ručně.")
+        return redirect("/manager/research", message, "warn")
+    return redirect("/manager/research", message)
 
 
 # --- Řídicí vrstva: fronta příležitostí podle skóre (bod 33) ---

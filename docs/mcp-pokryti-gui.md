@@ -1,14 +1,14 @@
-# Pokrytí GUI funkcí MCP nástroji (body 116–134)
+# Pokrytí GUI funkcí MCP nástroji (body 116–144)
 
-Tabulka mapuje **všechny routy `gui/app.py`** (97 rout `@app.get`/`@app.post`
-+ mount `/static`, stav po bodu 134) na MCP nástroj, nebo na zdůvodněnou
+Tabulka mapuje **všechny routy `gui/app.py`** (99 rout vč. mountu
+`/static`, stav po bodu 144) na MCP nástroj, nebo na zdůvodněnou
 výjimku. Žádný řádek není prázdný: funkce, které přes MCP záměrně nejdou,
 mají v sloupci „MCP nástroj / výjimka“ důvod a v poznámce náhradní cestu.
 
 Legenda původu nástroje:
 
 - bez značky — existující nástroj (`mcp_server/service_layer.py`, body do 112),
-- `(113)` až `(134)` — nový nástroj fází 3a–5 a bodů 125–134
+- `(113)` až `(144)` — nový nástroj fází 3a–5 a bodů 125–144
   (`tools_production.py`, `tools_products.py`, `tools_manager.py`,
   `tools_etsy.py`, `tools_files.py`, `tools_system.py`),
 - **VÝJIMKA** — vědomě bez MCP nástroje (rozhodování schválení, OAuth,
@@ -25,6 +25,8 @@ a schvalovací/licenční brány řídicí vrstvy platí stejně jako v GUI.
 | `GET /` | Přehled (dashboard, poslední úlohy) | `dashboard` (116), `jobs_list` | Agregace skladu/fronty/tokenu/úloh/watchdogu vč. posledního sync reportu. |
 | `GET /manager` | Přehled řídicí vrstvy s filtry | `manager_overview` | Filtry kategorie/stav/období stejně jako stránka. |
 | `POST /manager/import` | Import skladu, souborů a výzkumů do DB | `manager_import_products`, `manager_import_product_files`, `manager_import_research_runs` | Idempotentní; cesty jen uvnitř povolených kořenů (bod 102). |
+| `GET /manager/research` | Gemini Deep Research: generátor zadání a seznam uložených rešerší | `manager_gemini_research_prompt`, `manager_gemini_research_list` (144) | Běh rešerše je ruční v Gemini (free plán); žádná síť/API. |
+| `POST /manager/research/import` | Import zprávy z Gemini (text nebo .md/.txt export) do research_runs | `manager_gemini_research_import` (144) | W, dry-run/idempotence; soubor GUI = text zprávy přes MCP. |
 | `GET /manager/opportunities` | Fronta příležitostí podle skóre | `manager_opportunity_queue` | Zápisy příležitostí viz sekce bez GUI routy (115). |
 | `GET /manager/approvals` | Čekající schválení majitele | `manager_pending_approvals` | Žádost zakládá `manager_request_approval`. |
 | `POST /manager/approvals/{id}/decide` | Rozhodnutí o schválení | **VÝJIMKA** — rozhoduje jen majitel | MCP rozhodnutí nevystavuje; schválení/veto jen v GUI (owner authority). |

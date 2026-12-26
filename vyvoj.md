@@ -263,12 +263,16 @@ v MCP a propojení na Muse neexistuje.
 
 - [~] 143. Uložené šablony editoru mockupů při vytváření produktů: výběr jménem přes stored_mockup_templates v kompozici i mockupech z masteru (MCP i GUI kandidátů), rám z editoru (data/mockup_templates.json), registr licenční evidence data/mockup_template_licenses.json s SHA-256, mockup_templates/mockup_template_get hlásí license_status/usable_for_creation/blockers, mockup_template_save a GUI editor umí uložit license_evidence; šablona bez doloženého původu/licence se fail-closed odmítne | Priorita: P1 | Závislosti: 114, 127 | Ověření: tests/test_stored_mockup_templates.py (bez licence odmítnutí, registrace, kompozice+mockupy, MCP/GUI editor) + související sady; živě po nasazení ověřit seznam šablon a blockerů | Lokálně hotovo 26. 12. 2026, čeká push/nasazení; [MANUÁLNĚ] majitel doloží původ/licenci starých 13 šablon, do té doby nejsou použitelné
 
+## W. Gemini Deep Research jako ruční zdroj rešerší
+
+- [~] 144. Gemini Deep Research jako ruční bezplatný zdroj rešerší (ne API, rozpočet 0 €): manager/gemini_research.py se šablonami zadání (trendy/konkurence/SEO, evropský trh, povinné citace a datum), validací importu (dotaz, datum, limit 200 000 znaků, URL zdrojů, zpráva bez zdrojů jen označená) a idempotencí přes SHA-256 obsahu do stávající tabulky research_runs se source=gemini_deep_research bez migrace schématu (sdílený zápis importer.upsert_research_run); GUI /manager/research (generátor zadání ke zkopírování, import vloženého textu/Markdownu nebo .md/.txt exportu z Google Docs, seznam rešerší); MCP manager_gemini_research_prompt/list (R) a manager_gemini_research_import (W, dry-run), celkem 249 nástrojů (R118/W93/X31/D7, write scope 242), katalog a pokrytí GUI aktualizované; dokumentace docs/gemini-deep-research.md (ruční postup pro začátečníka, limity free plánu, soukromí, ověření citací) | Priorita: P2 | Závislosti: 25, 115 | Ověření: tests/test_gemini_research.py (šablona trh/jazyk/datum/citace, idempotentní import, odmítnutí prázdné/příliš velké zprávy, označení zprávy bez zdrojů, GUI/MCP offline) + celá sada a ruff; živě po nasazení ověřit dostupnost Deep Research na free účtu a jednu zkušební rešerši v GUI | Lokálně hotovo 26. 12. 2026, čeká push/nasazení; [MANUÁLNĚ] majitel ověří Deep Research na svém free účtu a provede první rešerši ručně v prohlížeči
+
 ## Statistika
 
-- Celkem bodů: 143 (67 hotových archivováno, historie zůstává v gitu; naposledy bod 84 archivován 22. 12. 2026 při auditu funkcí)
+- Celkem bodů: 144 (67 hotových archivováno, historie zůstává v gitu; naposledy bod 84 archivován 22. 12. 2026 při auditu funkcí)
 - P1: 60
-- P2: 52
+- P2: 53
 - P3: 12
-- [MANUÁLNĚ]: 18
+- [MANUÁLNĚ]: 19
 - [ČEKÁ NA ROZHODNUTÍ UŽIVATELE]: 0 (body 7, 9 a 13 rozhodnuty 12. 12. 2026)
-- Stav k 25. 12. 2026: body 135–142 implementované, pushnuté a nasazené (1e510f9 + 6b948dc, DB v15); 135–142 uzavřené po živém ověření Drive delivery i objednávek/recenzí
+- Stav k 26. 12. 2026: bod 144 implementovaný lokálně (Gemini Deep Research, 249 MCP nástrojů), čeká push, nasazení na notebook a ruční ověření majitelem

@@ -132,9 +132,9 @@ def test_mcp_seed_snapshoty_health_a_katalog(manager_db, monkeypatch):
     assert health.data["summary"]["products"] == 1
     assert health.data["fee_rates"]["status"] == "ok"
 
-    assert len(service_layer.TOOLS) == 246
+    assert len(service_layer.TOOLS) == 249
     assert Counter(access.TOOL_RISK.values()) == {
-        "R": 116, "W": 92, "X": 31, "D": 7}
+        "R": 118, "W": 93, "X": 31, "D": 7}
     assert access.TOOL_RISK["manager_fee_rates_seed_cz"] == "W"
     assert access.TOOL_RISK[
         "manager_listing_api_snapshots_collect"] == "X"

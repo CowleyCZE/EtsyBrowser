@@ -96,7 +96,7 @@ Manuální body a jejich stav eviduje `vyvoj.md`.
 
 ## Autonomie, scheduler a watchdog (body 135–142)
 
-- Po nasazení ověř health: DB schéma v15, 246 nástrojů celkem a 239
+- Po nasazení ověř health: DB schéma v15, 249 nástrojů celkem a 242
   pro write scope, GUI `/manager/autonomy`, žádná aktivní politika a
   všechny scheduler úlohy vypnuté.
 - Aktivaci politiky, zvýšení limitů a uvolnění kill switche dělá jen

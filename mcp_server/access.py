@@ -183,6 +183,9 @@ TOOL_RISK: Dict[str, str] = {
     "manager_listing_api_snapshots_list": "R",
     "manager_listing_api_snapshots_increments": "R",
     "manager_listing_health": "R",
+    # Bod 144 Gemini Deep Research (ruční rešerše, bez sítě/API)
+    "manager_gemini_research_prompt": "R",
+    "manager_gemini_research_list": "R",
     # W
     "manager_keyword_add": "W",
     "manager_keyword_update": "W",
@@ -235,6 +238,7 @@ TOOL_RISK: Dict[str, str] = {
     "manager_listing_link_mark_unverified": "W",
     "manager_pending_sync_resolve": "W",
     "manager_fee_rates_seed_cz": "W",
+    "manager_gemini_research_import": "W",
     "manager_listing_api_snapshots_collect": "X",
     # D
     "manager_keyword_delete": "D",

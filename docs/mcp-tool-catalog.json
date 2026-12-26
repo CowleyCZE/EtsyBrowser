@@ -1715,6 +1715,62 @@
       "description": "Kurz USD/EUR z ECB/Frankfurteru s cache a evidencí zdroje (R)."
     },
     {
+      "name": "manager_gemini_research_import",
+      "risk": "W",
+      "scopes": [
+        "admin",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": true,
+      "idempotency_key": true,
+      "description": "Import hotové zprávy Gemini Deep Research do research_runs (W, bod 144)."
+    },
+    {
+      "name": "manager_gemini_research_list",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Uložené Gemini Deep Research rešerše z research_runs (R, bod 144)."
+    },
+    {
+      "name": "manager_gemini_research_prompt",
+      "risk": "R",
+      "scopes": [
+        "admin",
+        "read",
+        "write"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "confirm_required": false,
+      "dry_run": false,
+      "idempotency_key": false,
+      "description": "Zadání pro ruční Gemini Deep Research rešerši (R, bod 144)."
+    },
+    {
       "name": "manager_generation_asset_evidence_add",
       "risk": "W",
       "scopes": [

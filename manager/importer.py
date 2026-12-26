@@ -473,6 +473,39 @@ def _research_run_at(path: Path, data: dict) -> str:
     return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def upsert_research_run(conn: sqlite3.Connection, *, query: str,
+                        parameters: str, result_file_path: str,
+                        source: str, run_at: str,
+                        update_existing: bool = True) -> dict:
+    """Sdílený idempotentní zápis do research_runs (body 25 a 144).
+
+    Klíčem je (result_file_path, run_at) — u souborových výzkumů cesta
+    k JSON, u ručních rešerší (Gemini Deep Research) hash obsahu.
+    S ``update_existing`` se existující záznam aktualizuje (re-import
+    souboru), bez něj se vrátí beze změny jako duplicita. Commit je na
+    volajícím (dávkový import commitne jednou na konci).
+    """
+    existing = conn.execute(
+        "SELECT id FROM research_runs WHERE result_file_path = ? AND run_at = ?",
+        (result_file_path, run_at)).fetchone()
+    if existing:
+        if update_existing:
+            conn.execute(
+                "UPDATE research_runs SET query = ?, parameters = ?, source = ? "
+                "WHERE id = ?",
+                (query, parameters, source, existing[0]))
+            return {"id": existing[0], "created": False, "duplicate": False,
+                    "updated": True}
+        return {"id": existing[0], "created": False, "duplicate": True,
+                "updated": False}
+    cursor = conn.execute(
+        "INSERT INTO research_runs (query, parameters, result_file_path, source, run_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (query, parameters, result_file_path, source, run_at))
+    return {"id": cursor.lastrowid, "created": True, "duplicate": False,
+            "updated": False}
+
+
 def import_research_runs(conn: sqlite3.Connection, directory: str | Path) -> dict:
     """Importuje uložené JSON výzkumy market_research do research_runs (bod 25).
 
@@ -507,19 +540,12 @@ def import_research_runs(conn: sqlite3.Connection, directory: str | Path) -> dic
             "keywords": data.get("keywords") or [],
             "schema_version": data.get("schema_version"),
         }, ensure_ascii=False)
-        existing = conn.execute(
-            "SELECT id FROM research_runs WHERE result_file_path = ? AND run_at = ?",
-            (str(path), run_at)).fetchone()
-        if existing:
-            conn.execute(
-                "UPDATE research_runs SET query = ?, parameters = ?, source = ? WHERE id = ?",
-                (query, parameters, source, existing[0]))
-            report["updated"] += 1
-        else:
-            conn.execute(
-                "INSERT INTO research_runs (query, parameters, result_file_path, source, run_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (query, parameters, str(path), source, run_at))
+        result = upsert_research_run(
+            conn, query=query, parameters=parameters,
+            result_file_path=str(path), source=source, run_at=run_at)
+        if result["created"]:
             report["created"] += 1
+        else:
+            report["updated"] += 1
     conn.commit()
     return report

@@ -3231,6 +3231,82 @@ def manager_listing_health(product_id: Optional[int] = None,
             product_id=product_id, sku=sku)
 
 
+@mcp_tool("manager_gemini_research_prompt")
+def manager_gemini_research_prompt(template_kind: str = "trend",
+                                   topic: str = "",
+                                   market: str = "",
+                                   language: str = "") -> dict:
+    """Zadání pro ruční Gemini Deep Research rešerši (R, bod 144).
+
+    Jen vygeneruje text zadání (trendy/konkurence/SEO, evropský trh,
+    povinné citace a datum) pro ruční běh v aplikaci Gemini; žádná
+    síť, API ani klíč. Bez tématu vrátí seznam šablon.
+    """
+    from manager import gemini_research
+
+    if not str(topic or "").strip():
+        return {"templates": gemini_research.template_kinds(),
+                "default_market": gemini_research.DEFAULT_MARKET,
+                "default_language": gemini_research.DEFAULT_LANGUAGE,
+                "prompt": None}
+    prompt = gemini_research.build_prompt(
+        template_kind, topic,
+        market=market or gemini_research.DEFAULT_MARKET,
+        language=language or gemini_research.DEFAULT_LANGUAGE)
+    return {"template_kind": template_kind, "topic": topic.strip(),
+            "prompt": prompt}
+
+
+@mcp_tool("manager_gemini_research_import")
+def manager_gemini_research_import(query: str, report_text: str,
+                                   run_at: str,
+                                   template_kind: str = "",
+                                   market: str = "",
+                                   language: str = "",
+                                   dry_run: bool = False,
+                                   idempotency_key: str = "") -> dict:
+    """Import hotové zprávy Gemini Deep Research do research_runs (W, bod 144).
+
+    Zpráva vznikla ručně v Gemini (free plán); nástroj ji jen ověří a
+    uloží se source=gemini_deep_research, datem a URL zdrojů.
+    Idempotentní podle hashe obsahu; zpráva bez zdrojů se uloží
+    označená sources_missing. Dry-run jen validuje, nic nezapisuje.
+    """
+    from manager import gemini_research
+
+    if dry_run:
+        data = gemini_research.validate_import(
+            query, report_text, run_at, template_kind)
+        return _plan(
+            "gemini_research_import", [],
+            query=data["query"], run_at=data["run_at"],
+            template_kind=data["template_kind"] or None,
+            source_urls=data["source_urls"],
+            sources_missing=data["sources_missing"],
+            content_sha256=data["content_sha256"],
+            char_count=data["char_count"])
+    with _write_conn() as conn:
+        return gemini_research.import_report(
+            conn, query=query, report_text=report_text, run_at=run_at,
+            template_kind=template_kind,
+            market=market or gemini_research.DEFAULT_MARKET,
+            language=language or gemini_research.DEFAULT_LANGUAGE,
+            imported_via="mcp")
+
+
+@mcp_tool("manager_gemini_research_list")
+def manager_gemini_research_list(limit: int = 20,
+                                 include_text: bool = False) -> dict:
+    """Uložené Gemini Deep Research rešerše z research_runs (R, bod 144)."""
+    from manager import gemini_research
+
+    with _read_conn() as conn:
+        reports = gemini_research.list_reports(
+            conn, limit=limit, include_text=include_text)
+    return {"source": gemini_research.SOURCE, "count": len(reports),
+            "reports": reports}
+
+
 # ---------------------------------------------------------------------------
 # Registr nástrojů bodu 115 (integrace v service_layer/access)
 # ---------------------------------------------------------------------------
@@ -3344,6 +3420,9 @@ TOOLS_115: Dict[str, Callable] = {
     "manager_listing_api_snapshots_increments":
         manager_listing_api_snapshots_increments,
     "manager_listing_health": manager_listing_health,
+    "manager_gemini_research_prompt": manager_gemini_research_prompt,
+    "manager_gemini_research_import": manager_gemini_research_import,
+    "manager_gemini_research_list": manager_gemini_research_list,
 }
 
 RISK_115: Dict[str, str] = {
@@ -3376,6 +3455,8 @@ RISK_115: Dict[str, str] = {
     "manager_listing_api_snapshots_list": "R",
     "manager_listing_api_snapshots_increments": "R",
     "manager_listing_health": "R",
+    "manager_gemini_research_prompt": "R",
+    "manager_gemini_research_list": "R",
     # W — lokální zápis
     "manager_keyword_add": "W",
     "manager_keyword_update": "W",
@@ -3427,6 +3508,7 @@ RISK_115: Dict[str, str] = {
     "manager_listing_link_mark_unverified": "W",
     "manager_pending_sync_resolve": "W",
     "manager_fee_rates_seed_cz": "W",
+    "manager_gemini_research_import": "W",
     # X — živé generování se spotřebou kvóty (bod 128)
     "manager_generation_cloudflare_generate": "X",
     "manager_listing_api_snapshots_collect": "X",
