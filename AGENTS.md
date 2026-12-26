@@ -1,3 +1,44 @@
+# AGENTS.md — EtsyBrowser
+
+Mapa modulů: `docs/mapa-modulu.md`. Rozhodnutí o uzavřeném PR #2:
+`docs/rozhodnuti-pr2.md`. Podrobnosti v README a `docs/`.
+
+## Spuštění
+
+```bash
+bash start.sh            # GUI (127.0.0.1:8080) + MCP server (8765); vytvoří .venv a nainstaluje závislosti
+pip install -r requirements.txt
+python -m gui            # jen GUI
+python -m mcp_server.server   # MCP/OpenAPI server (HTTP, port 8765)
+python -m mcp_server          # MCP stdio pro lokální CLI klienty
+```
+
+## Testy a ověření (offline)
+
+```bash
+python -m pytest tests
+ruff check . --select E9,F63,F7,F82
+```
+
+Testy nesmí volat živé Etsy/Groq/Pollinations/Cloudflare API;
+`tests/conftest.py` blokuje síť. Strategie: `docs/testovaci-strategie.md`.
+
+## Bezpečnostní pravidla
+
+- Tajemství patří jen do `.env` / `config.json` (nikdy do gitu, logů ani
+  odpovědí); vzor je `.env.example`. Klíče se neposílají do prohlížeče.
+- Živé akce na Etsy (publikace, změna ceny, mazání, odesílání kupujícím)
+  jen po potvrzení majitele přes schvalovací brány; brány nejdou vypnout
+  env proměnnou. Autonomie je výchozí vypnutá a aktivuje ji jen majitel
+  v GUI `/manager/autonomy`.
+- Hlavní cesta na Etsy je oficiální API; Selenium (`src/uploader.py`) je jen
+  omezený fallback bez stealth chování a každé použití se loguje
+  (`docs/audit-api-vs-selenium.md`).
+- Osobní údaje kupujících se neukládají (maskování v `manager/orders.py`);
+  navržené odpovědi se nikdy automaticky neodesílají.
+- Chybějící data se nevymýšlejí: neznámá hodnota zůstává neznámá
+  (`None`), blokery se hlásí majiteli.
+
 ## MCP/OpenAPI server (mcp_server/, port 8765)
 
 Hybridní server pro AI klienty (FastMCP `>=3.2,<4` dle requirements.txt): `/mcp` (Streamable HTTP), `/api/v1/*` REST
