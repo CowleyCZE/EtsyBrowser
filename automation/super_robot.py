@@ -2202,8 +2202,12 @@ def build_delivery_zips(product_dir: str, sku: str):
 
     out_dir = os.path.join(product_dir, "04_Delivery")
     os.makedirs(out_dir, exist_ok=True)
+    # Maž jen vlastní výstupy tohoto buildu; cizí ZIPy (např. candidate
+    # ZIP z přímého generování krytý licenční evidencí) musí zůstat,
+    # jinak licenční brána v create_listing fail-closed odmítne draft.
+    own_prefix = f"{sku}_Print_Files"
     for old in os.listdir(out_dir):
-        if old.lower().endswith(".zip"):
+        if old.startswith(own_prefix) and old.lower().endswith(".zip"):
             os.remove(os.path.join(out_dir, old))
 
     zip_paths = []

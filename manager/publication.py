@@ -217,6 +217,17 @@ def direct_generation_required(conn: sqlite3.Connection,
     return False
 
 
+def _is_delivery_zip(path: str) -> bool:
+    """True pro obalový ZIP v 04_Delivery (není finální asset licence).
+
+    Delivery ZIP je jen obal tiskových souborů, které licence kryje
+    jednotlivě; jeho hash se mění každým rebuildem, takže nesmí
+    blokovat licenční bránu (bug Galentine's 28. 12. 2026).
+    """
+    normalized = str(path or "").replace("\\", "/")
+    return "/04_Delivery/" in f"/{normalized}" and normalized.lower().endswith(".zip")
+
+
 def final_asset_details(conn: sqlite3.Connection, product_id: int,
                         product_folder: str | None = None) -> list[dict]:
     """Finální soubory s uloženým i aktuálně spočítaným SHA-256."""
@@ -234,7 +245,7 @@ def final_asset_details(conn: sqlite3.Connection, product_id: int,
     details = []
     for path, file_name, size_bytes, stored_sha in rows:
         stored_path = str(path or file_name or "")
-        if not stored_path:
+        if not stored_path or _is_delivery_zip(stored_path):
             continue
         resolved = resolve_asset_path(stored_path, product_folder)
         computed_sha = None
@@ -318,7 +329,8 @@ def _final_assets(conn: sqlite3.Connection, product_id: int) -> list[str]:
             (product_id,)).fetchall()
     except sqlite3.Error:
         return []
-    return [str(row[0] or row[1]) for row in rows if row[0] or row[1]]
+    return [str(row[0] or row[1]) for row in rows
+            if (row[0] or row[1]) and not _is_delivery_zip(str(row[0] or row[1]))]
 
 
 def license_evidence_status(conn: sqlite3.Connection, product_id: int) -> dict:
