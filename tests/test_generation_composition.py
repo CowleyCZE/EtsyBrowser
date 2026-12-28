@@ -206,9 +206,10 @@ def test_font_registr_kompozice_tisk_zip_mockupy_a_licence(env):
     provenance = json.loads(
         (env["folder"] / "03_Metadata" / "provenance.json").read_text(
             encoding="utf-8"))
+    # Delivery ZIP je jen obal, do provenance final_files nepatří (f7a8d0c).
     assert {item["sha256"] for item in provenance["final_files"]} == \
         {item["sha256"] for item in comp["outputs"]
-         if item["kind"] in {"print", "delivery"}}
+         if item["kind"] == "print"}
     assert {item["sha256"] for item in provenance["marketing_files"]} == \
         {item["sha256"] for item in comp["outputs"]
          if item["kind"] == "marketing"}
